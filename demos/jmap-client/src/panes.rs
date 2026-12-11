@@ -455,21 +455,121 @@ pub fn messages(
         })
 }
 
+/// Deterministic avatar background per sender: FNV-1a over the sender string.
+fn avatar_color(sender: &str) -> Color {
+    const PALETTE: [Color; 8] = [
+        Color::rgba(0.85, 0.27, 0.31, 1.0),
+        Color::rgba(0.88, 0.50, 0.12, 1.0),
+        Color::rgba(0.36, 0.61, 0.25, 1.0),
+        Color::rgba(0.13, 0.55, 0.62, 1.0),
+        Color::rgba(0.27, 0.46, 0.83, 1.0),
+        Color::rgba(0.51, 0.35, 0.77, 1.0),
+        Color::rgba(0.76, 0.31, 0.55, 1.0),
+        Color::rgba(0.47, 0.43, 0.38, 1.0),
+    ];
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in sender.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    PALETTE[(hash % PALETTE.len() as u64) as usize]
+}
+
+/// Up to two initials for the avatar, from the display name when present.
+fn initials(sender: &str) -> String {
+    let name = sender.split('<').next().unwrap_or(sender).trim();
+    let mut initials = String::new();
+    for word in name.split_whitespace() {
+        if let Some(first) = word.chars().next() {
+            initials.extend(first.to_uppercase());
+            if initials.chars().count() == 2 {
+                break;
+            }
+        }
+    }
+    if initials.is_empty() {
+        "?".into()
+    } else {
+        initials
+    }
+}
+
+/// A colored circle with the sender's initials, like a mail client avatar.
+fn avatar(sender: impl Signal<Value = String> + 'static, size: usize) -> Flex {
+    let sender = Rc::new(sender);
+    Flex::new(
+        FlexProps {
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+    .modifier(Modifier::new().sized(size, size))
+    .surface_style({
+        let sender = sender.clone();
+        move || SurfaceStyle {
+            background: Some(avatar_color(&sender.read())),
+            corner_radius: (size / 2) as f32,
+            ..Default::default()
+        }
+    })
+    .with_child({
+        let sender = sender.clone();
+        move |_| {
+            Label::new(move || initials(&sender.read()))
+                .font_size((size as f64 * 0.4).floor())
+                .font_weight(FontWeight::Semibold.into_signal())
+                .color(Color::rgba(1.0, 1.0, 1.0, 1.0).into_signal())
+                .alignment(TextAlignment::Center.into_signal())
+        }
+    })
+}
+
+/// A small accent circle marking unread rows.
+fn unread_dot() -> Flex {
+    Flex::new(FlexProps::default().into_signal())
+        .modifier(Modifier::new().sized(7_usize, 7_usize))
+        .surface_style(
+            SurfaceStyle {
+                background: Some(Color::Accent),
+                corner_radius: 3.5,
+                ..Default::default()
+            }
+            .into_signal(),
+        )
+}
+
+/// A row whose children sit at opposite ends.
+fn split_row(gap: usize) -> Flex {
+    Flex::new(
+        FlexProps {
+            direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            gap: FlexUnit::Absolute(gap),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+}
+
 fn message_row(
     item: ReadStoredSignal<Summary>,
     selected: ReadStoredSignal<Option<MessageId>>,
     open: Rc<impl Fn(MessageId) + 'static>,
 ) -> Pressable {
+    let is_selected = {
+        let item = item.clone();
+        move || selected.read() == Some(item.read().id)
+    };
     Pressable::new(
         {
             let item = item.clone();
+            let is_selected = is_selected.clone();
             move |_| {
-                let is_selected = {
-                    let item = item.clone();
-                    move || selected.read() == Some(item.read().id)
-                };
-                icon_row(10)
-                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(9, 12)))
+                column(3)
+                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(10, 12)))
                     .surface_style({
                         let is_selected = is_selected.clone();
                         move || SurfaceStyle {
@@ -481,55 +581,159 @@ fn message_row(
                             ..Default::default()
                         }
                     })
-                    .with_child(move |_| {
-                        let active = is_selected.clone();
-                        icon(
-                            move || {
-                                if active() {
-                                    icons::ENVELOPE_OPEN
-                                } else {
-                                    icons::ENVELOPE
-                                }
-                            },
-                            19,
-                            move || {
-                                Some(if is_selected() {
-                                    Color::Accent
-                                } else {
-                                    Color::SecondaryLabel
-                                })
-                            },
-                        )
-                    })
                     .with_child(move |layout| {
-                        column(4)
+                        icon_row(10)
                             .modifier(fill(&layout))
                             .with_child({
                                 let item = item.clone();
-                                move |_| {
-                                    muted(move || {
-                                        let row = item.read();
-                                        format!(
-                                            "{}  ·  {}",
-                                            row.sender,
-                                            crate::dates::received(&row.received_at)
-                                        )
+                                move |_| avatar(move || item.read().sender.clone(), 36)
+                            })
+                            .with_child(move |layout| {
+                                column(3)
+                                    .modifier(fill(&layout))
+                                    .with_child({
+                                        let item = item.clone();
+                                        move |layout| {
+                                            split_row(8)
+                                                .modifier(fill(&layout))
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        let text = {
+                                                            let item = item.clone();
+                                                            move || item.read().sender
+                                                        };
+                                                        let weight = {
+                                                            let item = item.clone();
+                                                            move || {
+                                                                if item.read().unread {
+                                                                    FontWeight::Semibold
+                                                                } else {
+                                                                    FontWeight::Regular
+                                                                }
+                                                            }
+                                                        };
+                                                        Label::new(text)
+                                                            .font_size(13.0)
+                                                            .font_weight(weight)
+                                                            .max_lines(Some(1).into_signal())
+                                                            .modifier(fill(&layout))
+                                                    }
+                                                })
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        muted(move || {
+                                                            crate::dates::received(
+                                                                &item.read().received_at,
+                                                            )
+                                                        })
+                                                        .font_size(12.0)
+                                                        .max_lines(Some(1).into_signal())
+                                                    }
+                                                })
+                                        }
                                     })
-                                    .font_size(12.0)
-                                    .max_lines(Some(1).into_signal())
-                                }
-                            })
-                            .with_child({
-                                let item = item.clone();
-                                move |_| {
-                                    title(move || item.read().subject.to_owned(), 15.0)
-                                        .max_lines(Some(1).into_signal())
-                                }
-                            })
-                            .with_child(move |_| {
-                                muted(move || item.read().preview.to_owned())
-                                    .font_size(13.0)
-                                    .max_lines(Some(1).into_signal())
+                                    .with_child({
+                                        let item = item.clone();
+                                        move |layout| {
+                                            icon_row(6)
+                                                .modifier(fill(&layout))
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        Show::new(
+                                                            {
+                                                                let item = item.clone();
+                                                                move || item.read().unread
+                                                            },
+                                                            || Box::new(unread_dot()),
+                                                            || Box::new(()),
+                                                        )
+                                                    }
+                                                })
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        let text = {
+                                                            let item = item.clone();
+                                                            move || item.read().subject
+                                                        };
+                                                        let weight = {
+                                                            let item = item.clone();
+                                                            move || {
+                                                                if item.read().unread {
+                                                                    FontWeight::Semibold
+                                                                } else {
+                                                                    FontWeight::Regular
+                                                                }
+                                                            }
+                                                        };
+                                                        Label::new(text)
+                                                            .font_size(14.0)
+                                                            .font_weight(weight)
+                                                            .max_lines(Some(1).into_signal())
+                                                            .modifier(fill(&layout))
+                                                    }
+                                                })
+                                        }
+                                    })
+                                    .with_child({
+                                        let item = item.clone();
+                                        move |layout| {
+                                            icon_row(6)
+                                                .modifier(fill(&layout))
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        muted(move || item.read().preview)
+                                                            .font_size(12.0)
+                                                            .max_lines(Some(1).into_signal())
+                                                            .modifier(fill(&layout))
+                                                    }
+                                                })
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        Show::new(
+                                                            {
+                                                                let item = item.clone();
+                                                                move || item.read().flagged
+                                                            },
+                                                            || {
+                                                                Box::new(icon(
+                                                                    icons::FLAG,
+                                                                    13,
+                                                                    Some(Color::Accent)
+                                                                        .into_signal(),
+                                                                ))
+                                                            },
+                                                            || Box::new(()),
+                                                        )
+                                                    }
+                                                })
+                                                .with_child({
+                                                    let item = item.clone();
+                                                    move |_| {
+                                                        Show::new(
+                                                            {
+                                                                let item = item.clone();
+                                                                move || item.read().has_attachment
+                                                            },
+                                                            || {
+                                                                Box::new(icon(
+                                                                    icons::ATTACHMENT,
+                                                                    13,
+                                                                    Some(Color::SecondaryLabel)
+                                                                        .into_signal(),
+                                                                ))
+                                                            },
+                                                            || Box::new(()),
+                                                        )
+                                                    }
+                                                })
+                                        }
+                                    })
                             })
                     })
             }
@@ -541,12 +745,22 @@ fn message_row(
     )
     .modifier(Modifier::new().accessibility(move || {
         let row = item.read();
-        Accessibility::new().label(format!(
-            "{}, {}, {}",
+        let mut label = format!(
+            "{}, from {}, {}",
             row.subject,
             row.sender,
             crate::dates::received(&row.received_at)
-        ))
+        );
+        if row.unread {
+            label.push_str(", unread");
+        }
+        if row.flagged {
+            label.push_str(", flagged");
+        }
+        if row.has_attachment {
+            label.push_str(", has attachment");
+        }
+        Accessibility::new().label(label)
     }))
 }
 
