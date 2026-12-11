@@ -4,6 +4,7 @@ use reactive::prelude::*;
 mod account;
 mod body;
 mod config;
+mod dates;
 mod fixtures;
 mod jmap;
 mod mail;

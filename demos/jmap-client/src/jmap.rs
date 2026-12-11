@@ -29,6 +29,7 @@ pub enum Error {
     Network,
     Response,
     Method,
+    Action,
     StalePage,
     Storage,
 }
@@ -44,6 +45,7 @@ impl fmt::Display for Error {
             Self::Network => "Could not reach the mail server. Check the URL and connection, then retry.",
             Self::Response => "The server returned an invalid or oversized JMAP response.",
             Self::Method => "The server could not complete the JMAP request. Try again.",
+            Self::Action => "The server could not apply the change to the selected messages.",
             Self::StalePage => "The folder changed on the server. Refresh to continue browsing.",
             Self::Storage => "Could not access saved settings. Check the app’s data directory and retry.",
         })
@@ -213,6 +215,80 @@ pub struct Page {
     pub next: Option<Cursor>,
 }
 
+/// One server-side change to apply with `Email/set`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Adds or removes the `$seen` / `$flagged` keywords; `None` leaves a
+    /// keyword alone. [RFC 8621 §4.6](https://www.rfc-editor.org/rfc/rfc8621#section-4.6)
+    Keywords {
+        ids: Vec<String>,
+        seen: Option<bool>,
+        flagged: Option<bool>,
+    },
+    /// Removes the messages from `from` and adds them to `to`, which moves
+    /// them between mailboxes.
+    Move {
+        ids: Vec<String>,
+        from: String,
+        to: String,
+    },
+    /// Removes the messages from every mailbox they belong to.
+    Destroy { ids: Vec<String> },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetReply {
+    account_id: String,
+    #[serde(default)]
+    updated: HashMap<String, Value>,
+    #[serde(default)]
+    destroyed: Vec<String>,
+    #[serde(default)]
+    not_updated: HashMap<String, Value>,
+    #[serde(default)]
+    not_destroyed: Vec<String>,
+}
+
+/// Builds the single `Email/set` call that applies every change. Keyword and
+/// mailbox updates use the RFC 8620 §5.3 patch paths (`keywords/$seen`,
+/// `mailboxIds/<id>`); deletions use the standard `destroy` argument.
+fn change_args(account: &str, changes: &[Change]) -> Value {
+    let mut update = serde_json::Map::new();
+    let mut destroy = Vec::new();
+    for change in changes {
+        match change {
+            Change::Keywords { ids, seen, flagged } => {
+                for id in ids {
+                    let entry = update.entry(id.clone()).or_insert_with(|| json!({}));
+                    if let Some(seen) = seen {
+                        entry["keywords/$seen"] = json!(seen);
+                    }
+                    if let Some(flagged) = flagged {
+                        entry["keywords/$flagged"] = json!(flagged);
+                    }
+                }
+            }
+            Change::Move { ids, from, to } => {
+                for id in ids {
+                    let entry = update.entry(id.clone()).or_insert_with(|| json!({}));
+                    entry[format!("mailboxIds/{from}")] = Value::Null;
+                    entry[format!("mailboxIds/{to}")] = json!(true);
+                }
+            }
+            Change::Destroy { ids } => destroy.extend(ids.iter().cloned()),
+        }
+    }
+    let mut args = json!({"accountId": account});
+    if !update.is_empty() {
+        args["update"] = Value::Object(update);
+    }
+    if !destroy.is_empty() {
+        args["destroy"] = json!(destroy);
+    }
+    args
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Query {
@@ -239,6 +315,11 @@ struct Email {
     subject: Option<String>,
     received_at: String,
     preview: String,
+    /// RFC 8621 keyword map, e.g. `{"$seen": true, "$flagged": true}`.
+    #[serde(default)]
+    keywords: HashMap<String, bool>,
+    #[serde(default)]
+    has_attachment: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -446,7 +527,8 @@ impl Reader {
                     json!({
                         "accountId": self.account,
                         "ids": ids,
-                        "properties": ["id", "from", "subject", "receivedAt", "preview"],
+                        "properties": ["id", "from", "subject", "receivedAt", "preview",
+                                       "keywords", "hasAttachment"],
                     }),
                 )
                 .await?;
@@ -467,6 +549,43 @@ impl Reader {
             queried_ids: query.ids,
             next,
         })
+    }
+
+    /// Applies keyword, move, and destroy changes in one `Email/set` call.
+    /// A reply that leaves any requested message untouched or undestroyed is
+    /// treated as a failed action so the caller can roll its optimistic
+    /// update back.
+    pub async fn apply(&self, changes: &[Change]) -> Result<(), Error> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let reply: SetReply = self
+            .call("Email/set", change_args(&self.account, changes))
+            .await?;
+        self.check_account(&reply.account_id)?;
+        if !reply.not_updated.is_empty() || !reply.not_destroyed.is_empty() {
+            return Err(Error::Action);
+        }
+        let mut expected: HashSet<String> = HashSet::new();
+        for change in changes {
+            match change {
+                Change::Keywords { ids, .. } | Change::Move { ids, .. } => {
+                    expected.extend(ids.iter().cloned())
+                }
+                Change::Destroy { ids } => expected.extend(ids.iter().cloned()),
+            }
+        }
+        for id in reply.updated.keys() {
+            expected.remove(id);
+        }
+        for id in &reply.destroyed {
+            expected.remove(id);
+        }
+        if expected.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Action)
+        }
     }
 }
 
@@ -560,18 +679,20 @@ fn sender(values: Option<Vec<Address>>, include_email: bool) -> String {
     }
 }
 
+fn keyword(keywords: &HashMap<String, bool>, name: &str) -> bool {
+    keywords.get(name).copied().unwrap_or(false)
+}
+
 fn summary(email: Email) -> Summary {
     Summary {
         id: MessageId::Online(email.id),
         sender: sender(email.from, false),
         subject: subject(email.subject),
-        date: email
-            .received_at
-            .split('T')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
+        received_at: email.received_at,
         preview: email.preview,
+        unread: !keyword(&email.keywords, "$seen"),
+        flagged: keyword(&email.keywords, "$flagged"),
+        has_attachment: email.has_attachment,
     }
 }
 
@@ -881,5 +1002,67 @@ mod tests {
             next_cursor(&query("s1".into(), &["three", "three"]), Some(&cursor)),
             Err(Error::StalePage)
         );
+    }
+
+    #[test]
+    fn keyword_moves_and_destroys_build_a_single_set_call() {
+        let args = change_args(
+            "account",
+            &[
+                Change::Keywords {
+                    ids: vec!["a".into()],
+                    seen: Some(false),
+                    flagged: None,
+                },
+                Change::Move {
+                    ids: vec!["b".into()],
+                    from: "inbox".into(),
+                    to: "archive".into(),
+                },
+                Change::Destroy {
+                    ids: vec!["c".into(), "d".into()],
+                },
+            ],
+        );
+        assert_eq!(args["accountId"], "account");
+        assert_eq!(args["update"]["a"]["keywords/$seen"], json!(false));
+        assert!(args["update"]["a"].get("keywords/$flagged").is_none());
+        assert_eq!(args["update"]["b"]["mailboxIds/inbox"], Value::Null);
+        assert_eq!(args["update"]["b"]["mailboxIds/archive"], json!(true));
+        assert_eq!(args["destroy"], json!(["c", "d"]));
+        // A destroy-only change never emits an update object.
+        let args = change_args(
+            "account",
+            &[Change::Destroy {
+                ids: vec!["c".into()],
+            }],
+        );
+        assert!(args.get("update").is_none());
+        assert_eq!(args["destroy"], json!(["c"]));
+    }
+
+    #[test]
+    fn summaries_carry_read_flag_and_attachment_state() {
+        let email: Email = serde_json::from_value(json!({
+            "id": "m1", "subject": "Hi", "receivedAt": "2026-12-10T09:00:00Z",
+            "preview": "p", "keywords": {"$flagged": true}, "hasAttachment": true
+        }))
+        .unwrap();
+        let decoded = summary(email);
+        assert!(decoded.unread);
+        assert!(decoded.flagged);
+        assert!(decoded.has_attachment);
+        assert_eq!(decoded.received_at, "2026-12-10T09:00:00Z");
+
+        // Missing keyword and attachment properties decode to read and plain.
+        let email: Email = serde_json::from_value(json!({
+            "id": "m2", "receivedAt": "2026-12-10T09:00:00Z", "preview": "",
+            "keywords": {"$seen": true}
+        }))
+        .unwrap();
+        let decoded = summary(email);
+        assert!(!decoded.unread);
+        assert!(!decoded.flagged);
+        assert!(!decoded.has_attachment);
     }
 }

@@ -509,7 +509,11 @@ fn message_row(
                                 move |_| {
                                     muted(move || {
                                         let row = item.read();
-                                        format!("{}  ·  {}", row.sender, row.date)
+                                        format!(
+                                            "{}  ·  {}",
+                                            row.sender,
+                                            crate::dates::received(&row.received_at)
+                                        )
                                     })
                                     .font_size(12.0)
                                     .max_lines(Some(1).into_signal())
@@ -537,7 +541,12 @@ fn message_row(
     )
     .modifier(Modifier::new().accessibility(move || {
         let row = item.read();
-        Accessibility::new().label(format!("{}, {}, {}", row.subject, row.sender, row.date))
+        Accessibility::new().label(format!(
+            "{}, {}, {}",
+            row.subject,
+            row.sender,
+            crate::dates::received(&row.received_at)
+        ))
     }))
 }
 
@@ -637,7 +646,11 @@ fn detail(mail: Mail, summary: Option<Summary>) -> Flex {
                         }
                     }
                     _ => summary.as_ref().map_or_else(String::new, |row| {
-                        format!("From {}  ·  {}", row.sender, row.date)
+                        format!(
+                            "From {}  ·  {}",
+                            row.sender,
+                            crate::dates::received(&row.received_at)
+                        )
                     }),
                 })
                 .max_lines(None.into_signal())

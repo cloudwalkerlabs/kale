@@ -25,8 +25,12 @@ pub struct Summary {
     pub id: MessageId,
     pub sender: String,
     pub subject: String,
-    pub date: String,
+    /// Raw RFC 3339 `receivedAt`; rows format it with `crate::dates`.
+    pub received_at: String,
     pub preview: String,
+    pub unread: bool,
+    pub flagged: bool,
+    pub has_attachment: bool,
 }
 
 #[derive(Clone)]
@@ -230,7 +234,7 @@ impl Mail {
                         subject: row.subject.clone(),
                         sender: row.sender.clone(),
                         recipients: "To Sample Reader".into(),
-                        date: row.date.clone(),
+                        date: row.received_at.clone(),
                         body,
                     })));
                 }
