@@ -47,6 +47,22 @@ impl CoreStyle for Modifier {
         }
     }
 
+    fn min_size(&self) -> Size<Dimension> {
+        let (w, h) = self.get_min_size().read();
+        Size {
+            width: w.into(),
+            height: h.into(),
+        }
+    }
+
+    fn max_size(&self) -> Size<Dimension> {
+        let (w, h) = self.get_max_size().read();
+        Size {
+            width: w.into(),
+            height: h.into(),
+        }
+    }
+
     fn padding(&self) -> Rect<LengthPercentage> {
         let paddings = self.get_paddings().read().unwrap_or_default();
         Rect {

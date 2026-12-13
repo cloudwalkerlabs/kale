@@ -133,11 +133,27 @@ before adding new structural hosts.
 
 **Wave 1 — Layout constraints and backend parity**
 
-- [ ] **Min/max sizing modifiers and min-content parity.** Add `min_width`,
-  `max_width`, `min_height`, and `max_height` to `CommonModifiers` / Taffy
-  `CoreStyle`, and align leaf min-content measurement across all five backends
-  so shrinking text beside fixed controls and centered max-width forms work
-  without `#[cfg]` workarounds or GTK warnings.
+- [x] **Min/max sizing modifiers.** Added `min_width`, `min_height`, `min_sized`,
+  `max_width`, `max_height`, and `max_sized` to `CommonModifiers`, Taffy
+  `CoreStyle`, and `StackLayout`, guarded GTK `measure_axis` against
+  `for_size < minimum` warnings, added `FlexTaffyContainer::compute_clamped_layout`
+  so WinUI auto-sized containers re-layout children to fit finite bounds (e.g.
+  320px), and removed the platform-specific row and setup-form sizing
+  workarounds in `demos/jmap-client`.
+- [ ] **Narrow-width leaf `MinContent` and GTK allocation audit (Wave 1.1a).**
+  Verify and fix narrow/zero-width wrapping leaf measurement across WinUI,
+  Android, AppKit, and UIKit so a wrapping `Label` measured at a narrow definite
+  width returns a sane height (never collapsing to zero or a single-character
+  column); ensure GTK never allocates a child below its GTK minimum after
+  `min_width(0)`; and note that Stack/leaf measure callbacks only express limits
+  (not exact sizes), so `min_width`/`min_height` alone cannot drive
+  height-for-width re-measurement.
+- [ ] **Upgrade Taffy 0.10.1 → 0.16.x+.** Dedicated PR validated against
+  `taffy_tests.rs` and the five-backend demo checks. Once
+  [DioxusLabs/taffy#1298](https://github.com/DioxusLabs/taffy/pull/1298) and
+  [DioxusLabs/taffy#1398](https://github.com/DioxusLabs/taffy/pull/1398) ship,
+  revisit the leaf `max_size` cap in `FlexTaffyContainer::compute_child_layout`
+  and the `Definite` clamp in `compute_clamped_layout`.
 - [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
   text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
   centered captions no longer need an extra wrapper row.

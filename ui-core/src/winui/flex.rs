@@ -161,8 +161,10 @@ impl PanelLayout for FlexState {
             let (known_w, avail_w) = axis(available.Width, fixed_w, explicit_w);
             let (known_h, avail_h) = axis(available.Height, fixed_h, explicit_h);
 
-            let output = tree.compute_layout(
-                RunMode::PerformLayout,
+            // Measure once, resolve width and height against any finite
+            // available bounds, and run a single PerformLayout at that exact
+            // size so child placements and the returned WinSize always match.
+            let resolved = tree.compute_clamped_layout(
                 Size {
                     width: known_w,
                     height: known_h,
@@ -171,7 +173,6 @@ impl PanelLayout for FlexState {
                     width: avail_w,
                     height: avail_h,
                 },
-                RequestedAxis::Both,
             );
 
             // Collect placements and re-measure each child at its final
@@ -206,20 +207,9 @@ impl PanelLayout for FlexState {
                 }
             }
 
-            let w = if available.Width.is_finite() {
-                output.size.width.ceil().min(available.Width)
-            } else {
-                output.size.width.ceil()
-            };
-            let h = if available.Height.is_finite() {
-                output.size.height.ceil().min(available.Height)
-            } else {
-                output.size.height.ceil()
-            };
-
             let measured = WinSize {
-                Width: w.max(0.0),
-                Height: h.max(0.0),
+                Width: resolved.width,
+                Height: resolved.height,
             };
             // Always refresh cached placements on each measure pass so layout
             // changes at an unchanged container size (e.g. switching

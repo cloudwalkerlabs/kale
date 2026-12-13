@@ -804,3 +804,465 @@ fn flex_basis_zero_with_grow_fills_remaining_viewport_in_both_axes() {
         assert_eq!(harness.frames()[1], expected);
     }
 }
+
+#[test]
+fn min_width_zero_lets_text_truncate_beside_fixed_siblings() {
+    for viewport_width in [320.0_f32, 370.0_f32] {
+        let mut harness = Harness::new(FlexProps {
+            direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: FlexUnit::Absolute(8),
+            ..Default::default()
+        });
+        let avatar = harness.new_component();
+        let preview = harness.new_component();
+        let timestamp = harness.new_component();
+        let icon = harness.new_component();
+
+        // Single-line text whose intrinsic min-content equals its full width
+        // (matching AppKit/UIKit single-line labels).
+        harness.insert(
+            &avatar,
+            FakeView::fixed(1, 40., 40.),
+            Modifier::new().sized(40usize, 40usize),
+        );
+        harness.insert(
+            &preview,
+            FakeView::fixed(2, 520., 18.),
+            Modifier::new()
+                .with(&KEY_FLEX_GROW, 1.0_f32)
+                .with(&KEY_FLEX_SHRINK, 1.0_f32)
+                .min_width(0usize),
+        );
+        harness.insert(&timestamp, FakeView::fixed(3, 56., 16.), Modifier::new());
+        harness.insert(
+            &icon,
+            FakeView::fixed(4, 16., 16.),
+            Modifier::new().sized(16usize, 16usize),
+        );
+
+        harness.layout(viewport_width, 60.);
+        let frames = harness.frames();
+        let expected_text_width = viewport_width - 40.0 - 56.0 - 16.0 - 3.0 * 8.0;
+
+        assert_eq!(frames[0].width, 40.0);
+        assert_eq!(frames[1].width, expected_text_width);
+        assert_eq!(frames[2].width, 56.0);
+        assert_eq!(frames[3].width, 16.0);
+        assert_eq!(frames[3].x + frames[3].width, viewport_width);
+    }
+}
+
+#[test]
+fn max_width_centers_form_at_narrow_exact_and_wide_viewports() {
+    let mut harness = Harness::with_root_modifier(
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        Modifier::new().paddings(EdgeInsets::all(18)),
+    );
+    let form = harness.new_component();
+    harness.insert(
+        &form,
+        FakeView::text(1, 120., 300., 20.),
+        Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_width(0usize)
+            .max_width(460usize),
+    );
+
+    // Narrow phone: 320 - 36 padding = 284 wide, starts at x = 18.
+    harness.layout(320., 600.);
+    let f320 = harness.frames()[0];
+    assert_eq!(f320.x, 18.0);
+    assert_eq!(f320.width, 284.0);
+
+    // 460 viewport: 460 - 36 padding = 424 wide, starts at x = 18.
+    harness.layout(460., 600.);
+    let f460 = harness.frames()[0];
+    assert_eq!(f460.x, 18.0);
+    assert_eq!(f460.width, 424.0);
+
+    // Wide desktop: capped at 460 and centered inside 1180.
+    harness.layout(1180., 600.);
+    let f1180 = harness.frames()[0];
+    assert_eq!(f1180.width, 460.0);
+    assert_eq!(f1180.x, (1180.0 - 460.0) / 2.0);
+}
+
+#[test]
+fn min_and_max_size_modifiers_merge_axes_independently() {
+    use crate::widgets::SizeSpec;
+    use reactive_core::Signal;
+
+    let m = Modifier::new()
+        .min_width(10usize)
+        .min_height(20usize)
+        .max_width(300usize)
+        .max_height(400usize);
+    assert_eq!(
+        m.get_min_size().read(),
+        (SizeSpec::Fixed(10), SizeSpec::Fixed(20))
+    );
+    assert_eq!(
+        m.get_max_size().read(),
+        (SizeSpec::Fixed(300), SizeSpec::Fixed(400))
+    );
+}
+
+#[test]
+fn nested_flex_with_padding_and_max_width_lays_out_at_exact_max_width() {
+    let form_modifier = Modifier::new()
+        .paddings(EdgeInsets::all(16))
+        .with(&KEY_FLEX_GROW, 1.0_f32)
+        .with(&KEY_FLEX_SHRINK, 1.0_f32)
+        .min_width(0usize)
+        .max_width(460usize);
+
+    let mut inner = Harness::with_root_modifier(column(), form_modifier.clone());
+    let field = inner.new_component();
+    inner.insert(
+        &field,
+        FakeView::text(1, 80.0, 500.0, 20.0),
+        Modifier::new(),
+    );
+    let inner = Rc::new(RefCell::new(inner.tree));
+
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let mut outer = FlexTaffyContainer::new(
+        scope,
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        {
+            let inner = Rc::clone(&inner);
+            move |_: &FakeView, known, available| {
+                inner.borrow_mut().measure_as_leaf(known, available)
+            }
+        },
+    );
+    outer.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new().paddings(EdgeInsets::all(18)),
+        root.component_id(),
+    );
+    let child_ctx = root.new_child();
+    outer.insert_child(
+        FakeView::fixed(9, 0.0, 0.0),
+        form_modifier,
+        child_ctx.component_id(),
+    );
+
+    let layout_child = |outer: &mut FlexTaffyContainer<FakeView>, width: f32| {
+        outer.compute_layout(
+            RunMode::PerformLayout,
+            Size {
+                width: Some(width),
+                height: Some(600.0),
+            },
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(600.0),
+            },
+            RequestedAxis::Both,
+        );
+        outer
+            .iter()
+            .next()
+            .and_then(|(_, layout)| layout.cloned())
+            .expect("child layout")
+    };
+
+    // Wide viewport: nested Flex with padding + max_width(460) is exactly 460 wide and centered.
+    let wide = layout_child(&mut outer, 1180.0);
+    assert_eq!(wide.size.width, 460.0);
+    assert_eq!(wide.location.x, (1180.0 - 460.0) / 2.0);
+
+    // Narrow viewport: shrinks inside the outer 18px padding without clipping.
+    let narrow = layout_child(&mut outer, 320.0);
+    assert_eq!(narrow.size.width, 284.0);
+    assert_eq!(narrow.location.x, 18.0);
+}
+
+#[test]
+fn reactive_min_and_max_width_signals_invalidate_function_tracker() {
+    use std::cell::Cell;
+    use std::task::{Context, Waker};
+
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let max_w = root.create_signal(460usize);
+    let min_w = root.create_signal(0usize);
+    let invalidations = Rc::new(Cell::new(0usize));
+    let tracker = root.create_fn_tracking({
+        let invalidations = Rc::clone(&invalidations);
+        move || invalidations.set(invalidations.get() + 1)
+    });
+
+    let mut tree = FlexTaffyContainer::new(
+        scope.clone(),
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        |view: &FakeView, known, available| view.measure(known, available),
+    );
+    tree.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new(),
+        root.component_id(),
+    );
+    let child_ctx = root.new_child();
+    tree.insert_child(
+        FakeView::text(1, 100.0, 600.0, 20.0),
+        Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_width(min_w.clone())
+            .max_width(max_w.clone()),
+        child_ctx.component_id(),
+    );
+
+    let run_layout = |tree: &mut FlexTaffyContainer<FakeView>, width: f32| {
+        tracker.run_tracking(|| {
+            tree.compute_layout(
+                RunMode::PerformLayout,
+                Size {
+                    width: Some(width),
+                    height: Some(200.0),
+                },
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::Definite(200.0),
+                },
+                RequestedAxis::Both,
+            );
+        });
+        tree.iter().next().unwrap().1.unwrap().size.width
+    };
+
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(run_layout(&mut tree, 1000.0), 460.0);
+    assert_eq!(invalidations.get(), 0);
+
+    // Updating max_width invalidates the tracker and changes the next layout.
+    max_w.update_if_changes(300);
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 1);
+    tree.clear_cache();
+    assert_eq!(run_layout(&mut tree, 1000.0), 300.0);
+
+    // Updating min_width also invalidates the tracker and overrides max_width.
+    min_w.update_if_changes(350);
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 2);
+    tree.clear_cache();
+    assert_eq!(run_layout(&mut tree, 1000.0), 350.0);
+}
+
+#[test]
+fn compute_clamped_layout_shrinks_overflowing_auto_container_in_both_axes() {
+    // Auto-width centered Row inside a 304px vertical ScrollView: natural width
+    // of the child is 460 + 36 padding = 496, so `compute_clamped_layout` clamps
+    // to 304 and shrinks the child to 268.
+    let mut row = Harness::with_root_modifier(
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        Modifier::new().paddings(EdgeInsets::all(18)),
+    );
+    let form = row.new_component();
+    row.insert(
+        &form,
+        FakeView::text(1, 80.0, 500.0, 20.0),
+        Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_width(0usize)
+            .max_width(460usize),
+    );
+    let resolved = row.tree.compute_clamped_layout(
+        Size::NONE,
+        Size {
+            width: AvailableSpace::Definite(304.0),
+            height: AvailableSpace::MaxContent,
+        },
+    );
+    assert_eq!(resolved.width, 304.0);
+    assert_eq!(row.frames()[0].width, 268.0);
+    assert_eq!(row.frames()[0].x, 18.0);
+
+    // Fixed known width larger than definite available space is also clamped,
+    // matching Android's `AT_MOST` `resolve_size`.
+    let clamped_known = row.tree.compute_clamped_layout(
+        Size {
+            width: Some(500.0),
+            height: None,
+        },
+        Size {
+            width: AvailableSpace::Definite(320.0),
+            height: AvailableSpace::MaxContent,
+        },
+    );
+    assert_eq!(clamped_known.width, 320.0);
+
+    // Auto-height Column taller than a finite 100px viewport: clamps height to
+    // 100 and shrinks its flex child to fit.
+    let mut col = Harness::new(column());
+    let body = col.new_component();
+    col.insert(
+        &body,
+        FakeView::fixed(2, 100.0, 240.0),
+        Modifier::new()
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_height(0usize),
+    );
+    let resolved = col.tree.compute_clamped_layout(
+        Size::NONE,
+        Size {
+            width: AvailableSpace::Definite(100.0),
+            height: AvailableSpace::Definite(100.0),
+        },
+    );
+    assert_eq!(resolved.height, 100.0);
+    assert_eq!(col.frames()[0].height, 100.0);
+}
+
+#[test]
+fn max_width_clamps_child_contribution_to_parent_intrinsic_width() {
+    let make_row = |flex_shrink: f32, child_padding: usize| {
+        let mut h = Harness::with_root_modifier(
+            FlexProps {
+                direction: FlexDirection::Row,
+                ..Default::default()
+            },
+            Modifier::new().paddings(EdgeInsets::all(18)),
+        );
+        let child = h.new_component();
+        let mut modifier = Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, flex_shrink)
+            .max_width(460usize);
+        if child_padding > 0 {
+            modifier = modifier.paddings(EdgeInsets::all(child_padding));
+        }
+        h.insert(&child, FakeView::text(1, 80.0, 500.0, 20.0), modifier);
+        h
+    };
+
+    let mut shrinkable = make_row(1.0, 0);
+    assert_eq!(
+        shrinkable
+            .measure(
+                unconstrained(),
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                }
+            )
+            .width,
+        496.0
+    );
+    assert_eq!(
+        shrinkable
+            .measure(
+                unconstrained(),
+                Size {
+                    width: AvailableSpace::Definite(2000.0),
+                    height: AvailableSpace::MaxContent,
+                }
+            )
+            .width,
+        496.0
+    );
+
+    let mut non_shrinkable = make_row(0.0, 0);
+    assert_eq!(
+        non_shrinkable
+            .measure(
+                unconstrained(),
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                }
+            )
+            .width,
+        496.0
+    );
+
+    // A padded leaf with max_width(460) also contributes 460 (border-box), not 460 + padding.
+    let mut padded_leaf = make_row(0.0, 16);
+    assert_eq!(
+        padded_leaf
+            .measure(
+                unconstrained(),
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                }
+            )
+            .width,
+        496.0
+    );
+
+    // A nested FlexTaffyContainer child with padding + max_width(460) measured
+    // at MaxContent also contributes 460 + 36 = 496 (no double-subtracted padding).
+    let nested_modifier = Modifier::new()
+        .paddings(EdgeInsets::all(16))
+        .with(&KEY_FLEX_GROW, 1.0_f32)
+        .max_width(460usize);
+    let mut inner = Harness::with_root_modifier(column(), nested_modifier.clone());
+    let text = inner.new_component();
+    inner.insert(&text, FakeView::text(1, 80.0, 500.0, 20.0), Modifier::new());
+    let inner = Rc::new(RefCell::new(inner.tree));
+
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let mut outer = FlexTaffyContainer::new(
+        scope,
+        FlexProps {
+            direction: FlexDirection::Row,
+            ..Default::default()
+        },
+        {
+            let inner = Rc::clone(&inner);
+            move |_: &FakeView, known, available| {
+                inner.borrow_mut().measure_as_leaf(known, available)
+            }
+        },
+    );
+    outer.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new().paddings(EdgeInsets::all(18)),
+        root.component_id(),
+    );
+    let child_ctx = root.new_child();
+    outer.insert_child(
+        FakeView::fixed(9, 0.0, 0.0),
+        nested_modifier,
+        child_ctx.component_id(),
+    );
+    let nested_measured = outer.compute_layout(
+        RunMode::ComputeSize,
+        unconstrained(),
+        Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        },
+        RequestedAxis::Both,
+    );
+    assert_eq!(nested_measured.size.width, 496.0);
+}

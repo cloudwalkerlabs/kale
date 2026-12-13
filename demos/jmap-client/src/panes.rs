@@ -102,14 +102,11 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
             }
         }))
         .with_child(move |layout| {
-            let size = Modifier::new().with(layout.flex_shrink(), 1.0_f32);
-            // WinUI measures a zero-width column as a stack of single characters.
-            let size = if cfg!(target_os = "windows") {
-                size.width(460_usize)
-            } else {
-                size.with(layout.flex_basis(), FlexUnit::Absolute(460).into_signal())
-                    .width(0_usize)
-            };
+            let size = Modifier::new()
+                .with(layout.flex_grow(), 1.0_f32)
+                .with(layout.flex_shrink(), 1.0_f32)
+                .min_width(0_usize)
+                .max_width(460_usize);
             column(13)
                 .modifier(size)
                 .with_child(|_| app_heading())
@@ -695,19 +692,9 @@ fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, s
         .max_lines(Some(1).into_signal())
 }
 
-// Let single-line text shrink before it pushes the date and status icons
-// offscreen. GTK already measures the ellipsis and rejects zero-width probes.
+// Let single-line text shrink before it pushes the date and status icons offscreen.
 fn summary_fill(layout: &reactive::widgets::FlexScope) -> Modifier {
-    let modifier = fill(layout);
-    if cfg!(any(
-        target_os = "linux",
-        target_os = "windows",
-        feature = "gtk"
-    )) {
-        modifier
-    } else {
-        modifier.width(0_usize)
-    }
+    fill(layout).min_width(0_usize)
 }
 
 fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
@@ -1034,7 +1021,8 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                             .modifier(
                                 Modifier::new()
                                     .with(layout.flex_grow(), 1.0_f32)
-                                    .with(layout.flex_shrink(), 1.0_f32),
+                                    .with(layout.flex_shrink(), 1.0_f32)
+                                    .min_width(0_usize),
                             )
                             .with_child(move |_| {
                                 title(sender, 15.0).max_lines(Some(1).into_signal())

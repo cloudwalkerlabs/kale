@@ -1,5 +1,5 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
-use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier};
+use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier, SizeSpec};
 use reactive_core::{ComponentId, ReactiveScope, Signal};
 use std::cell::Cell;
 use taffy::{
@@ -231,6 +231,58 @@ impl<N: 'static> FlexTaffyContainer<N> {
         )
     }
 
+    /// Measures this container within `available_space`, resolves each axis
+    /// once (starting from `known_dimensions` if set or the measured size
+    /// otherwise, rounding up via `ceil`, and clamping to any `Definite`
+    /// available space to match Android's `AT_MOST` `resolve_size`), and runs
+    /// a single `PerformLayout` pass at that resolved size.
+    ///
+    /// Both width and height are clamped when finite: an auto-sized container
+    /// (such as a centered `NoWrap` row inside a vertical `ScrollView` or a
+    /// tall column inside a bounded viewport) shrinks its flex children to fit
+    /// the resolved bounds rather than caching overflowing placements.
+    /// See `DioxusLabs/taffy#1298`.
+    pub fn compute_clamped_layout(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let _pass = self.enter_query();
+        let measured = self.compute_layout_cached(
+            RunMode::ComputeSize,
+            known_dimensions,
+            available_space,
+            RequestedAxis::Both,
+        );
+        let resolve = |known: Option<f32>, value: f32, avail: AvailableSpace| {
+            let size = known.unwrap_or(value).ceil();
+            match avail {
+                AvailableSpace::Definite(limit) => size.min(limit),
+                _ => size,
+            }
+            .max(0.0)
+        };
+        let resolved = Size {
+            width: resolve(
+                known_dimensions.width,
+                measured.size.width,
+                available_space.width,
+            ),
+            height: resolve(
+                known_dimensions.height,
+                measured.size.height,
+                available_space.height,
+            ),
+        };
+        self.compute_layout_cached(
+            RunMode::PerformLayout,
+            resolved.map(Some),
+            resolved.map(AvailableSpace::Definite),
+            RequestedAxis::Both,
+        );
+        resolved
+    }
+
     /// Measures this container as a leaf of an enclosing container, which is
     /// how a nested Flex is measured. Taffy hands a leaf's measure function
     /// the space inside the leaf's padding and adds the padding back to the
@@ -392,7 +444,26 @@ impl<N: 'static> LayoutPartialTree for FlexTaffyContainer<N> {
                 &node.modifier,
                 |_, value| value,
                 |known_dimensions, available_space| {
-                    (tree.child_measurer)(&node.view, known_dimensions, available_space)
+                    let size = (tree.child_measurer)(&node.view, known_dimensions, available_space);
+                    // Taffy computes flex base size in `SizingMode::ContentSize`,
+                    // skipping style `max_size`, which leaks into
+                    // `determine_container_main_size` under `Definite` and under
+                    // `MaxContent` when `flex_shrink == 0.0` (our default).
+                    // See `DioxusLabs/taffy#1398` and `DioxusLabs/taffy#1298`.
+                    // Cap the content-box measurement here (minus padding, since
+                    // Taffy adds padding back for border-box). The one deviation
+                    // from CSS is that flex base size is capped at `max_size`,
+                    // which only affects shrink weighting among overflowing siblings.
+                    let (max_w, max_h) = node.modifier.get_max_size().read();
+                    let paddings = node.modifier.get_paddings().read().unwrap_or_default();
+                    let cap = |v: f32, max: SizeSpec, pad: usize| match max {
+                        SizeSpec::Fixed(m) => v.min((m as f32 - pad as f32).max(0.0)),
+                        SizeSpec::Unspecified => v,
+                    };
+                    Size {
+                        width: cap(size.width, max_w, paddings.left + paddings.right),
+                        height: cap(size.height, max_h, paddings.top + paddings.bottom),
+                    }
                 },
             )
         })
