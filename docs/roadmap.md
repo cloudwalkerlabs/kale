@@ -145,11 +145,9 @@ before adding new structural hosts.
   Android, AppKit, and UIKit so a wrapping `Label` measured at a narrow definite
   width returns a sane height (never collapsing to zero or a single-character
   column); ensure GTK never allocates a child below its GTK minimum after
-  `min_width(0)`; track upstream Taffy 0.10.1's `determine_container_main_size`
-  not clamping `flex_basis` by `max_size` under `Definite` (or `MaxContent`
-  when `flex_shrink == 0.0`); and note that Stack/leaf measure callbacks only
-  express limits (not exact sizes), so `min_width`/`min_height` alone cannot
-  drive height-for-width re-measurement.
+  `min_width(0)`; and note that Stack/leaf measure callbacks only express limits
+  (not exact sizes), so `min_width`/`min_height` alone cannot drive
+  height-for-width re-measurement.
 - [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
   text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
   centered captions no longer need an extra wrapper row.

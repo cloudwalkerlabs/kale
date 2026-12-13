@@ -1072,9 +1072,8 @@ fn reactive_min_and_max_width_signals_invalidate_function_tracker() {
 
 #[test]
 fn compute_clamped_layout_shrinks_overflowing_auto_container_in_both_axes() {
-    // Auto-width centered Row inside a 304px vertical ScrollView: in Taffy
-    // 0.10.1, `determine_container_main_size` under `Definite` uses unclamped
-    // `flex_basis` (500 + 36 padding = 536), so `compute_clamped_layout` clamps
+    // Auto-width centered Row inside a 304px vertical ScrollView: natural width
+    // of the child is 460 + 36 padding = 496, so `compute_clamped_layout` clamps
     // to 304 and shrinks the child to 268.
     let mut row = Harness::with_root_modifier(
         FlexProps {
@@ -1143,15 +1142,8 @@ fn compute_clamped_layout_shrinks_overflowing_auto_container_in_both_axes() {
 }
 
 #[test]
-fn taffy_intrinsic_row_width_pins_unclamped_max_width_contribution() {
-    // Pin upstream Taffy 0.10.1 behavior in `determine_container_main_size`:
-    // - Under `Definite`, Taffy sums unclamped `flex_basis` (500 + 36 = 536)
-    //   instead of clamping by `max_width(460)` (496).
-    // - Under `MaxContent` with `flex_shrink: 1.0`, Taffy clamps to 460 + 36 = 496,
-    //   but with default `flex_shrink: 0.0` it uses unclamped `flex_basis` as
-    //   `flex_basis_min`, yielding 536.
-    // Tracked in Wave 1.1a so an upstream fix will surface immediately here.
-    let make_row = |flex_shrink: f32| {
+fn max_width_clamps_child_contribution_to_parent_intrinsic_width() {
+    let make_row = |flex_shrink: f32, child_padding: usize| {
         let mut h = Harness::with_root_modifier(
             FlexProps {
                 direction: FlexDirection::Row,
@@ -1160,18 +1152,18 @@ fn taffy_intrinsic_row_width_pins_unclamped_max_width_contribution() {
             Modifier::new().paddings(EdgeInsets::all(18)),
         );
         let child = h.new_component();
-        h.insert(
-            &child,
-            FakeView::text(1, 80.0, 500.0, 20.0),
-            Modifier::new()
-                .with(&KEY_FLEX_GROW, 1.0_f32)
-                .with(&KEY_FLEX_SHRINK, flex_shrink)
-                .max_width(460usize),
-        );
+        let mut modifier = Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, flex_shrink)
+            .max_width(460usize);
+        if child_padding > 0 {
+            modifier = modifier.paddings(EdgeInsets::all(child_padding));
+        }
+        h.insert(&child, FakeView::text(1, 80.0, 500.0, 20.0), modifier);
         h
     };
 
-    let mut shrinkable = make_row(1.0);
+    let mut shrinkable = make_row(1.0, 0);
     assert_eq!(
         shrinkable
             .measure(
@@ -1194,10 +1186,10 @@ fn taffy_intrinsic_row_width_pins_unclamped_max_width_contribution() {
                 }
             )
             .width,
-        536.0
+        496.0
     );
 
-    let mut non_shrinkable = make_row(0.0);
+    let mut non_shrinkable = make_row(0.0, 0);
     assert_eq!(
         non_shrinkable
             .measure(
@@ -1208,6 +1200,21 @@ fn taffy_intrinsic_row_width_pins_unclamped_max_width_contribution() {
                 }
             )
             .width,
-        536.0
+        496.0
+    );
+
+    // A padded leaf with max_width(460) also contributes 460 (border-box), not 460 + padding.
+    let mut padded_leaf = make_row(0.0, 16);
+    assert_eq!(
+        padded_leaf
+            .measure(
+                unconstrained(),
+                Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                }
+            )
+            .width,
+        496.0
     );
 }

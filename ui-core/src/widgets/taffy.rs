@@ -1,5 +1,5 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
-use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier};
+use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier, SizeSpec};
 use reactive_core::{ComponentId, ReactiveScope, Signal};
 use std::cell::Cell;
 use taffy::{
@@ -443,7 +443,25 @@ impl<N: 'static> LayoutPartialTree for FlexTaffyContainer<N> {
                 &node.modifier,
                 |_, value| value,
                 |known_dimensions, available_space| {
-                    (tree.child_measurer)(&node.view, known_dimensions, available_space)
+                    let size = (tree.child_measurer)(&node.view, known_dimensions, available_space);
+                    // Taffy computes flex base size in `SizingMode::ContentSize`,
+                    // skipping style `max_size`, which leaks into
+                    // `determine_container_main_size` under `Definite` and under
+                    // `MaxContent` when `flex_shrink == 0.0` (our default).
+                    // Cap the content-box measurement here (minus padding, since
+                    // Taffy adds padding back for border-box). The one deviation
+                    // from CSS is that flex base size is capped at `max_size`,
+                    // which only affects shrink weighting among overflowing siblings.
+                    let (max_w, max_h) = node.modifier.get_max_size().read();
+                    let paddings = node.modifier.get_paddings().read().unwrap_or_default();
+                    let cap = |v: f32, max: SizeSpec, pad: usize| match max {
+                        SizeSpec::Fixed(m) => v.min((m as f32 - pad as f32).max(0.0)),
+                        SizeSpec::Unspecified => v,
+                    };
+                    Size {
+                        width: cap(size.width, max_w, paddings.left + paddings.right),
+                        height: cap(size.height, max_h, paddings.top + paddings.bottom),
+                    }
                 },
             )
         })
