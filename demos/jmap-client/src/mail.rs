@@ -4,7 +4,7 @@ use reactive::prelude::*;
 
 use crate::{
     fixtures::{self, SampleFolder, SampleId},
-    jmap::{Cursor, Error, Page, Reader},
+    jmap::{Change, Cursor, Detail, Error, MessageBody, Page, Reader},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,14 +25,66 @@ pub struct Summary {
     pub id: MessageId,
     pub sender: String,
     pub subject: String,
-    pub date: String,
+    /// Raw RFC 3339 `receivedAt`; rows format it with `crate::dates`.
+    pub received_at: String,
     pub preview: String,
+    pub unread: bool,
+    pub flagged: bool,
+    pub has_attachment: bool,
 }
+
+type SampleMailbox = std::collections::HashMap<String, Vec<Summary>>;
 
 #[derive(Clone)]
 enum Source {
-    Sample,
+    Sample(Rc<std::cell::RefCell<SampleMailbox>>),
     Online(Reader),
+}
+
+enum Action {
+    Seen(bool),
+    Flagged(bool),
+    Move(String),
+    Delete,
+}
+
+impl Action {
+    /// Apply the same change to a sample folder or an optimistic online page.
+    fn apply(&self, rows: &mut Vec<Summary>, ids: &[MessageId]) -> Vec<Summary> {
+        let mut removed = Vec::new();
+        rows.retain_mut(|row| {
+            if !ids.contains(&row.id) {
+                return true;
+            }
+            match self {
+                Self::Seen(seen) => row.unread = !seen,
+                Self::Flagged(flagged) => row.flagged = *flagged,
+                Self::Move(_) | Self::Delete => {
+                    removed.push(row.clone());
+                    return false;
+                }
+            }
+            true
+        });
+        removed
+    }
+
+    fn change(self, from: String, ids: Vec<String>) -> Change {
+        match self {
+            Self::Seen(seen) => Change::Keywords {
+                ids,
+                seen: Some(seen),
+                flagged: None,
+            },
+            Self::Flagged(flagged) => Change::Keywords {
+                ids,
+                seen: None,
+                flagged: Some(flagged),
+            },
+            Self::Move(to) => Change::Move { ids, from, to },
+            Self::Delete => Change::Destroy { ids },
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -45,40 +97,92 @@ struct Request {
 }
 
 #[derive(Clone)]
+struct DetailRequest {
+    sequence: u64,
+    reader: Reader,
+    message: String,
+}
+
+/// One in-flight `Email/set`. The optimistic rows stay in `rows` while the
+/// request runs; `snapshot` holds the row list from before the change so a
+/// rejected change can roll back, and `generation` detects row lists that
+/// were replaced underneath it, which fall back to a full refresh.
+#[derive(Clone)]
+struct ChangeRequest {
+    id: u64,
+    reader: Reader,
+    change: Change,
+    snapshot: Rc<[Summary]>,
+    generation: u64,
+    removed: Rc<[MessageId]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Idle,
+    Loading,
+    Ready(Rc<Detail>),
+    Removed,
+    Failed(Error),
+}
+
+#[derive(Clone)]
 pub struct Mail {
     pub folders: StoredSignal<Rc<[Folder]>>,
     pub folder: StoredSignal<Option<Folder>>,
     pub rows: StoredSignal<Rc<[Summary]>>,
-    pub selected: StoredSignal<Option<MessageId>>,
+    pub dialogs: crate::actions::Dialogs,
+    pub search: crate::filter::Search,
+    selected: StoredSignal<Option<MessageId>>,
+    reading: StoredSignal<Reading>,
+    detail_request: StoredSignal<Option<DetailRequest>>,
     pub scroll: ListState,
     pub has_more: StoredSignal<bool>,
     pub loading: StoredSignal<bool>,
     pub error: StoredSignal<Option<Error>>,
+    /// Why the last `Email/set` failed, until dismissed or superseded.
+    pub action_error: StoredSignal<Option<Error>>,
     pub is_sample: StoredSignal<bool>,
     source: StoredSignal<Option<Source>>,
     cursor: StoredSignal<Option<Cursor>>,
     queried: StoredSignal<Rc<HashSet<String>>>,
     request: StoredSignal<Option<Request>>,
+    change_request: StoredSignal<Option<ChangeRequest>>,
+    /// True while one `Email/set` is in flight; changes serialize.
+    pub mutating: StoredSignal<bool>,
+    /// Bumped on every published row list so failed changes can tell whether
+    /// their optimistic patch is still the current state of `rows`.
+    rows_generation: Rc<std::cell::Cell<u64>>,
     sequence: Rc<std::cell::Cell<u64>>,
     suspended: StoredSignal<bool>,
 }
 
 impl Mail {
     pub fn new(ctx: &SetupContext) -> Self {
+        let rows = ctx.create_signal(Rc::from([]));
+        let scroll = ListState::new(ctx);
         let mail = Self {
+            dialogs: crate::actions::Dialogs::new(ctx),
+            search: crate::filter::Search::new(ctx, rows.clone(), scroll.clone()),
             folders: ctx.create_signal(Rc::from([])),
             folder: ctx.create_signal(None),
-            rows: ctx.create_signal(Rc::from([])),
+            rows,
             selected: ctx.create_signal(None),
-            scroll: ListState::new(ctx),
+            reading: ctx.create_signal(Reading::Idle),
+            detail_request: ctx.create_signal(None),
+            scroll,
             has_more: ctx.create_signal(false),
             loading: ctx.create_signal(false),
             error: ctx.create_signal(None),
+            action_error: ctx.create_signal(None),
             is_sample: ctx.create_signal(false),
             source: ctx.create_signal(None),
             cursor: ctx.create_signal(None),
             queried: ctx.create_signal(Rc::default()),
             request: ctx.create_signal(None),
+            change_request: ctx.create_signal(None),
+            mutating: ctx.create_signal(false),
+            rows_generation: Rc::new(std::cell::Cell::new(0)),
             sequence: Rc::new(std::cell::Cell::new(0)),
             suspended: ctx.create_signal(false),
         };
@@ -111,6 +215,8 @@ impl Mail {
                 let visible = mail.scroll.visible_range().read();
                 let count = mail.rows.read().len();
                 if !mail.is_sample.read()
+                    && !mail.search.active()
+                    && !mail.mutating.read()
                     && !mail.loading.read()
                     && mail.error.read().is_none()
                     && mail.has_more.read()
@@ -121,7 +227,286 @@ impl Mail {
                 }
             });
         }
+        let resource = ctx.create_resource(
+            mail.detail_request.clone(),
+            |request: Option<DetailRequest>| async move {
+                let request = request?;
+                let sequence = request.sequence;
+                let result = reactive::run_in_background(async move {
+                    request.reader.detail(&request.message).await
+                })
+                .await
+                .unwrap_or(Err(Error::Network))
+                .map(|detail| detail.map(Rc::new));
+                Some((sequence, result))
+            },
+        );
+        {
+            let mail = mail.clone();
+            ctx.create_effect(move |_, _| {
+                if let ResourceState::Ready(Some((sequence, result))) = resource.read() {
+                    mail.finish_detail(sequence, result);
+                }
+            });
+        }
+        let resource = ctx.create_resource(
+            mail.change_request.clone(),
+            |request: Option<ChangeRequest>| async move {
+                let request = request?;
+                let id = request.id;
+                let result = reactive::run_in_background(async move {
+                    request.reader.apply(&[request.change]).await
+                })
+                .await;
+                Some((id, result.unwrap_or(Err(Error::Network))))
+            },
+        );
+        {
+            let mail = mail.clone();
+            ctx.create_effect(move |_, _| {
+                if let ResourceState::Ready(Some((id, result))) = resource.read() {
+                    mail.finish_change(id, result);
+                }
+            });
+        }
         mail
+    }
+
+    pub fn selected(&self) -> ReadStoredSignal<Option<MessageId>> {
+        self.selected.clone().read_only()
+    }
+
+    pub fn reading(&self) -> ReadStoredSignal<Reading> {
+        self.reading.clone().read_only()
+    }
+
+    pub fn select(&self, message: MessageId) -> bool {
+        if self.suspended.read() {
+            return false;
+        }
+        if self.selected.read().as_ref() != Some(&message) {
+            self.selected.update(Some(message));
+            self.load_detail();
+        }
+        true
+    }
+
+    pub fn clear_selection(&self) {
+        self.detail_request.update(None);
+        self.selected.update_if_changes(None);
+        self.reading.update_if_changes(Reading::Idle);
+    }
+
+    pub fn retry_detail(&self) {
+        if !self.suspended.read() && matches!(self.reading.read(), Reading::Failed(_)) {
+            self.load_detail();
+        }
+    }
+
+    /// True when a new change may be submitted: connected, idle, and with
+    /// something to change. Changes serialize, so only one runs at a time.
+    pub fn can_mutate(&self) -> bool {
+        !self.suspended.read()
+            && !self.loading.read()
+            && !self.mutating.read()
+            && !self.rows.read().is_empty()
+    }
+
+    pub fn clear_action_error(&self) {
+        self.action_error.update_if_changes(None);
+    }
+
+    pub fn mark_seen(&self, ids: Rc<[MessageId]>, seen: bool) {
+        self.apply_action(ids, Action::Seen(seen));
+    }
+
+    pub fn set_flagged(&self, ids: Rc<[MessageId]>, flagged: bool) {
+        self.apply_action(ids, Action::Flagged(flagged));
+    }
+
+    pub fn delete(&self, ids: Rc<[MessageId]>) {
+        self.apply_action(ids, Action::Delete);
+    }
+
+    pub fn move_to(&self, ids: Rc<[MessageId]>, target: Folder) {
+        if self.folders.read().contains(&target) && self.folder.read().as_ref() != Some(&target) {
+            self.apply_action(ids, Action::Move(target.id));
+        }
+    }
+
+    fn apply_action(&self, ids: Rc<[MessageId]>, action: Action) {
+        let Some(folder) = self.folder.read() else {
+            return;
+        };
+        let snapshot = self.rows.read();
+        if !self.can_mutate()
+            || ids.is_empty()
+            || !ids
+                .iter()
+                .all(|id| snapshot.iter().any(|row| &row.id == id))
+        {
+            return;
+        }
+        match self.source.read() {
+            Some(Source::Online(reader)) => {
+                let mut rows = snapshot.to_vec();
+                let removed = action.apply(&mut rows, &ids);
+                let change = action.change(folder.id, online_ids(&ids));
+                self.set_rows(rows.into());
+                self.send(
+                    reader,
+                    change,
+                    snapshot,
+                    if removed.is_empty() {
+                        Rc::from([])
+                    } else {
+                        ids
+                    },
+                );
+            }
+            Some(Source::Sample(store)) => {
+                let mut store = store.borrow_mut();
+                let rows = store.get_mut(&folder.id).expect("sample folder");
+                let removed = action.apply(rows, &ids);
+                let count = snapshot.len() - removed.len();
+                if !removed.is_empty() && self.selected.read().is_some_and(|id| ids.contains(&id)) {
+                    self.clear_selection();
+                }
+                if let Action::Move(target) = action {
+                    store
+                        .get_mut(&target)
+                        .expect("sample destination")
+                        .splice(..0, removed);
+                }
+                drop(store);
+                self.show_sample(
+                    if count == 0 {
+                        fixtures::PAGE_SIZE
+                    } else {
+                        count
+                    },
+                    None,
+                );
+            }
+            None => {}
+        }
+    }
+
+    /// Records the optimistic patch that already happened and submits the
+    /// matching `Email/set`.
+    fn send(
+        &self,
+        reader: Reader,
+        change: Change,
+        snapshot: Rc<[Summary]>,
+        removed: Rc<[MessageId]>,
+    ) {
+        self.mutating.update_if_changes(true);
+        self.action_error.update_if_changes(None);
+        self.change_request.update(Some(ChangeRequest {
+            id: self.next_sequence(),
+            reader,
+            change,
+            snapshot,
+            generation: self.rows_generation.get(),
+            removed,
+        }));
+    }
+
+    fn finish_change(&self, id: u64, result: Result<(), Error>) {
+        if let Some(request) = self
+            .change_request
+            .read()
+            .filter(|request| request.id == id)
+        {
+            self.change_request.update(None);
+            self.mutating.update_if_changes(false);
+            match result {
+                Ok(()) => {
+                    if self
+                        .selected
+                        .read()
+                        .is_some_and(|selected| request.removed.contains(&selected))
+                    {
+                        self.clear_selection();
+                    }
+                }
+                Err(error) => {
+                    self.action_error.update(Some(error));
+                    if self.rows_generation.get() == request.generation {
+                        self.set_rows(request.snapshot.clone());
+                    } else {
+                        // The rows moved on underneath the failed change, so
+                        // its snapshot is stale; re-read the folder instead.
+                        self.refresh();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Publishes a row list and bumps its generation. Every writer of `rows`
+    /// goes through here so failed changes can detect intervening updates.
+    fn set_rows(&self, rows: Rc<[Summary]>) {
+        self.rows_generation.set(self.rows_generation.get() + 1);
+        self.rows.update(rows);
+    }
+
+    fn load_detail(&self) {
+        match (self.source.read(), self.selected.read()) {
+            (Some(Source::Online(reader)), Some(MessageId::Online(message))) => {
+                self.reading.update_if_changes(Reading::Loading);
+                self.detail_request.update(Some(DetailRequest {
+                    sequence: self.next_sequence(),
+                    reader,
+                    message,
+                }));
+            }
+            (Some(Source::Sample(_)), Some(MessageId::Sample(id))) => {
+                let body = match fixtures::body(id) {
+                    fixtures::Body::Text(text) => Some(MessageBody {
+                        text: text.into(),
+                        truncated: false,
+                        incomplete: false,
+                    }),
+                    fixtures::Body::Unavailable => None,
+                    fixtures::Body::Removed => {
+                        self.reading.update(Reading::Removed);
+                        return;
+                    }
+                };
+                if let Some(row) = self
+                    .rows
+                    .read()
+                    .iter()
+                    .find(|row| row.id == MessageId::Sample(id))
+                {
+                    self.reading.update(Reading::Ready(Rc::new(Detail {
+                        subject: row.subject.clone(),
+                        sender: row.sender.clone(),
+                        recipients: "To Sample Reader".into(),
+                        date: row.received_at.clone(),
+                        body,
+                    })));
+                }
+            }
+            _ => self.reading.update_if_changes(Reading::Idle),
+        }
+    }
+
+    fn finish_detail(&self, sequence: u64, result: Result<Option<Rc<Detail>>, Error>) {
+        if self
+            .detail_request
+            .read()
+            .is_some_and(|request| request.sequence == sequence)
+        {
+            self.detail_request.update(None);
+            self.reading.update(match result {
+                Ok(Some(detail)) => Reading::Ready(detail),
+                Ok(None) => Reading::Removed,
+                Err(error) => Reading::Failed(error),
+            });
+        }
     }
 
     pub fn open_sample(&self) {
@@ -133,7 +518,10 @@ impl Mail {
                 inbox: folder == SampleFolder::Inbox,
             })
             .collect();
-        self.open(Source::Sample, folders);
+        self.open(
+            Source::Sample(Rc::new(std::cell::RefCell::new(fixtures::mailbox()))),
+            folders,
+        );
     }
 
     pub fn open_online(&self, reader: Reader, folders: Vec<Folder>) {
@@ -147,7 +535,7 @@ impl Mail {
             .find(|folder| folder.inbox)
             .or_else(|| folders.first())
             .cloned();
-        self.is_sample.update(matches!(source, Source::Sample));
+        self.is_sample.update(matches!(source, Source::Sample(_)));
         self.source.update(Some(source));
         self.folders.update(folders);
         if let Some(folder) = initial {
@@ -156,12 +544,15 @@ impl Mail {
     }
 
     pub fn choose_folder(&self, folder: Folder) {
-        if self.suspended.read() || self.folder.read().as_ref() == Some(&folder) {
+        if self.suspended.read()
+            || self.mutating.read()
+            || self.folder.read().as_ref() == Some(&folder)
+        {
             return;
         }
         self.reset_page();
         self.folder.update(Some(folder));
-        self.selected.update_if_changes(None);
+        self.clear_selection();
         self.scroll.scroll_to(0, ScrollAlign::Start, false);
         self.refresh();
     }
@@ -172,44 +563,38 @@ impl Mail {
         }
         let rows = self.rows.read();
         let visible = self.scroll.visible_range().read();
-        let anchor = rows
+        let anchor = self
+            .search
+            .results
+            .read()
             .get(visible.start)
             .filter(|_| !visible.is_empty())
             .map(|row| row.id.clone());
         match self.source.read() {
-            Some(Source::Sample) => {
-                let Some(folder) = self.sample_folder() else {
-                    return;
-                };
-                let (first, mut more) = fixtures::page(folder, 0);
-                let mut replacement = first.to_vec();
-                while more && replacement.len() < rows.len() {
-                    let (page, has_more) = fixtures::page(folder, replacement.len());
-                    replacement.extend_from_slice(&page);
-                    more = has_more;
-                }
-                self.replace(replacement.into(), anchor);
-                self.has_more.update_if_changes(more);
+            Some(Source::Sample(_)) => {
+                self.show_sample(rows.len().max(fixtures::PAGE_SIZE), anchor)
             }
-            Some(Source::Online(reader)) => self.fetch(reader, None, anchor),
+            Some(Source::Online(reader)) => {
+                if self.reading.read() == Reading::Loading {
+                    self.load_detail();
+                }
+                self.fetch(reader, None, anchor);
+            }
             None => {}
         }
     }
 
     pub fn load_more(&self) {
-        if self.suspended.read() || self.loading.read() || !self.has_more.read() {
+        if self.suspended.read()
+            || self.mutating.read()
+            || self.loading.read()
+            || !self.has_more.read()
+        {
             return;
         }
         match self.source.read() {
-            Some(Source::Sample) => {
-                let Some(folder) = self.sample_folder() else {
-                    return;
-                };
-                let rows = self.rows.read();
-                let (page, more) = fixtures::page(folder, rows.len());
-                self.rows
-                    .update(rows.iter().chain(page.iter()).cloned().collect::<Rc<[_]>>());
-                self.has_more.update_if_changes(more);
+            Some(Source::Sample(_)) => {
+                self.show_sample(self.rows.read().len() + fixtures::PAGE_SIZE, None)
             }
             Some(Source::Online(reader)) => {
                 if let Some(cursor) = self.cursor.read() {
@@ -220,19 +605,28 @@ impl Mail {
         }
     }
 
-    fn sample_folder(&self) -> Option<SampleFolder> {
-        let folder = self.folder.read()?;
-        SampleFolder::ALL
-            .into_iter()
-            .find(|sample| sample.id() == folder.id)
+    fn show_sample(&self, limit: usize, anchor: Option<MessageId>) {
+        let (Some(Source::Sample(store)), Some(folder)) = (self.source.read(), self.folder.read())
+        else {
+            return;
+        };
+        let store = store.borrow();
+        let rows = &store[&folder.id];
+        self.replace(rows.iter().take(limit).cloned().collect(), anchor);
+        self.has_more.update_if_changes(rows.len() > limit);
+    }
+
+    fn next_sequence(&self) -> u64 {
+        let id = self.sequence.get() + 1;
+        self.sequence.set(id);
+        id
     }
 
     fn fetch(&self, reader: Reader, cursor: Option<Cursor>, anchor: Option<MessageId>) {
         let Some(folder) = self.folder.read() else {
             return;
         };
-        let id = self.sequence.get() + 1;
-        self.sequence.set(id);
+        let id = self.next_sequence();
         self.loading.update_if_changes(true);
         self.error.update_if_changes(None);
         self.request.update(Some(Request {
@@ -280,8 +674,7 @@ impl Mail {
         self.queried.update(seen);
         if append {
             let rows = self.rows.read();
-            self.rows
-                .update(rows.iter().cloned().chain(page.rows).collect::<Rc<[_]>>());
+            self.set_rows(rows.iter().cloned().chain(page.rows).collect::<Rc<[_]>>());
         } else {
             self.replace(page.rows.into(), request.anchor);
         }
@@ -290,19 +683,26 @@ impl Mail {
     }
 
     fn replace(&self, rows: Rc<[Summary]>, anchor: Option<MessageId>) {
-        let index = anchor.and_then(|id| rows.iter().position(|row| row.id == id));
+        let index = anchor.and_then(|id| {
+            self.search
+                .apply(rows.clone())
+                .iter()
+                .position(|row| row.id == id)
+        });
         let visible = self.scroll.visible_range().read();
-        self.rows.update(rows);
+        self.set_rows(rows);
         if let Some(index) = index.filter(|&index| index != visible.start) {
             self.scroll.scroll_to(index, ScrollAlign::Start, false);
         }
     }
 
     fn reset_page(&self) {
+        self.dialogs.reset();
+        self.search.clear();
         self.request.update(None);
         self.loading.update_if_changes(false);
         self.error.update_if_changes(None);
-        self.rows.update(Rc::from([]));
+        self.set_rows(Rc::from([]));
         self.has_more.update_if_changes(false);
         self.cursor.update(None);
         self.queried.update(Rc::default());
@@ -312,19 +712,35 @@ impl Mail {
         self.suspended.update_if_changes(suspended);
         if suspended {
             self.request.update(None);
+            self.detail_request.update(None);
             self.loading.update_if_changes(false);
+        } else if self.reading.read() == Reading::Loading && self.detail_request.read().is_none() {
+            self.load_detail();
         }
     }
 
     pub fn reset(&self) {
-        self.suspend(false);
+        self.clear_selection();
+        self.suspended.update_if_changes(false);
         self.source.update(None);
         self.folders.update(Rc::from([]));
         self.folder.update(None);
-        self.selected.update_if_changes(None);
+        self.change_request.update(None);
+        self.mutating.update_if_changes(false);
+        self.action_error.update_if_changes(None);
         self.reset_page();
         self.scroll.scroll_to(0, ScrollAlign::Start, false);
     }
+}
+
+/// The JMAP message ids among `ids`; the sample mailbox keeps local ids.
+fn online_ids(ids: &[MessageId]) -> Vec<String> {
+    ids.iter()
+        .filter_map(|id| match id {
+            MessageId::Online(id) => Some(id.clone()),
+            MessageId::Sample(_) => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -340,7 +756,7 @@ mod tests {
         mail.load_more();
         let rows = mail.rows.read();
         let selected = rows[16].id.clone();
-        mail.selected.update(Some(selected.clone()));
+        assert!(mail.select(selected.clone()));
         mail.refresh();
         assert_eq!(mail.rows.read(), rows);
         assert_eq!(mail.selected.read(), Some(selected));
@@ -350,6 +766,55 @@ mod tests {
         assert_eq!(mail.selected.read(), None);
         mail.reset();
         assert!(mail.folder.read().is_none());
+    }
+
+    #[test]
+    fn detail_requests_are_scoped_to_selection_refresh_and_connection() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        let inbox = Folder {
+            id: "inbox".into(),
+            name: "Inbox".into(),
+            inbox: true,
+        };
+        let archive = Folder {
+            id: "archive".into(),
+            name: "Archive".into(),
+            inbox: false,
+        };
+        mail.open_online(Reader::fixture(), vec![inbox, archive.clone()]);
+
+        mail.select(MessageId::Online("first".into()));
+        let first = mail.detail_request.read().unwrap().sequence;
+        mail.select(MessageId::Online("second".into()));
+        let second = mail.detail_request.read().unwrap().sequence;
+        mail.finish_detail(first, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Loading);
+
+        mail.refresh();
+        let refreshed = mail.detail_request.read().unwrap().sequence;
+        mail.finish_detail(second, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Loading);
+        mail.finish_detail(refreshed, Err(Error::Network));
+        assert_eq!(mail.reading.read(), Reading::Failed(Error::Network));
+
+        mail.retry_detail();
+        let retry = mail.detail_request.read().unwrap().sequence;
+        mail.suspend(true);
+        mail.finish_detail(retry, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Loading);
+        mail.suspend(false);
+        let resumed = mail.detail_request.read().unwrap().sequence;
+        assert_ne!(retry, resumed);
+        mail.choose_folder(archive);
+        mail.finish_detail(resumed, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Idle);
+
+        mail.select(MessageId::Online("third".into()));
+        let disconnected = mail.detail_request.read().unwrap().sequence;
+        mail.reset();
+        mail.finish_detail(disconnected, Ok(None));
+        assert_eq!(mail.reading.read(), Reading::Idle);
     }
 
     #[test]
@@ -387,5 +852,284 @@ mod tests {
         mail.finish_page(disconnected.id, Err(Error::Network));
         assert!(mail.rows.read().is_empty());
         assert_eq!(mail.error.read(), None);
+    }
+
+    fn summary(id: &str, unread: bool) -> Summary {
+        Summary {
+            id: MessageId::Online(id.into()),
+            sender: format!("Sender {id}"),
+            subject: format!("Subject {id}"),
+            received_at: "2026-12-10T09:00:00Z".into(),
+            preview: format!("Preview {id}"),
+            unread,
+            flagged: false,
+            has_attachment: false,
+        }
+    }
+
+    /// An online mailbox whose inbox page is already loaded with `rows`.
+    fn open_inbox(scope: &ReactiveScope, rows: Vec<Summary>) -> Mail {
+        let mail = Mail::new(&SetupContext::new_root(scope));
+        mail.open_online(
+            Reader::fixture(),
+            vec![Folder {
+                id: "inbox".into(),
+                name: "Inbox".into(),
+                inbox: true,
+            }],
+        );
+        let request = mail.request.read().unwrap().id;
+        let queried_ids: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match &row.id {
+                MessageId::Online(id) => Some(id.clone()),
+                MessageId::Sample(_) => None,
+            })
+            .collect();
+        mail.finish_page(
+            request,
+            Ok(Page {
+                rows,
+                queried_ids,
+                next: None,
+            }),
+        );
+        mail
+    }
+
+    #[test]
+    fn keyword_changes_apply_optimistically_serialize_and_roll_back() {
+        let scope = ReactiveScope::new();
+        let mail = open_inbox(&scope, vec![summary("m1", true), summary("m2", false)]);
+
+        mail.mark_seen(Rc::from([MessageId::Online("m1".into())]), true);
+        assert!(!mail.rows.read()[0].unread);
+        assert!(mail.mutating.read());
+        let pending = mail.change_request.read().unwrap().clone();
+        assert_eq!(
+            pending.change,
+            Change::Keywords {
+                ids: vec!["m1".into()],
+                seen: Some(true),
+                flagged: None,
+            }
+        );
+
+        // A second change cannot overlap the first.
+        mail.set_flagged(Rc::from([MessageId::Online("m2".into())]), true);
+        assert!(!mail.rows.read()[1].flagged);
+
+        mail.finish_change(pending.id, Ok(()));
+        assert!(!mail.mutating.read());
+        assert_eq!(mail.action_error.read(), None);
+
+        mail.set_flagged(Rc::from([MessageId::Online("m2".into())]), true);
+        assert!(mail.rows.read()[1].flagged);
+        let flagged = mail.change_request.read().unwrap().clone();
+        assert_eq!(
+            flagged.change,
+            Change::Keywords {
+                ids: vec!["m2".into()],
+                seen: None,
+                flagged: Some(true),
+            }
+        );
+        mail.finish_change(flagged.id, Err(Error::Action));
+        assert_eq!(mail.action_error.read(), Some(Error::Action));
+        assert!(!mail.rows.read()[1].flagged);
+    }
+
+    #[test]
+    fn delete_drops_rows_and_clears_a_removed_selection() {
+        let scope = ReactiveScope::new();
+        let mail = open_inbox(&scope, vec![summary("m1", true), summary("m2", false)]);
+        mail.select(MessageId::Online("m1".into()));
+
+        mail.delete(Rc::from([MessageId::Online("m1".into())]));
+        assert_eq!(mail.rows.read().len(), 1);
+        assert_eq!(mail.selected.read(), Some(MessageId::Online("m1".into())));
+        let pending = mail.change_request.read().unwrap().clone();
+        assert_eq!(
+            pending.change,
+            Change::Destroy {
+                ids: vec!["m1".into()]
+            }
+        );
+        mail.finish_change(pending.id, Ok(()));
+        assert_eq!(mail.selected.read(), None);
+        assert_eq!(mail.reading.read(), Reading::Idle);
+
+        // A rejected delete puts the row back and surfaces the error. Only
+        // m2 remains, so dropping it leaves none until the rollback.
+        mail.delete(Rc::from([MessageId::Online("m2".into())]));
+        assert!(mail.rows.read().is_empty());
+        let failed = mail.change_request.read().unwrap().clone();
+        mail.finish_change(failed.id, Err(Error::Network));
+        assert_eq!(mail.rows.read().len(), 1);
+        assert_eq!(mail.action_error.read(), Some(Error::Network));
+    }
+
+    #[test]
+    fn move_leaves_the_folder_and_rejects_same_folder_moves() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_online(
+            Reader::fixture(),
+            vec![
+                Folder {
+                    id: "inbox".into(),
+                    name: "Inbox".into(),
+                    inbox: true,
+                },
+                Folder {
+                    id: "archive".into(),
+                    name: "Archive".into(),
+                    inbox: false,
+                },
+            ],
+        );
+        let request = mail.request.read().unwrap().id;
+        mail.finish_page(
+            request,
+            Ok(Page {
+                rows: vec![summary("m1", true), summary("m2", false)],
+                queried_ids: vec!["m1".into(), "m2".into()],
+                next: None,
+            }),
+        );
+
+        let archive = mail.folders.read()[1].clone();
+        mail.move_to(Rc::from([MessageId::Online("m1".into())]), archive.clone());
+        assert_eq!(mail.rows.read().len(), 1);
+        let pending = mail.change_request.read().unwrap().clone();
+        assert_eq!(
+            pending.change,
+            Change::Move {
+                ids: vec!["m1".into()],
+                from: "inbox".into(),
+                to: "archive".into(),
+            }
+        );
+        mail.finish_change(pending.id, Ok(()));
+
+        // Moving inside the folder being viewed changes nothing.
+        mail.move_to(
+            Rc::from([MessageId::Online("m2".into())]),
+            mail.folder.read().unwrap(),
+        );
+        assert!(mail.change_request.read().is_none());
+        assert_eq!(mail.rows.read().len(), 1);
+    }
+
+    #[test]
+    fn sample_changes_stay_local_without_a_server_round_trip() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_sample();
+        let count = mail.rows.read().len();
+        assert_eq!(count, 12);
+        assert!(mail.rows.read()[0].unread);
+
+        let first = mail.rows.read()[0].id.clone();
+        mail.mark_seen(Rc::from([first.clone()]), true);
+        assert!(!mail.rows.read()[0].unread);
+        assert!(mail.change_request.read().is_none());
+        assert!(!mail.mutating.read());
+
+        mail.delete(Rc::from([first]));
+        assert_eq!(mail.rows.read().len(), count - 1);
+        assert!(mail.change_request.read().is_none());
+    }
+
+    #[test]
+    fn a_failed_change_does_not_clobber_rows_that_moved_on() {
+        let scope = ReactiveScope::new();
+        let mail = open_inbox(&scope, vec![summary("m1", true), summary("m2", false)]);
+        mail.mark_seen(Rc::from([MessageId::Online("m1".into())]), true);
+        let pending = mail.change_request.read().unwrap().clone();
+
+        // The folder refreshes with different rows while the change flies.
+        mail.refresh();
+        let refreshed = mail.request.read().unwrap().id;
+        mail.finish_page(
+            refreshed,
+            Ok(Page {
+                rows: vec![summary("m9", true)],
+                queried_ids: vec!["m9".into()],
+                next: None,
+            }),
+        );
+
+        mail.finish_change(pending.id, Err(Error::Action));
+        // The stale snapshot is not restored; the folder is re-read instead.
+        assert_eq!(mail.rows.read().len(), 1);
+        assert_eq!(mail.action_error.read(), Some(Error::Action));
+        assert!(mail.request.read().is_some());
+    }
+
+    #[test]
+    fn search_combines_with_filters_and_tracks_changes_and_new_pages() {
+        use crate::filter::Filter;
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        let results = || {
+            scope.tick(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+            mail.search.results.read()
+        };
+        mail.open_sample();
+        assert_eq!(results().len(), 12);
+        mail.search.editor.set_text("  MaRa ");
+        assert_eq!(results().len(), 2);
+        mail.search.filter.update(Filter::Unread);
+        let id = results()[0].id.clone();
+        mail.select(id.clone());
+        mail.mark_seen(Rc::from([id.clone()]), true);
+        assert_eq!(results().len(), 1);
+        assert_eq!(mail.selected.read(), Some(id));
+        mail.load_more();
+        assert_eq!(results().len(), 3);
+        mail.search.editor.set_text("thermos");
+        assert_eq!(results().len(), 3);
+        mail.search.filter.update(Filter::Attachments);
+        assert!(results().is_empty());
+        mail.search.editor.set_text("journal");
+        assert_eq!(results().len(), 2);
+        mail.search.filter.update(Filter::Flagged);
+        assert_eq!(results().len(), 1);
+        mail.choose_folder(mail.folders.read()[1].clone());
+        assert!(!mail.search.active());
+        assert_eq!(results().len(), 6);
+    }
+
+    #[test]
+    fn sample_move_preserves_content_and_delete_survives_paging() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_sample();
+        let folders = mail.folders.read();
+        let id = mail.rows.read()[0].id.clone();
+        let ids = Rc::from([id.clone()]);
+        mail.select(id.clone());
+        let reading = mail.reading.read();
+        mail.set_flagged(Rc::clone(&ids), true);
+        mail.move_to(Rc::clone(&ids), folders[1].clone());
+        assert!(mail.selected.read().is_none());
+        mail.load_more();
+        mail.refresh();
+        mail.load_more();
+        let unique: HashSet<_> = mail.rows.read().iter().map(|row| row.id.clone()).collect();
+        assert_eq!(unique.len(), 31);
+        assert!(!unique.contains(&id));
+        mail.choose_folder(folders[1].clone());
+        assert_eq!(mail.rows.read()[0].id, id);
+        assert!(mail.rows.read()[0].flagged);
+        mail.select(id.clone());
+        assert_eq!(mail.reading.read(), reading);
+        mail.delete(ids);
+        mail.refresh();
+        assert_eq!(mail.rows.read().len(), 6);
+        assert!(mail.selected.read().is_none());
+        mail.open_sample();
+        assert_eq!(mail.rows.read()[0].id, id);
     }
 }

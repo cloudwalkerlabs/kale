@@ -2,20 +2,27 @@ use reactive::core::ContextKey;
 use reactive::prelude::*;
 
 mod account;
+mod actions;
+mod body;
 mod config;
+mod dates;
+mod design;
+mod filter;
 mod fixtures;
 mod jmap;
 mod mail;
 mod panes;
 mod viewport;
 
+include!(concat!(env!("OUT_DIR"), "/resources.rs"));
+
 use account::{App, Screen};
 use mail::{Folder, Mail, MessageId, Summary};
 
 const TITLE: &str = "JMAP Mail";
 const WIDE_WIDTH: usize = 960;
-const FOLDERS_WIDTH: usize = 208;
-const MESSAGES_WIDTH: usize = 330;
+const FOLDERS_WIDTH: usize = 216;
+const MESSAGES_WIDTH: usize = 370;
 const DIVIDER_WIDTH: usize = 1;
 
 static APP: ContextKey<App> = ContextKey::new();
@@ -54,7 +61,8 @@ fn setup_view(ctx: &mut SetupContext) {
 }
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
-    let width = ctx.create_signal(0_usize);
+    app.mail.dialogs.mount(ctx, app.mail.clone());
+    let wide = ctx.create_signal(false);
     ctx.child(
         column(0)
             .surface_style(
@@ -65,22 +73,19 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
                 .into_signal(),
             )
             .with_child({
-                let width = width.clone();
-                move |_| viewport::probe(move |measured| width.update_if_changes(measured as usize))
+                let wide = wide.clone();
+                move |_| {
+                    viewport::probe(move |width| wide.update_if_changes(width >= WIDE_WIDTH as f32))
+                }
             })
             .with_child(move |layout| {
                 let fill = fill(&layout);
                 Show::new(
-                    {
-                        let width = width.clone();
-                        move || width.read() >= WIDE_WIDTH
-                    },
+                    move || wide.read(),
                     {
                         let app = app.clone();
                         let fill = fill.clone();
-                        move || {
-                            Box::new(wide_mail(app.clone(), width.clone()).modifier(fill.clone()))
-                        }
+                        move || Box::new(wide_mail(app.clone()).modifier(fill.clone()))
                     },
                     move || {
                         let app = app.clone();
@@ -92,7 +97,7 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
     );
 }
 
-fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
+fn wide_mail(app: App) -> Flex {
     let mail = app.mail.clone();
     Flex::new(
         FlexProps {
@@ -110,7 +115,7 @@ fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
         let mail = mail.clone();
         move |_| {
             panes::messages(mail.clone(), None, move |id| {
-                mail.selected.update_if_changes(Some(id));
+                mail.select(id);
             })
             .modifier(Modifier::new().width(MESSAGES_WIDTH))
         }
@@ -118,15 +123,7 @@ fn wide_mail(app: App, width: StoredSignal<usize>) -> Flex {
     .with_child(|_| {
         Divider::new(DividerOrientation::Vertical).modifier(Modifier::new().width(DIVIDER_WIDTH))
     })
-    .with_child(move |_| {
-        let viewport = width.clone();
-        panes::reader(mail, None, Some(width))
-            .modifier(Modifier::new().width(move || reader_width(viewport.read())))
-    })
-}
-
-fn reader_width(viewport: usize) -> usize {
-    viewport.saturating_sub(FOLDERS_WIDTH + MESSAGES_WIDTH + 2 * DIVIDER_WIDTH)
+    .with_child(move |layout| panes::reader(mail, None).modifier(fill(&layout)))
 }
 
 enum Route {
@@ -136,15 +133,18 @@ enum Route {
 
 fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     let nav = NavStack::new(ctx, Route::Messages);
-    if app.mail.selected.read().is_some() {
+    if app.mail.selected().read().is_some() {
         nav.push(Route::Reader);
     }
     let routes = nav.routes();
-    let selected = app.mail.selected.clone();
+    let mail = app.mail.clone();
+    let reader_nav = nav.clone();
     ctx.create_effect(move |_, previous: Option<bool>| {
         let detail = routes.read().len() > 1;
         if previous == Some(true) && !detail {
-            selected.update_if_changes(None);
+            mail.clear_selection();
+        } else if detail && mail.selected().read().is_none() {
+            reader_nav.pop();
         }
         detail
     });
@@ -164,14 +164,13 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
                     mail.clone(),
                     Some(drawer.clone()),
                     move |id| {
-                        if !nav.can_pop().read() {
-                            mail.selected.update_if_changes(Some(id));
+                        if !nav.can_pop().read() && mail.select(id) {
                             nav.push(Route::Reader);
                         }
                     },
                 ))
             }
-            Route::Reader => Box::new(panes::reader(app.mail.clone(), Some(nav.clone()), None)),
+            Route::Reader => Box::new(panes::reader(app.mail.clone(), Some(nav.clone()))),
         })
         .title(|route| match route {
             Route::Messages => TITLE.into(),
