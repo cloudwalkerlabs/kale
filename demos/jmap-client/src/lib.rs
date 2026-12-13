@@ -6,6 +6,7 @@ mod actions;
 mod body;
 mod config;
 mod dates;
+mod design;
 mod filter;
 mod fixtures;
 mod jmap;
@@ -20,8 +21,8 @@ use mail::{Folder, Mail, MessageId, Summary};
 
 const TITLE: &str = "JMAP Mail";
 const WIDE_WIDTH: usize = 960;
-const FOLDERS_WIDTH: usize = 208;
-const MESSAGES_WIDTH: usize = 330;
+const FOLDERS_WIDTH: usize = 216;
+const MESSAGES_WIDTH: usize = 370;
 const DIVIDER_WIDTH: usize = 1;
 
 static APP: ContextKey<App> = ContextKey::new();

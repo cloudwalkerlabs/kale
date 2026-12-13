@@ -52,8 +52,11 @@ It shows when a message was removed, its body is unavailable or truncated, or
 the request can be retried. Opening a message leaves its read status unchanged.
 
 Search matches the sender, subject, and preview of loaded messages. Combine it
-with **Unread**, **Flagged**, or **Files** (messages with attachments). Choose
-**Load more messages** to include another page. **Clear** resets both controls.
+with **Unread**, **Flagged**, or **Files** (messages with attachments). In a
+wide layout, use the sidebar shortcuts. Their counts cover the loaded folder
+before search. Select the same shortcut again to turn it off. Choose **Load
+more messages** to include another page. The × in the search field resets
+both search and filters.
 
 The reader buttons and row context menu (right-click or long-press) change
 read status, set or remove flags, move mail between folders, and delete mail.

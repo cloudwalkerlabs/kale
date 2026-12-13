@@ -128,6 +128,11 @@ Native interaction checks used `navigation-demo`:
 The [email client gap review](../demos/jmap-client/gaps.md) links these priorities
 to the demo workarounds, native platform guidance, and acceptance checks.
 
+The [five-platform mailbox review](../demos/jmap-client/gaps.md#findings-from-the-five-platform-mailbox-redesign)
+adds checks for minimum and maximum widths, custom command states, label
+alignment, contrast and iOS vector packaging. Prioritize removing the
+backend-specific sizing branches in the inbox and account form.
+
 1. **Folder drawer and sidebar.** Add Android leading-edge drawer integration
    and document sidebar or navigation-pane equivalents. Preserve folder
    selection, focus, and Back behavior.

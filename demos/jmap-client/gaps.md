@@ -8,6 +8,54 @@ JMAP requests, mail data, sync policy, and send semantics. Reactive's work is to
 make those flows straightforward to build with native controls and platform
 services. The [roadmap](../../docs/roadmap.md#jmap-app-follow-ups) tracks that work.
 
+## Findings from the five-platform mailbox redesign
+
+The review used the sample mailbox on AppKit, UIKit, Android Views, GTK and
+WinUI. Open **Saturday at the tide pools** for a long preview and a multiline
+body. **Proofs for the field journal** has an attachment and **June volunteer
+roster** is flagged. These make missing text and displaced trailing icons easy
+to spot. The desktop captures used the native window renderers. Mobile checks
+used an iPhone 17 simulator and a Pixel 8 emulator. These observations cover
+the captured layouts. Large type, dark mode and screen readers still need a pass.
+
+### Layout issues still handled in the app
+
+| Gap | What happened and how the demo handles it | Framework acceptance check |
+| --- | --- | --- |
+| Shrinking text beside fixed controls | On AppKit and UIKit, long previews pushed timestamps and attachment icons outside the row. An explicit zero width with flex growth fixed the Apple layout. GTK logged repeated minimum-width warnings with that hint. WinUI showed avatars but lost the text. [The row helper](src/panes.rs) skips the hint on GTK and WinUI. | Add a shared minimum-width modifier or correct minimum-content measurement. One row definition should truncate only the text at 320 and 370 logical pixels, retain status icons and emit no measurement warnings. |
+| Maximum width for a centered form | A fixed 460-point form clipped both edges on phones. A shrinking flex basis and zero width fit the phones but left a large blank gap in WinUI. The [setup form](src/panes.rs) uses a separate Windows size rule. | Support a maximum width independent of the preferred width. Resize through 320, 460 and 1180 logical pixels. Keep the form centered, every field reachable and the primary action above the end of the scroll range. |
+| Native label alignment | On Android the reader action captions sat at the leading edge even with center alignment. The [action strip](src/actions.rs) centers the label view inside another row. | Render four equal slots with different caption lengths and check the center of each icon against its caption at two font scales and in RTL. |
+| Custom command semantics | [Pressable](../../ui-core/src/widgets/pressable.rs) has no shared enabled or selected signal. The demo guards clicks, dims unavailable actions and adds selection to accessibility labels. A dimmed action can still appear enabled to assistive technology. | Bind enabled and selected state to native controls. Verify keyboard, pointer, VoiceOver and TalkBack behavior while a change is pending and after a rejected change. Restore focus after a modal closes. |
+| Color roles | [Mailbox colors](src/design.rs) supply explicit pairs for dark panels, colored actions and selection. Platform secondary backgrounds alone did not make the selected row distinct in the light AppKit capture. | Provide theme pairs for selection, inverse surfaces and their foregrounds. Verify contrast in light, dark and high-contrast modes and expose selection independently of color. |
+
+### Backend fixes made during capture
+
+- **AppKit scroll background.** The folder list showed a white rectangle
+  inside the dark sidebar, including below the last row. The [scroll host](../../ui-core/src/appkit/ui/scroll_view.rs)
+  now leaves the background to its parent. Setup supplies its own background.
+  Check both short and overflowing content over a colored surface.
+- **GTK and WinUI pressables.** Custom rows inherited ordinary button chrome.
+  [GTK](../../ui-core/src/gtk/ui/pressable.rs) now uses the flat style.
+  [WinUI](../../ui-core/src/winui/pressable.rs) uses the subtle style with zero
+  padding and stretches both the host and its content. Confirm the entire row
+  is clickable and the focus ring, hover and pressed states remain visible.
+  These changes affect every custom pressable, including other demos.
+
+### Packaging and capture checks
+
+An older installed CLI generated an iOS project without the new image sets.
+The app launched with blank menu, refresh and action icons. Rebuilding
+`cargo-reactive` from this checkout and regenerating the project staged all
+18 image sets. A successful Rust build alone cannot catch this mismatch.
+Check that the generated catalog contains every vector referenced by the
+app and that the installed simulator app renders the plane and search icons.
+A CLI compatibility diagnostic would make this failure easier to find.
+
+The GTK capture harness requested row zero after the first layout because
+the initial snapshot showed the end of the inbox. Reproduce with a normal
+launch before attributing this to scrolling, focus or timing. Check the first
+visible message after mount and after opening and closing a reader.
+
 ## Start with the gaps the reader exposed
 
 ### Drawer and native folder navigation
@@ -32,7 +80,7 @@ returns focus to the trigger.
 ### Material bottom sheet on Android
 
 Android `Sheet` hosts a plain `android.app.Dialog` anchored to the bottom. The
-folder picker uses a fixed 340-logical-pixel height after its flex-growing body
+folder picker uses a fixed 390-logical-pixel height after its flex-growing body
 rendered an empty dimmed dialog at wrap content. A reusable Material
 `BottomSheetDialog` integration would serve flows such as **Move to folder**
 and **Attachment actions**. Provide a supported way to mount Reactive content

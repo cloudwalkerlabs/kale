@@ -1,4 +1,6 @@
 use super::*;
+use assets::icons;
+use design::*;
 use std::rc::Rc;
 
 /// Capture the message when opening a dialog. The original list row may
@@ -109,7 +111,7 @@ enum Action {
     Delete,
 }
 
-fn button(mail: Mail, id: MessageId, action: Action) -> Button {
+fn button(mail: Mail, id: MessageId, action: Action, modifier: Modifier) -> Pressable {
     let row = move |mail: &Mail| mail.rows.read().iter().find(|row| row.id == id).cloned();
     let label = {
         let mail = mail.clone();
@@ -120,8 +122,8 @@ fn button(mail: Mail, id: MessageId, action: Action) -> Button {
                 Action::Read => "Mark unread",
                 Action::Flag if row(&mail).is_some_and(|row| row.flagged) => "Unflag",
                 Action::Flag => "Flag",
-                Action::Move => "Move…",
-                Action::Delete => "Delete…",
+                Action::Move => "Move",
+                Action::Delete => "Delete",
             }
             .to_owned()
         }
@@ -135,32 +137,55 @@ fn button(mail: Mail, id: MessageId, action: Action) -> Button {
                 && (!matches!(action, Action::Move) || mail.folders.read().len() > 1)
         }
     };
-    Button::new(label, move || {
-        let Some(row) = row(&mail) else { return };
-        match action {
-            Action::Read => mail.mark_seen(Rc::from([row.id]), row.unread),
-            Action::Flag => mail.set_flagged(Rc::from([row.id]), !row.flagged),
-            Action::Move => mail.dialogs.move_message(row),
-            Action::Delete => mail.dialogs.confirm_delete(row),
-        }
-    })
-    .enabled(enabled)
+    let (asset, tint) = match action {
+        Action::Read => (icons::ENVELOPE_OPEN, MINT),
+        Action::Flag => (icons::FLAG, GOLD),
+        Action::Move => (icons::FOLDER, WHITE),
+        Action::Delete => (icons::TRASH, Color::rgba(1., 0.68, 0.67, 1.)),
+    };
+    let state = enabled.clone();
+    let description = label.clone();
+    Pressable::new(
+        move |_| {
+            column(5)
+                .modifier(Modifier::new().paddings(EdgeInsets::symmetric(11, 0)))
+                .surface_style(move || SurfaceStyle {
+                    opacity: if state() { 1. } else { 0.48 },
+                    ..Default::default()
+                })
+                .with_child(move |_| centered(0).with_child(move |_| glyph(asset, 19, tint)))
+                .with_child(move |_| {
+                    centered(0).with_child(move |_| {
+                        Label::new(label)
+                            .font_size(11.)
+                            .font_weight(FontWeight::Semibold.into_signal())
+                            .alignment(TextAlignment::Center.into_signal())
+                            .color(WHITE.into_signal())
+                    })
+                })
+        },
+        move || {
+            if !enabled() {
+                return;
+            }
+            let Some(row) = row(&mail) else { return };
+            match action {
+                Action::Read => mail.mark_seen(Rc::from([row.id]), row.unread),
+                Action::Flag => mail.set_flagged(Rc::from([row.id]), !row.flagged),
+                Action::Move => mail.dialogs.move_message(row),
+                Action::Delete => mail.dialogs.confirm_delete(row),
+            }
+        },
+    )
+    .modifier(modifier.accessibility(move || Accessibility::new().label(description())))
 }
 
 pub fn toolbar(mail: Mail, id: MessageId) -> Flex {
-    let mut bar = Flex::new(
-        FlexProps {
-            direction: FlexDirection::Row,
-            wrap: FlexWrap::Wrap,
-            gap: FlexUnit::Absolute(6),
-            ..Default::default()
-        }
-        .into_signal(),
-    );
+    let mut bar = panes::icon_row(0).surface_style(paint(PANEL, 14.).into_signal());
     for action in [Action::Read, Action::Flag, Action::Move, Action::Delete] {
         let mail = mail.clone();
         let id = id.clone();
-        bar = bar.with_child(move |_| button(mail, id, action));
+        bar = bar.with_child(move |layout| button(mail, id, action, fill(&layout)));
     }
     bar
 }

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use reactive::prelude::*;
 
-use crate::Summary;
+use crate::{Summary, assets::icons, design::*};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -61,19 +61,24 @@ impl Search {
     }
 }
 
+impl Filter {
+    fn includes(self, row: &Summary) -> bool {
+        match self {
+            Self::All => true,
+            Self::Unread => row.unread,
+            Self::Flagged => row.flagged,
+            Self::Attachments => row.has_attachment,
+        }
+    }
+}
+
 fn matching(rows: Rc<[Summary]>, query: &str, filter: Filter) -> Rc<[Summary]> {
     if filter == Filter::All && query.is_empty() {
         return rows;
     }
     rows.iter()
         .filter(|row| {
-            let included = match filter {
-                Filter::All => true,
-                Filter::Unread => row.unread,
-                Filter::Flagged => row.flagged,
-                Filter::Attachments => row.has_attachment,
-            };
-            included
+            filter.includes(row)
                 && (query.is_empty()
                     || [&row.sender, &row.subject, &row.preview]
                         .iter()
@@ -83,7 +88,71 @@ fn matching(rows: Rc<[Summary]>, query: &str, filter: Filter) -> Rc<[Summary]> {
         .collect()
 }
 
-pub fn controls(search: Search) -> Flex {
+pub fn sidebar(mail: crate::Mail) -> Flex {
+    let mut shortcuts = super::column(4).with_child(|_| {
+        super::title("QUICK FILTERS", 11.)
+            .color(FOG.into_signal())
+            .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 6)))
+    });
+    for (filter, name, asset, tint) in [
+        (Filter::Unread, "Unread", icons::ENVELOPE, MINT),
+        (Filter::Flagged, "Flagged", icons::FLAG, GOLD),
+        (Filter::Attachments, "Attachments", icons::ATTACHMENT, FOG),
+    ] {
+        let current = mail.search.filter.clone();
+        let rows = mail.rows.clone();
+        shortcuts = shortcuts.with_child(move |_| {
+            let active = current.clone();
+            let description = current.clone();
+            Pressable::new(
+                move |_| {
+                    super::panes::icon_row(8)
+                        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(11, 9)))
+                        .surface_style(move || {
+                            paint(if active.read() == filter { PANEL } else { NAVY }, 9.)
+                        })
+                        .with_child(move |_| glyph(asset, 17, tint))
+                        .with_child(move |layout| {
+                            Label::new(name)
+                                .font_size(14.)
+                                .color(WHITE.into_signal())
+                                .modifier(super::fill(&layout))
+                        })
+                        .with_child(move |_| {
+                            super::title(
+                                move || {
+                                    rows.read()
+                                        .iter()
+                                        .filter(|row| filter.includes(row))
+                                        .count()
+                                        .to_string()
+                                },
+                                12.,
+                            )
+                            .color(FOG.into_signal())
+                        })
+                },
+                move || {
+                    current.update_if_changes(if current.read() == filter {
+                        Filter::All
+                    } else {
+                        filter
+                    })
+                },
+            )
+            .modifier(Modifier::new().accessibility(move || {
+                Accessibility::new().label(if description.read() == filter {
+                    format!("{name}, selected")
+                } else {
+                    name.to_owned()
+                })
+            }))
+        });
+    }
+    shortcuts
+}
+
+pub fn controls(search: Search, compact: bool) -> Flex {
     let mut filters = super::panes::icon_row(4);
     for (filter, label) in [
         (Filter::All, "All"),
@@ -99,11 +168,10 @@ pub fn controls(search: Search) -> Flex {
             let color = active.clone();
             Pressable::new(
                 move |_| {
-                    super::column(0)
-                        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 0)))
+                    centered(0)
+                        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(10, 0)))
                         .surface_style(move || SurfaceStyle {
-                            background: Some(Color::SecondaryBackground),
-                            border: style().then_some((1.5, Color::Accent)),
+                            background: Some(if style() { BLUE } else { WASH }),
                             corner_radius: 10.0,
                             ..Default::default()
                         })
@@ -112,7 +180,7 @@ pub fn controls(search: Search) -> Flex {
                                 .font_size(12.0)
                                 .font_weight(FontWeight::Semibold.into_signal())
                                 .alignment(TextAlignment::Center.into_signal())
-                                .color(move || if color() { Color::Accent } else { Color::Label })
+                                .color(move || if color() { WHITE } else { Color::Label })
                         })
                 },
                 move || select.update_if_changes(filter),
@@ -131,10 +199,13 @@ pub fn controls(search: Search) -> Flex {
             }))
         });
     }
-    super::column(8)
-        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12)))
+    let controls = super::column(8)
+        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(12, 12)))
         .with_child(move |_| {
-            super::panes::icon_row(6)
+            super::panes::icon_row(8)
+                .modifier(Modifier::new().paddings(EdgeInsets::symmetric(6, 10)))
+                .surface_style(paint(WASH, 11.).into_signal())
+                .with_child(|_| glyph(icons::SEARCH, 17, Color::SecondaryLabel))
                 .with_child({
                     let editor = search.editor.clone();
                     move |layout| {
@@ -147,10 +218,30 @@ pub fn controls(search: Search) -> Flex {
                     }
                 })
                 .with_child(move |_| {
-                    let clear = search.clone();
-                    Button::new("Clear", move || clear.clear())
-                        .enabled(move || search.active() || !search.editor.text().is_empty())
+                    let active = search.clone();
+                    Show::new(
+                        move || active.active() || !active.editor.text().is_empty(),
+                        move || {
+                            let search = search.clone();
+                            Box::new(
+                                Pressable::new(
+                                    |_| glyph(icons::CLOSE, 20, Color::Label),
+                                    move || search.clear(),
+                                )
+                                .modifier(
+                                    Modifier::new().accessibility(
+                                        Accessibility::new().label("Clear search and filters"),
+                                    ),
+                                ),
+                            )
+                        },
+                        || Box::new(()),
+                    )
                 })
-        })
-        .with_child(move |_| filters)
+        });
+    if compact {
+        controls.with_child(move |_| filters)
+    } else {
+        controls
+    }
 }

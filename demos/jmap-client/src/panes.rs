@@ -3,8 +3,9 @@ use std::rc::Rc;
 use super::*;
 use crate::mail::Reading;
 use assets::icons;
+use design::*;
 
-fn icon(
+pub(super) fn icon(
     asset: impl Signal<Value = VectorAsset> + 'static,
     size: usize,
     tint: impl Signal<Value = Option<Color>> + 'static,
@@ -29,9 +30,16 @@ pub(super) fn icon_row(gap: usize) -> Flex {
 }
 
 fn app_heading() -> Flex {
-    icon_row(10)
-        .with_child(|_| icon(icons::ENVELOPE, 32, Some(Color::Accent).into_signal()))
-        .with_child(|_| title(TITLE, 30.0))
+    column(10)
+        .modifier(Modifier::new().paddings(EdgeInsets::all(22)))
+        .surface_style(paint(NAVY, 16.).into_signal())
+        .with_child(|_| brand())
+        .with_child(|_| {
+            Label::new("Connect your account or explore a sample inbox.")
+                .color(FOG.into_signal())
+                .font_size(14.)
+                .max_lines(None.into_signal())
+        })
 }
 
 fn field_label(asset: VectorAsset, label: &'static str) -> Flex {
@@ -73,95 +81,130 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
         let token = token.clone();
         move || token.set_text("")
     });
-    ctx.child(ScrollView::new(ScrollDirection::Vertical, move |_| {
-        column(14)
-            .modifier(Modifier::new().paddings(move || {
-                let overlap = insets
-                    .as_ref()
-                    .map(|value| value.read())
-                    .unwrap_or_default();
-                EdgeInsets {
-                    bottom: 24 + overlap.ime.bottom.max(overlap.safe_area.bottom),
-                    ..EdgeInsets::all(24)
-                }
-            }))
-            .with_child(|_| app_heading())
-            .with_child(|_| {
-                muted("Use a test account. Message actions change mail on the server.")
-                    .max_lines(None.into_signal())
-            })
-            .with_child(|_| Divider::new(DividerOrientation::Horizontal))
-            .with_child(|_| title("Connect an account", 19.0))
-            .with_child(|_| field_label(icons::LINK, "JMAP Session URL"))
-            .with_child({
-                let endpoint = endpoint.clone();
-                move |_| {
-                    TextInput::new(endpoint)
-                        .single_line(true)
-                        .placeholder("https://mail.example.test/.well-known/jmap")
-                        .modifier(
-                            Modifier::new()
-                                .accessibility(Accessibility::new().label("JMAP Session URL")),
-                        )
-                }
-            })
-            .with_child(|_| field_label(icons::KEY, "Bearer token"))
-            .with_child({
-                let token = token.clone();
-                move |_| {
-                    SecureInput::new(token)
-                        .placeholder("Enter your bearer token")
-                        .modifier(
-                            Modifier::new()
-                                .accessibility(Accessibility::new().label("Bearer token")),
-                        )
-                }
-            })
-            .with_child({
-                let app = app.clone();
-                move |_| account_status(app, "Connecting…")
-            })
-            .with_child({
-                let app = app.clone();
-                move |_| {
-                    Show::new(
-                        {
-                            let retry = app.retry_saved.clone();
-                            move || retry.read()
-                        },
-                        move || {
-                            let app = app.clone();
-                            Box::new(
-                                Button::new("Retry saved account", {
-                                    let app = app.clone();
-                                    move || app.restore()
-                                })
-                                .enabled(move || !app.busy.read()),
+    let form = ScrollView::new(ScrollDirection::Vertical, move |_| {
+        Flex::new(
+            FlexProps {
+                direction: FlexDirection::Row,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Start,
+                ..Default::default()
+            }
+            .into_signal(),
+        )
+        .modifier(Modifier::new().paddings(move || {
+            let overlap = insets
+                .as_ref()
+                .map(|value| value.read())
+                .unwrap_or_default();
+            EdgeInsets {
+                bottom: 24 + overlap.ime.bottom.max(overlap.safe_area.bottom),
+                ..EdgeInsets::all(18)
+            }
+        }))
+        .with_child(move |layout| {
+            let size = Modifier::new().with(layout.flex_shrink(), 1.0_f32);
+            // WinUI measures a zero-width column as a stack of single characters.
+            let size = if cfg!(target_os = "windows") {
+                size.width(460_usize)
+            } else {
+                size.with(layout.flex_basis(), FlexUnit::Absolute(460).into_signal())
+                    .width(0_usize)
+            };
+            column(13)
+                .modifier(size)
+                .with_child(|_| app_heading())
+                .with_child(|_| title("Connect an account", 20.0))
+                .with_child(|_| field_label(icons::LINK, "JMAP Session URL"))
+                .with_child({
+                    let endpoint = endpoint.clone();
+                    move |_| {
+                        TextInput::new(endpoint)
+                            .single_line(true)
+                            .placeholder("https://mail.example.test/.well-known/jmap")
+                            .modifier(
+                                Modifier::new()
+                                    .accessibility(Accessibility::new().label("JMAP Session URL")),
                             )
-                        },
-                        || Box::new(()),
-                    )
-                }
-            })
-            .with_child({
-                let app = app.clone();
-                move |_| {
-                    Button::new("Connect", {
-                        let app = app.clone();
-                        move || app.connect(&endpoint.text(), &token.text())
-                    })
-                    .role(ButtonRole::Primary)
-                    .enabled(move || !app.busy.read())
-                }
-            })
-            .with_child(move |_| {
-                Button::new("Open sample mailbox", {
-                    let app = app.clone();
-                    move || app.sample()
+                    }
                 })
-                .enabled(move || !app.busy.read())
-            })
-    }));
+                .with_child(|_| Divider::new(DividerOrientation::Horizontal))
+                .with_child(|_| field_label(icons::KEY, "Bearer token"))
+                .with_child({
+                    let token = token.clone();
+                    move |_| {
+                        SecureInput::new(token)
+                            .placeholder("Enter your bearer token")
+                            .modifier(
+                                Modifier::new()
+                                    .accessibility(Accessibility::new().label("Bearer token")),
+                            )
+                    }
+                })
+                .with_child(|_| Divider::new(DividerOrientation::Horizontal))
+                .with_child({
+                    let app = app.clone();
+                    move |_| account_status(app, "Connecting…")
+                })
+                .with_child({
+                    let app = app.clone();
+                    move |_| {
+                        Show::new(
+                            {
+                                let retry = app.retry_saved.clone();
+                                move || retry.read()
+                            },
+                            move || {
+                                let app = app.clone();
+                                Box::new(
+                                    Button::new("Retry saved account", {
+                                        let app = app.clone();
+                                        move || app.restore()
+                                    })
+                                    .enabled(move || !app.busy.read()),
+                                )
+                            },
+                            || Box::new(()),
+                        )
+                    }
+                })
+                .with_child({
+                    let app = app.clone();
+                    move |_| {
+                        let busy = app.busy.clone();
+                        command(
+                            icons::LINK,
+                            "Connect",
+                            WHITE,
+                            BLUE,
+                            move || !busy.read(),
+                            move || app.connect(&endpoint.text(), &token.text()),
+                        )
+                    }
+                })
+                .with_child(|_| {
+                    muted("Use a test account. Message actions change mail on the server.")
+                        .font_size(13.)
+                        .max_lines(None.into_signal())
+                })
+                .with_child(|_| Divider::new(DividerOrientation::Horizontal))
+                .with_child(move |_| {
+                    let busy = app.busy.clone();
+                    command(
+                        icons::INBOX,
+                        "Open sample mailbox",
+                        WHITE,
+                        PANEL,
+                        move || !busy.read(),
+                        move || app.sample(),
+                    )
+                })
+        })
+    });
+    ctx.child(
+        column(0)
+            .surface_style(paint(Color::Background, 0.).into_signal())
+            .with_child(move |layout| form.modifier(fill(&layout))),
+    );
 }
 
 fn account_status(app: App, working: &'static str) -> impl Component {
@@ -186,13 +229,36 @@ fn account_status(app: App, working: &'static str) -> impl Component {
 }
 
 pub fn folders(app: App, modifier: Modifier) -> Flex {
-    column(8)
-        .modifier(modifier.paddings(EdgeInsets::all(12)))
+    column(18)
+        .modifier(modifier.paddings(EdgeInsets::symmetric(22, 14)))
+        .surface_style(paint(NAVY, 0.).into_signal())
+        .with_child(|_| brand())
+        .with_child({
+            let sample = app.mail.is_sample.clone();
+            move |_| {
+                icon_row(7)
+                    .with_child(|_| {
+                        column(0)
+                            .modifier(Modifier::new().sized(8_usize, 8_usize))
+                            .surface_style(paint(MINT, 4.).into_signal())
+                    })
+                    .with_child(move |_| {
+                        Label::new(if sample.read() {
+                            "Sample mailbox"
+                        } else {
+                            "Connected account"
+                        })
+                        .font_size(13.)
+                        .color(FOG.into_signal())
+                    })
+            }
+        })
         .with_child({
             let mail = app.mail.clone();
             move |layout| {
                 ScrollView::new(ScrollDirection::Vertical, move |_| {
-                    folder_choices("Mailboxes", mail, || {})
+                    folder_choices("MAILBOXES", mail.clone(), || {})
+                        .with_child(move |_| filter::sidebar(mail))
                 })
                 .modifier(fill(&layout))
             }
@@ -206,17 +272,18 @@ pub fn folders(app: App, modifier: Modifier) -> Flex {
 
 pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
     column(8)
+        .surface_style(paint(NAVY, 0.).into_signal())
         // Android measures the native sheet at wrap content.
         .modifier(
             Modifier::new()
-                .height(340_usize)
+                .height(390_usize)
                 .paddings(EdgeInsets::all(14)),
         )
         .with_child({
             let close = open.clone();
             move |layout| {
                 ScrollView::new(ScrollDirection::Vertical, move |_| {
-                    folder_choices("Folder picker", app.mail.clone(), move || {
+                    folder_choices("MAILBOXES", app.mail.clone(), move || {
                         close.update_if_changes(false)
                     })
                     .with_child({
@@ -228,17 +295,28 @@ pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
                 .modifier(fill(&layout))
             }
         })
-        .with_child(move |_| Button::new("Close", move || open.update_if_changes(false)))
+        .with_child(move |_| {
+            command(
+                icons::BACK,
+                "Close",
+                WHITE,
+                PANEL,
+                || true,
+                move || open.update_if_changes(false),
+            )
+        })
 }
 
 fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'static) -> Flex {
     let dismiss = Rc::new(dismiss);
     // Folder snapshots are fixed for an account. The shell remounts for a new account.
-    let mut items = column(8).with_child(move |_| {
-        icon_row(8)
-            .with_child(|_| icon(icons::FOLDER, 19, Some(Color::Accent).into_signal()))
-            .with_child(move |_| title(heading, 18.0))
-    });
+    let mut items = column(6)
+        .surface_style(paint(NAVY, 0.).into_signal())
+        .with_child(move |_| {
+            title(heading, 11.)
+                .color(FOG.into_signal())
+                .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 6)))
+        });
     let folders = mail.folders.read();
     for folder in folders.iter() {
         let folder = folder.clone();
@@ -250,11 +328,15 @@ fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'stati
             let selected = move || active.read().as_ref() == Some(&choice);
             let background = selected.clone();
             let color = selected.clone();
-            let asset = if folder.inbox {
-                icons::INBOX
-            } else {
-                icons::FOLDER
+            let asset = match folder.name.to_ascii_lowercase().as_str() {
+                _ if folder.inbox => icons::INBOX,
+                "archive" => icons::ARCHIVE,
+                "drafts" => icons::DRAFT,
+                "trash" => icons::TRASH,
+                _ => icons::FOLDER,
             };
+            let rows = mail.rows.clone();
+            let count_active = selected.clone();
             let label = folder.name.clone();
             let name = label.clone();
             Pressable::new(
@@ -262,24 +344,32 @@ fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'stati
                     icon_row(8)
                         .modifier(Modifier::new().paddings(EdgeInsets::symmetric(12, 10)))
                         .surface_style(move || SurfaceStyle {
-                            background: background().then_some(Color::SecondaryBackground),
+                            background: Some(if background() { BLUE } else { NAVY }),
                             corner_radius: 9.0,
                             ..Default::default()
                         })
                         .with_child(move |_| {
-                            icon(asset, 18, move || {
-                                Some(if color() {
-                                    Color::Accent
-                                } else {
-                                    Color::SecondaryLabel
-                                })
-                            })
+                            icon(asset, 18, move || Some(if color() { WHITE } else { FOG }))
                         })
                         .with_child(move |layout| {
                             Label::new(label.into_signal())
+                                .color(WHITE.into_signal())
                                 .font_size(14.0)
                                 .max_lines(Some(1).into_signal())
-                                .modifier(fill(&layout))
+                                .modifier(summary_fill(&layout))
+                        })
+                        .with_child(move |_| {
+                            title(
+                                move || {
+                                    if count_active() {
+                                        rows.read().len().to_string()
+                                    } else {
+                                        String::new()
+                                    }
+                                },
+                                13.,
+                            )
+                            .color(WHITE.into_signal())
                         })
                 },
                 move || {
@@ -299,20 +389,21 @@ fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'stati
     items
 }
 
-fn disconnect(app: App) -> Button {
-    Button::new(
-        if app.mail.is_sample.read() {
-            "Close sample mailbox"
-        } else {
-            "Disconnect and forget"
-        },
-        {
-            let app = app.clone();
-            move || app.forget()
-        },
+fn disconnect(app: App) -> Pressable {
+    let label = if app.mail.is_sample.read() {
+        "Close sample"
+    } else {
+        "Disconnect and forget"
+    };
+    let check = app.clone();
+    command(
+        icons::CLOSE,
+        label,
+        FOG,
+        PANEL,
+        move || !check.busy.read() && !check.mail.mutating.read(),
+        move || app.forget(),
     )
-    .role(ButtonRole::Destructive)
-    .enabled(move || !app.busy.read() && !app.mail.mutating.read())
 }
 
 pub fn messages(
@@ -321,114 +412,82 @@ pub fn messages(
     open: impl Fn(MessageId) + 'static,
 ) -> Flex {
     let open = Rc::new(open);
-    let toolbar = Flex::new(
-        FlexProps {
-            direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::SpaceBetween,
-            gap: FlexUnit::Absolute(8),
-            ..Default::default()
-        }
-        .into_signal(),
-    );
-    let toolbar = if let Some(drawer) = drawer {
-        toolbar.with_child(move |_| {
-            Button::new("Folders", move || {
-                drawer.update_if_changes(true);
+    let compact = drawer.is_some();
+    let mut header = icon_row(10);
+    if let Some(drawer) = drawer {
+        header = header.with_child(move |_| {
+            icon_action(icons::MENU, "Folders", move || {
+                drawer.update_if_changes(true)
             })
-        })
-    } else {
-        toolbar
-    };
-    let toolbar = toolbar.with_child({
-        let mail = mail.clone();
-        move |layout| {
-            muted(move || {
-                let count = mail.rows.read().len();
-                if mail.mutating.read() {
-                    "Saving…".into()
-                } else if mail.search.active() {
-                    format!("{} of {count} loaded", mail.search.results.read().len())
-                } else {
-                    format!(
-                        "{count} loaded · {} unread",
-                        mail.rows.read().iter().filter(|row| row.unread).count()
+        });
+    }
+    let folder = mail.folder.clone();
+    let counts = mail.clone();
+    let refresh = mail.clone();
+    let header = header
+        .with_child(move |layout| {
+            column(4)
+                .modifier(summary_fill(&layout))
+                .with_child(move |_| {
+                    title(
+                        move || {
+                            folder
+                                .read()
+                                .map(|f| f.name)
+                                .unwrap_or_else(|| "Mailboxes".into())
+                        },
+                        26.,
                     )
+                    .color(WHITE.into_signal())
+                    .max_lines(Some(1).into_signal())
+                })
+                .with_child(move |_| {
+                    Label::new(move || {
+                        let rows = counts.rows.read();
+                        if counts.mutating.read() {
+                            "Saving…".into()
+                        } else if counts.loading.read() {
+                            "Loading…".into()
+                        } else if counts.search.active() {
+                            format!(
+                                "{} of {} loaded",
+                                counts.search.results.read().len(),
+                                rows.len()
+                            )
+                        } else {
+                            format!(
+                                "{} unread   ·   {} loaded",
+                                rows.iter().filter(|r| r.unread).count(),
+                                rows.len()
+                            )
+                        }
+                    })
+                    .color(MINT.into_signal())
+                    .font_size(13.)
+                    .font_weight(FontWeight::Medium.into_signal())
+                    .max_lines(Some(1).into_signal())
+                })
+        })
+        .with_child(move |_| {
+            icon_action(icons::REFRESH, "Refresh", move || {
+                if refresh.folder.read().is_some()
+                    && !refresh.mutating.read()
+                    && !refresh.loading.read()
+                {
+                    refresh.refresh();
                 }
             })
-            .font_size(12.0)
-            .max_lines(Some(1).into_signal())
-            .modifier(fill(&layout))
-        }
-    });
-    let toolbar = toolbar.with_child({
-        let mail = mail.clone();
-        move |_| {
-            Button::new("Refresh", {
-                let mail = mail.clone();
-                move || mail.refresh()
-            })
-            .enabled(move || {
-                mail.folder.read().is_some() && !mail.mutating.read() && !mail.loading.read()
-            })
-        }
-    });
-
-    column(9)
-        .with_child({
-            let folder = mail.folder.clone();
-            let sample = mail.is_sample.clone();
-            move |_| {
-                column(4)
-                    .modifier(Modifier::new().paddings(EdgeInsets {
-                        top: 14,
-                        left: 14,
-                        right: 14,
-                        bottom: 0,
-                    }))
-                    .with_child(move |_| {
-                        icon_row(8)
-                            .with_child({
-                                let folder = folder.clone();
-                                move |_| {
-                                    icon(
-                                        move || match folder.read() {
-                                            Some(folder) if folder.inbox => icons::INBOX,
-                                            _ => icons::FOLDER,
-                                        },
-                                        24,
-                                        Some(Color::Accent).into_signal(),
-                                    )
-                                }
-                            })
-                            .with_child(move |layout| {
-                                title(
-                                    move || {
-                                        folder
-                                            .read()
-                                            .map(|folder| folder.name)
-                                            .unwrap_or_else(|| "Mailboxes".into())
-                                    },
-                                    26.0,
-                                )
-                                .max_lines(Some(1).into_signal())
-                                .modifier(fill(&layout))
-                            })
-                    })
-                    .with_child(move |_| {
-                        muted(if sample.read() {
-                            "Sample mailbox"
-                        } else {
-                            "Connected account"
-                        })
-                    })
-            }
+        });
+    column(0)
+        .with_child(move |_| {
+            header
+                .modifier(Modifier::new().paddings(EdgeInsets::symmetric(17, 16)))
+                .surface_style(paint(NAVY, 0.).into_signal())
         })
         .with_child({
             let search = mail.search.clone();
-            move |_| filter::controls(search)
+            move |_| filter::controls(search, compact)
         })
-        .with_child(|_| toolbar.modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12))))
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
         .with_child({
             let mail = mail.clone();
@@ -614,7 +673,7 @@ fn unread_dot() -> Flex {
         .modifier(Modifier::new().sized(7_usize, 7_usize))
         .surface_style(
             SurfaceStyle {
-                background: Some(Color::Accent),
+                background: Some(BLUE),
                 corner_radius: 3.5,
                 ..Default::default()
             }
@@ -640,7 +699,11 @@ fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, s
 // offscreen. GTK already measures the ellipsis and rejects zero-width probes.
 fn summary_fill(layout: &reactive::widgets::FlexScope) -> Modifier {
     let modifier = fill(layout);
-    if cfg!(any(target_os = "linux", feature = "gtk")) {
+    if cfg!(any(
+        target_os = "linux",
+        target_os = "windows",
+        feature = "gtk"
+    )) {
         modifier
     } else {
         modifier.width(0_usize)
@@ -658,7 +721,7 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
         .with_child(move |_| {
             icon_row(8)
                 .with_child(move |layout| {
-                    summary_label(sender, |row| row.sender, 13.0).modifier(summary_fill(&layout))
+                    summary_label(sender, |row| row.sender, 14.0).modifier(summary_fill(&layout))
                 })
                 .with_child(move |_| {
                     muted(move || crate::dates::received(&date.read().received_at))
@@ -690,7 +753,7 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
                 .with_child(move |_| {
                     Show::new(
                         move || flag.read().flagged,
-                        || Box::new(icon(icons::FLAG, 13, Some(Color::Accent).into_signal())),
+                        || Box::new(icon(icons::FLAG, 15, Some(GOLD).into_signal())),
                         || Box::new(()),
                     )
                 })
@@ -723,16 +786,16 @@ fn message_row(
             let lines = item.clone();
             move |_| {
                 icon_row(10)
-                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(10, 12)))
+                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(14, 16)))
                     .surface_style(move || SurfaceStyle {
                         background: Some(if selected.read() == Some(status.read().id) {
-                            Color::SecondaryBackground
+                            WASH
                         } else {
                             Color::Background
                         }),
                         ..Default::default()
                     })
-                    .with_child(move |_| avatar(move || sender.read().sender, 36))
+                    .with_child(move |_| avatar(move || sender.read().sender, 40))
                     .with_child(move |layout| summary_lines(lines).modifier(summary_fill(&layout)))
             }
         },
@@ -833,10 +896,20 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
     }
     if let Some(nav) = nav.filter(|_| !cfg!(target_os = "ios")) {
         pane = pane.with_child(move |_| {
-            Button::new("Back to messages", move || {
-                nav.pop();
-            })
-            .modifier(Modifier::new().paddings(EdgeInsets::all(10)))
+            icon_row(0)
+                .surface_style(paint(NAVY, 0.).into_signal())
+                .with_child(move |_| {
+                    command(
+                        icons::BACK,
+                        "Back to messages",
+                        WHITE,
+                        NAVY,
+                        || true,
+                        move || {
+                            nav.pop();
+                        },
+                    )
+                })
         });
     }
     pane.with_child(move |layout| {
@@ -862,17 +935,27 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
                                     mail.rows.read().iter().find(|row| row.id == id).cloned();
                                 detail(mail, id, summary)
                             } else {
-                                column(8)
-                                    .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
+                                column(15)
+                                    .modifier(Modifier::new().paddings(EdgeInsets {
+                                        top: 145,
+                                        ..EdgeInsets::all(24)
+                                    }))
                                     .with_child(|_| {
-                                        icon(
-                                            icons::ENVELOPE_OPEN,
-                                            38,
-                                            Some(Color::Accent).into_signal(),
-                                        )
+                                        centered(0).with_child(|_| {
+                                            Image::vector(icons::LETTER, None::<&str>).modifier(
+                                                Modifier::new().sized(224_usize, 152_usize),
+                                            )
+                                        })
                                     })
-                                    .with_child(|_| title("Reading pane", 21.0))
-                                    .with_child(|_| muted("Select a message to read it here."))
+                                    .with_child(|_| {
+                                        title("Select a message", 24.)
+                                            .alignment(TextAlignment::Center.into_signal())
+                                    })
+                                    .with_child(|_| {
+                                        muted("Opening a message keeps its read status unchanged.")
+                                            .max_lines(None.into_signal())
+                                            .alignment(TextAlignment::Center.into_signal())
+                                    })
                             }
                         })
                         .modifier(modifier),
@@ -887,29 +970,44 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
 fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
     let modifier = Modifier::new().paddings(EdgeInsets::all(24));
     let reading = mail.reading();
-    column(13)
+    column(19)
         .modifier(modifier)
+        .with_child({
+            let folder = mail.folder.clone();
+            move |_| {
+                icon_row(7)
+                    .with_child(|_| glyph(icons::INBOX, 17, BLUE))
+                    .with_child(move |_| {
+                        title(
+                            move || {
+                                folder
+                                    .read()
+                                    .map(|f| f.name.to_uppercase())
+                                    .unwrap_or_default()
+                            },
+                            12.,
+                        )
+                        .color(BLUE.into_signal())
+                    })
+            }
+        })
         .with_child({
             let reading = reading.clone();
             let summary = summary.clone();
             move |_| {
-                icon_row(10)
-                    .with_child(|_| {
-                        icon(icons::ENVELOPE_OPEN, 25, Some(Color::Accent).into_signal())
-                    })
-                    .with_child(move |layout| {
-                        title(
-                            move || match reading.read() {
-                                Reading::Ready(detail) => detail.subject.clone(),
-                                _ => summary
-                                    .as_ref()
-                                    .map_or_else(|| "Message".into(), |row| row.subject.clone()),
-                            },
-                            25.0,
-                        )
-                        .max_lines(None.into_signal())
-                        .modifier(fill(&layout))
-                    })
+                icon_row(10).with_child(move |layout| {
+                    title(
+                        move || match reading.read() {
+                            Reading::Ready(detail) => detail.subject.clone(),
+                            _ => summary
+                                .as_ref()
+                                .map_or_else(|| "Message".into(), |row| row.subject.clone()),
+                        },
+                        28.0,
+                    )
+                    .max_lines(None.into_signal())
+                    .modifier(fill(&layout))
+                })
             }
         })
         .with_child({
@@ -929,12 +1027,18 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                 icon_row(12)
                     .with_child({
                         let sender = sender.clone();
-                        move |_| avatar(sender, 42)
+                        move |_| avatar(sender, 46)
                     })
                     .with_child(move |layout| {
                         column(3)
-                            .modifier(fill(&layout))
-                            .with_child(move |_| title(sender, 15.0))
+                            .modifier(
+                                Modifier::new()
+                                    .with(layout.flex_grow(), 1.0_f32)
+                                    .with(layout.flex_shrink(), 1.0_f32),
+                            )
+                            .with_child(move |_| {
+                                title(sender, 15.0).max_lines(Some(1).into_signal())
+                            })
                             .with_child(move |_| {
                                 muted(move || match reading.read() {
                                     Reading::Ready(detail) => {
@@ -973,6 +1077,7 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                         |body| body.text.clone(),
                     ),
                 })
+                .font_size(16.)
                 .max_lines(None.into_signal())
             }
         })
