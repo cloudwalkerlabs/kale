@@ -241,6 +241,7 @@ impl<N: 'static> FlexTaffyContainer<N> {
     /// (such as a centered `NoWrap` row inside a vertical `ScrollView` or a
     /// tall column inside a bounded viewport) shrinks its flex children to fit
     /// the resolved bounds rather than caching overflowing placements.
+    /// See `DioxusLabs/taffy#1298`.
     pub fn compute_clamped_layout(
         &mut self,
         known_dimensions: Size<Option<f32>>,
@@ -448,6 +449,7 @@ impl<N: 'static> LayoutPartialTree for FlexTaffyContainer<N> {
                     // skipping style `max_size`, which leaks into
                     // `determine_container_main_size` under `Definite` and under
                     // `MaxContent` when `flex_shrink == 0.0` (our default).
+                    // See `DioxusLabs/taffy#1398` and `DioxusLabs/taffy#1298`.
                     // Cap the content-box measurement here (minus padding, since
                     // Taffy adds padding back for border-box). The one deviation
                     // from CSS is that flex base size is capped at `max_size`,

@@ -148,6 +148,12 @@ before adding new structural hosts.
   `min_width(0)`; and note that Stack/leaf measure callbacks only express limits
   (not exact sizes), so `min_width`/`min_height` alone cannot drive
   height-for-width re-measurement.
+- [ ] **Upgrade Taffy 0.10.1 → 0.16.x+.** Dedicated PR validated against
+  `taffy_tests.rs` and the five-backend demo checks. Once
+  [DioxusLabs/taffy#1298](https://github.com/DioxusLabs/taffy/pull/1298) and
+  [DioxusLabs/taffy#1398](https://github.com/DioxusLabs/taffy/pull/1398) ship,
+  revisit the leaf `max_size` cap in `FlexTaffyContainer::compute_child_layout`
+  and the `Definite` clamp in `compute_clamped_layout`.
 - [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
   text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
   centered captions no longer need an extra wrapper row.

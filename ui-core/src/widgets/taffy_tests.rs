@@ -1217,4 +1217,52 @@ fn max_width_clamps_child_contribution_to_parent_intrinsic_width() {
             .width,
         496.0
     );
+
+    // A nested FlexTaffyContainer child with padding + max_width(460) measured
+    // at MaxContent also contributes 460 + 36 = 496 (no double-subtracted padding).
+    let nested_modifier = Modifier::new()
+        .paddings(EdgeInsets::all(16))
+        .with(&KEY_FLEX_GROW, 1.0_f32)
+        .max_width(460usize);
+    let mut inner = Harness::with_root_modifier(column(), nested_modifier.clone());
+    let text = inner.new_component();
+    inner.insert(&text, FakeView::text(1, 80.0, 500.0, 20.0), Modifier::new());
+    let inner = Rc::new(RefCell::new(inner.tree));
+
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let mut outer = FlexTaffyContainer::new(
+        scope,
+        FlexProps {
+            direction: FlexDirection::Row,
+            ..Default::default()
+        },
+        {
+            let inner = Rc::clone(&inner);
+            move |_: &FakeView, known, available| {
+                inner.borrow_mut().measure_as_leaf(known, available)
+            }
+        },
+    );
+    outer.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new().paddings(EdgeInsets::all(18)),
+        root.component_id(),
+    );
+    let child_ctx = root.new_child();
+    outer.insert_child(
+        FakeView::fixed(9, 0.0, 0.0),
+        nested_modifier,
+        child_ctx.component_id(),
+    );
+    let nested_measured = outer.compute_layout(
+        RunMode::ComputeSize,
+        unconstrained(),
+        Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        },
+        RequestedAxis::Both,
+    );
+    assert_eq!(nested_measured.size.width, 496.0);
 }
