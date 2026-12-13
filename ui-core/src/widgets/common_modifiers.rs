@@ -152,26 +152,22 @@ pub trait CommonModifiers {
     fn get_accessibility(&self) -> Option<std::rc::Rc<dyn Signal<Value = Accessibility>>>;
 }
 
+fn merge_size_pair(
+    old_signal: &dyn Signal<Value = (SizeSpec, SizeSpec)>,
+    (new_width, new_height): (SizeSpec, SizeSpec),
+) -> (SizeSpec, SizeSpec) {
+    let (old_width, old_height) = old_signal.read();
+    (old_width.plus(new_width), old_height.plus(new_height))
+}
+
 static PADDINGS_KEY: ModifierKey<EdgeInsets> =
     ModifierKey::with_merger(|old_signal, new_value| old_signal.read().plus(&new_value));
 
-static SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> =
-    ModifierKey::with_merger(|old_signal, (new_width, new_height)| {
-        let (old_width, old_height) = old_signal.read();
-        (old_width.plus(new_width), old_height.plus(new_height))
-    });
+static SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> = ModifierKey::with_merger(merge_size_pair);
 
-static MIN_SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> =
-    ModifierKey::with_merger(|old_signal, (new_width, new_height)| {
-        let (old_width, old_height) = old_signal.read();
-        (old_width.plus(new_width), old_height.plus(new_height))
-    });
+static MIN_SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> = ModifierKey::with_merger(merge_size_pair);
 
-static MAX_SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> =
-    ModifierKey::with_merger(|old_signal, (new_width, new_height)| {
-        let (old_width, old_height) = old_signal.read();
-        (old_width.plus(new_width), old_height.plus(new_height))
-    });
+static MAX_SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> = ModifierKey::with_merger(merge_size_pair);
 
 static ACCESSIBILITY_KEY: ModifierKey<Accessibility> = ModifierKey::new();
 

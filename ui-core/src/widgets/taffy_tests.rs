@@ -913,3 +913,159 @@ fn min_and_max_size_modifiers_merge_axes_independently() {
         (SizeSpec::Fixed(300), SizeSpec::Fixed(400))
     );
 }
+
+#[test]
+fn nested_flex_with_padding_and_max_width_lays_out_at_exact_max_width() {
+    let form_modifier = Modifier::new()
+        .paddings(EdgeInsets::all(16))
+        .with(&KEY_FLEX_GROW, 1.0_f32)
+        .with(&KEY_FLEX_SHRINK, 1.0_f32)
+        .min_width(0usize)
+        .max_width(460usize);
+
+    let mut inner = Harness::with_root_modifier(column(), form_modifier.clone());
+    let field = inner.new_component();
+    inner.insert(
+        &field,
+        FakeView::text(1, 80.0, 500.0, 20.0),
+        Modifier::new(),
+    );
+    let inner = Rc::new(RefCell::new(inner.tree));
+
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let mut outer = FlexTaffyContainer::new(
+        scope,
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        {
+            let inner = Rc::clone(&inner);
+            move |_: &FakeView, known, available| {
+                inner.borrow_mut().measure_as_leaf(known, available)
+            }
+        },
+    );
+    outer.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new().paddings(EdgeInsets::all(18)),
+        root.component_id(),
+    );
+    let child_ctx = root.new_child();
+    outer.insert_child(
+        FakeView::fixed(9, 0.0, 0.0),
+        form_modifier,
+        child_ctx.component_id(),
+    );
+
+    let layout_child = |outer: &mut FlexTaffyContainer<FakeView>, width: f32| {
+        outer.compute_layout(
+            RunMode::PerformLayout,
+            Size {
+                width: Some(width),
+                height: Some(600.0),
+            },
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(600.0),
+            },
+            RequestedAxis::Both,
+        );
+        outer
+            .iter()
+            .next()
+            .and_then(|(_, layout)| layout.cloned())
+            .expect("child layout")
+    };
+
+    // Wide viewport: nested Flex with padding + max_width(460) is exactly 460 wide and centered.
+    let wide = layout_child(&mut outer, 1180.0);
+    assert_eq!(wide.size.width, 460.0);
+    assert_eq!(wide.location.x, (1180.0 - 460.0) / 2.0);
+
+    // Narrow viewport: shrinks inside the outer 18px padding without clipping.
+    let narrow = layout_child(&mut outer, 320.0);
+    assert_eq!(narrow.size.width, 284.0);
+    assert_eq!(narrow.location.x, 18.0);
+}
+
+#[test]
+fn reactive_min_and_max_width_signals_invalidate_function_tracker() {
+    use std::cell::Cell;
+    use std::task::{Context, Waker};
+
+    let scope = ReactiveScope::new();
+    let root = SetupContext::new_root(&scope);
+    let max_w = root.create_signal(460usize);
+    let min_w = root.create_signal(0usize);
+    let invalidations = Rc::new(Cell::new(0usize));
+    let tracker = root.create_fn_tracking({
+        let invalidations = Rc::clone(&invalidations);
+        move || invalidations.set(invalidations.get() + 1)
+    });
+
+    let mut tree = FlexTaffyContainer::new(
+        scope.clone(),
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        |view: &FakeView, known, available| view.measure(known, available),
+    );
+    tree.set_root(
+        FakeView::fixed(0, 0.0, 0.0),
+        Modifier::new(),
+        root.component_id(),
+    );
+    let child_ctx = root.new_child();
+    tree.insert_child(
+        FakeView::text(1, 100.0, 600.0, 20.0),
+        Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_width(min_w.clone())
+            .max_width(max_w.clone()),
+        child_ctx.component_id(),
+    );
+
+    let run_layout = |tree: &mut FlexTaffyContainer<FakeView>, width: f32| {
+        tracker.run_tracking(|| {
+            tree.compute_layout(
+                RunMode::PerformLayout,
+                Size {
+                    width: Some(width),
+                    height: Some(200.0),
+                },
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::Definite(200.0),
+                },
+                RequestedAxis::Both,
+            );
+        });
+        tree.iter().next().unwrap().1.unwrap().size.width
+    };
+
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(run_layout(&mut tree, 1000.0), 460.0);
+    assert_eq!(invalidations.get(), 0);
+
+    // Updating max_width invalidates the tracker and changes the next layout.
+    max_w.update_if_changes(300);
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 1);
+    tree.clear_cache();
+    assert_eq!(run_layout(&mut tree, 1000.0), 300.0);
+
+    // Updating min_width also invalidates the tracker and overrides max_width.
+    min_w.update_if_changes(350);
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 2);
+    tree.clear_cache();
+    assert_eq!(run_layout(&mut tree, 1000.0), 350.0);
+}

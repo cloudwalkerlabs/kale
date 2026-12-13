@@ -133,11 +133,14 @@ before adding new structural hosts.
 
 **Wave 1 — Layout constraints and backend parity**
 
-- [x] **Min/max sizing modifiers and min-content parity.** Added `min_width`,
-  `min_height`, `min_sized`, `max_width`, `max_height`, and `max_sized` to
-  `CommonModifiers`, Taffy `CoreStyle`, and `StackLayout`, guarded GTK
-  `measure_axis` against `for_size < minimum` warnings, and removed the
-  platform-specific row and setup-form sizing workarounds in `demos/jmap-client`.
+- [x] **Min/max sizing modifiers.** Added `min_width`, `min_height`, `min_sized`,
+  `max_width`, `max_height`, and `max_sized` to `CommonModifiers`, Taffy
+  `CoreStyle`, and `StackLayout`, guarded GTK `measure_axis` against
+  `for_size < minimum` warnings, fixed WinUI `FlexState::measure` clamping so
+  auto-sized containers re-layout children to fit finite widths (e.g. 320px),
+  and removed the platform-specific row and setup-form sizing workarounds in
+  `demos/jmap-client`. *(Follow-up: audit narrow/zero-width wrapping leaf
+  `MinContent` measurement across WinUI and GTK allocation clamping.)*
 - [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
   text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
   centered captions no longer need an extra wrapper row.

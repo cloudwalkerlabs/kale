@@ -59,9 +59,11 @@ struct StackChild<V> {
 
 /// The children of a native Stack and the layout every backend shares: each
 /// child gets its fixed size from its modifier, or its own measured size,
-/// at most the stack's; the stack is as large as its largest child; and
-/// each child is placed by the stack's [`Alignment`]. Children are kept in
-/// component order, which is drawing order: later ones are on top.
+/// clamped by its `min_size` / `max_size` modifiers (`min` beats `max`) and
+/// finally capped at the stack's own size (`limit` beats `min`); the stack is
+/// as large as its largest child; and each child is placed by the stack's
+/// [`Alignment`]. Children are kept in component order, which is drawing order:
+/// later ones are on top.
 ///
 /// Modifier signals are read while measuring, so backends call it under a
 /// `FunctionTracker` to relayout when one changes.
@@ -124,31 +126,26 @@ impl<V: Clone + PartialEq> StackLayout<V> {
         limit: (Option<f32>, Option<f32>),
         mut measure: impl FnMut(&V, (Option<f32>, Option<f32>)) -> (f32, f32),
     ) -> Vec<(f32, f32)> {
-        let clamp = |size: f32, limit: Option<f32>| limit.map_or(size, |l| size.min(l));
-        let apply_bounds =
-            |size: f32, min_spec: SizeSpec, max_spec: SizeSpec, axis_limit: Option<f32>| {
-                let size = match max_spec {
-                    SizeSpec::Fixed(max) => size.min(max as f32),
-                    SizeSpec::Unspecified => size,
-                };
-                let size = match min_spec {
-                    SizeSpec::Fixed(min) => size.max(min as f32),
-                    SizeSpec::Unspecified => size,
-                };
-                clamp(size, axis_limit)
+        // Resolve one axis into `(min, max)` with precedence:
+        // `min` beats `max`, and the stack's own `axis_limit` beats both.
+        let resolve_bounds = |min_spec: SizeSpec,
+                              max_spec: SizeSpec,
+                              axis_limit: Option<f32>|
+         -> (f32, Option<f32>) {
+            let cap = |size: f32| axis_limit.map_or(size, |l| size.min(l));
+            let min = match min_spec {
+                SizeSpec::Fixed(m) => cap(m as f32),
+                SizeSpec::Unspecified => 0.0,
             };
-        let measure_limit = |min_spec: SizeSpec, max_spec: SizeSpec, axis_limit: Option<f32>| {
-            let bound = match max_spec {
-                SizeSpec::Fixed(max) => {
-                    let max = match min_spec {
-                        SizeSpec::Fixed(min) => (max as f32).max(min as f32),
-                        SizeSpec::Unspecified => max as f32,
-                    };
-                    Some(clamp(max, axis_limit))
-                }
+            let max = match max_spec {
+                SizeSpec::Fixed(m) => Some(cap((m as f32).max(min))),
                 SizeSpec::Unspecified => axis_limit,
             };
-            bound
+            (min, max)
+        };
+        let clamp = |size: f32, (min, max): (f32, Option<f32>)| {
+            let size = max.map_or(size, |m| size.min(m));
+            size.max(min)
         };
         self.children
             .iter()
@@ -156,31 +153,25 @@ impl<V: Clone + PartialEq> StackLayout<V> {
                 let (width, height) = child.modifier.get_size().read();
                 let (min_width, min_height) = child.modifier.get_min_size().read();
                 let (max_width, max_height) = child.modifier.get_max_size().read();
-                let fixed = |spec, min_spec, max_spec, axis_limit| match spec {
-                    SizeSpec::Fixed(size) => {
-                        Some(apply_bounds(size as f32, min_spec, max_spec, axis_limit))
-                    }
+                let bounds_w = resolve_bounds(min_width, max_width, limit.0);
+                let bounds_h = resolve_bounds(min_height, max_height, limit.1);
+                let fixed = |spec, bounds| match spec {
+                    SizeSpec::Fixed(size) => Some(clamp(size as f32, bounds)),
                     SizeSpec::Unspecified => None,
                 };
-                let fixed_width = fixed(width, min_width, max_width, limit.0);
-                let fixed_height = fixed(height, min_height, max_height, limit.1);
+                let fixed_width = fixed(width, bounds_w);
+                let fixed_height = fixed(height, bounds_h);
                 let measured = if fixed_width.is_some() && fixed_height.is_some() {
                     (0.0, 0.0)
                 } else {
                     measure(
                         &child.view,
-                        (
-                            fixed_width.or_else(|| measure_limit(min_width, max_width, limit.0)),
-                            fixed_height.or_else(|| measure_limit(min_height, max_height, limit.1)),
-                        ),
+                        (fixed_width.or(bounds_w.1), fixed_height.or(bounds_h.1)),
                     )
                 };
                 (
-                    fixed_width
-                        .unwrap_or_else(|| apply_bounds(measured.0, min_width, max_width, limit.0)),
-                    fixed_height.unwrap_or_else(|| {
-                        apply_bounds(measured.1, min_height, max_height, limit.1)
-                    }),
+                    fixed_width.unwrap_or_else(|| clamp(measured.0, bounds_w)),
+                    fixed_height.unwrap_or_else(|| clamp(measured.1, bounds_h)),
                 )
             })
             .collect()

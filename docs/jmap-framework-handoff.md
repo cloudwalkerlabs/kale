@@ -27,7 +27,7 @@ Building and validating the JMAP Mail client across AppKit, UIKit, Android Views
 
 Goal: Delete the platform-specific sizing and alignment branches in `demos/jmap-client/src/panes.rs` and `demos/jmap-client/src/actions.rs`.
 
-### 1.1 Min/max sizing modifiers and min-content measurement parity *(Done)*
+### 1.1 Min/max sizing modifiers and min-content measurement parity *(Min/max modifiers, GTK measure guard, and WinUI measure clamping shipped; narrow-width leaf `MinContent` audit remains a follow-up)*
 
 - **Evidence:** [Shrinking text beside fixed controls](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app) and [Maximum width for a centered form](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app).
 - **Root cause:** `CommonModifiers` ([`ui-core/src/widgets/common_modifiers.rs`](../ui-core/src/widgets/common_modifiers.rs)) only exposes `width`, `height`, and `sized`. `CoreStyle` for `Modifier` ([`ui-core/src/widgets/taffy_modifier.rs`](../ui-core/src/widgets/taffy_modifier.rs)) inherits Taffy's default `min_size = auto` and `max_size = auto`. In Flexbox, `min-width: auto` prevents text children from shrinking below their intrinsic minimum width, while centered forms cannot cap width without hardcoding a preferred width that clips on narrow phones.

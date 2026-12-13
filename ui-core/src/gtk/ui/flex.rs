@@ -344,21 +344,25 @@ fn measure_axis(
     view: &Widget,
     orientation: Orientation,
     for_size: Option<f32>,
+    clamp_for_size: bool,
     available_space: AvailableSpace,
 ) -> f32 {
     let for_size = match for_size {
-        Some(size) => {
-            let opposite = match orientation {
-                Orientation::Horizontal => Orientation::Vertical,
-                Orientation::Vertical => Orientation::Horizontal,
-                _ => orientation,
-            };
-            // GTK 4 requires `for_size >= minimum` of the opposite orientation;
-            // clamp so narrow/zero-width probes (e.g. `min_width(0)` during a
-            // `MinContent` pass) never trigger `Gtk-WARNING` diagnostics.
-            let (min_opposite, _, _, _) = view.measure(opposite, -1);
-            f32_to_i32(size).max(min_opposite)
-        }
+        Some(size) if clamp_for_size => match orientation {
+            Orientation::Horizontal => {
+                // GTK 4 requires `for_size >= minimum` of the opposite orientation;
+                // clamp so narrow/zero-width probes (e.g. `min_width(0)` during a
+                // `MinContent` pass) never trigger `Gtk-WARNING` diagnostics.
+                let (min_opposite, _, _, _) = view.measure(Orientation::Vertical, -1);
+                f32_to_i32(size).max(min_opposite)
+            }
+            Orientation::Vertical => {
+                let (min_opposite, _, _, _) = view.measure(Orientation::Horizontal, -1);
+                f32_to_i32(size).max(min_opposite)
+            }
+            _ => -1,
+        },
+        Some(size) => f32_to_i32(size),
         None => -1,
     };
     let (minimum, natural, _, _) = view.measure(orientation, for_size);
@@ -396,15 +400,20 @@ fn measure_native_view(
                 AvailableSpace::Definite(value) => Some(value),
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             }),
+            true,
             available_space.width,
         )
     });
 
+    // When `width` came from `measure_axis(Horizontal)` above it is already
+    // `>= minimum`, so we only need the opposite-axis minimum check when
+    // `known_dimensions.width` was supplied externally by Taffy.
     let height = known_dimensions.height.unwrap_or_else(|| {
         measure_axis(
             view,
             Orientation::Vertical,
             Some(width),
+            known_dimensions.width.is_some(),
             available_space.height,
         )
     });
