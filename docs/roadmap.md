@@ -133,11 +133,11 @@ before adding new structural hosts.
 
 **Wave 1 — Layout constraints and backend parity**
 
-- [ ] **Min/max sizing modifiers and min-content parity.** Add `min_width`,
-  `max_width`, `min_height`, and `max_height` to `CommonModifiers` / Taffy
-  `CoreStyle`, and align leaf min-content measurement across all five backends
-  so shrinking text beside fixed controls and centered max-width forms work
-  without `#[cfg]` workarounds or GTK warnings.
+- [x] **Min/max sizing modifiers and min-content parity.** Added `min_width`,
+  `min_height`, `min_sized`, `max_width`, `max_height`, and `max_sized` to
+  `CommonModifiers`, Taffy `CoreStyle`, and `StackLayout`, guarded GTK
+  `measure_axis` against `for_size < minimum` warnings, and removed the
+  platform-specific row and setup-form sizing workarounds in `demos/jmap-client`.
 - [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
   text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
   centered captions no longer need an extra wrapper row.
