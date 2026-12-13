@@ -1069,3 +1069,60 @@ fn reactive_min_and_max_width_signals_invalidate_function_tracker() {
     tree.clear_cache();
     assert_eq!(run_layout(&mut tree, 1000.0), 350.0);
 }
+
+#[test]
+fn compute_clamped_layout_shrinks_overflowing_auto_container_in_both_axes() {
+    // Auto-width centered Row inside a 304px vertical ScrollView: natural width
+    // of the child is 460 + 36 padding = 496, so compute_clamped_layout clamps
+    // to 304 and shrinks the child to 268.
+    let mut row = Harness::with_root_modifier(
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        Modifier::new().paddings(EdgeInsets::all(18)),
+    );
+    let form = row.new_component();
+    row.insert(
+        &form,
+        FakeView::text(1, 80.0, 500.0, 20.0),
+        Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_width(0usize)
+            .max_width(460usize),
+    );
+    let resolved = row.tree.compute_clamped_layout(
+        Size::NONE,
+        Size {
+            width: AvailableSpace::Definite(304.0),
+            height: AvailableSpace::MaxContent,
+        },
+    );
+    assert_eq!(resolved.width, 304.0);
+    assert_eq!(row.frames()[0].width, 268.0);
+    assert_eq!(row.frames()[0].x, 18.0);
+
+    // Auto-height Column taller than a finite 100px viewport: clamps height to
+    // 100 and shrinks its flex child to fit.
+    let mut col = Harness::new(column());
+    let body = col.new_component();
+    col.insert(
+        &body,
+        FakeView::fixed(2, 100.0, 240.0),
+        Modifier::new()
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_height(0usize),
+    );
+    let resolved = col.tree.compute_clamped_layout(
+        Size::NONE,
+        Size {
+            width: AvailableSpace::Definite(100.0),
+            height: AvailableSpace::Definite(100.0),
+        },
+    );
+    assert_eq!(resolved.height, 100.0);
+    assert_eq!(col.frames()[0].height, 100.0);
+}

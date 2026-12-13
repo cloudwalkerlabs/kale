@@ -231,6 +231,56 @@ impl<N: 'static> FlexTaffyContainer<N> {
         )
     }
 
+    /// Measures this container within `available_space`, resolves each axis
+    /// once (honoring `known_dimensions`, otherwise clamping the ceiled
+    /// measured size to any definite available space), and runs a single
+    /// `PerformLayout` pass at that resolved size.
+    ///
+    /// Both width and height are clamped when finite: an auto-sized container
+    /// (such as a centered `NoWrap` row inside a vertical `ScrollView` or a
+    /// tall column inside a bounded viewport) shrinks its flex children to fit
+    /// the resolved bounds rather than caching overflowing placements.
+    pub fn compute_clamped_layout(
+        &mut self,
+        known_dimensions: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let _pass = self.enter_query();
+        let measured = self.compute_layout_cached(
+            RunMode::ComputeSize,
+            known_dimensions,
+            available_space,
+            RequestedAxis::Both,
+        );
+        let resolve = |known: Option<f32>, value: f32, avail: AvailableSpace| {
+            let resolved = match (known, avail) {
+                (Some(k), _) => k,
+                (None, AvailableSpace::Definite(limit)) => value.ceil().min(limit),
+                (None, _) => value.ceil(),
+            };
+            resolved.max(0.0)
+        };
+        let resolved = Size {
+            width: resolve(
+                known_dimensions.width,
+                measured.size.width,
+                available_space.width,
+            ),
+            height: resolve(
+                known_dimensions.height,
+                measured.size.height,
+                available_space.height,
+            ),
+        };
+        self.compute_layout_cached(
+            RunMode::PerformLayout,
+            resolved.map(Some),
+            resolved.map(AvailableSpace::Definite),
+            RequestedAxis::Both,
+        );
+        resolved
+    }
+
     /// Measures this container as a leaf of an enclosing container, which is
     /// how a nested Flex is measured. Taffy hands a leaf's measure function
     /// the space inside the leaf's padding and adds the padding back to the

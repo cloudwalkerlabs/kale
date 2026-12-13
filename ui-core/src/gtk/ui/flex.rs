@@ -340,31 +340,25 @@ fn measure_tree(
     }
 }
 
+/// GTK 4 requires `for_size >= minimum` of the opposite orientation; clamp so
+/// narrow or zero-width probes (e.g. `min_width(0)` during a `MinContent` pass)
+/// never trigger `Gtk-WARNING` diagnostics.
+fn at_least_opposite_minimum(view: &Widget, orientation: Orientation, size: f32) -> i32 {
+    let opposite = match orientation {
+        Orientation::Horizontal => Orientation::Vertical,
+        Orientation::Vertical => Orientation::Horizontal,
+        _ => return -1,
+    };
+    let (min_opposite, _, _, _) = view.measure(opposite, -1);
+    f32_to_i32(size).max(min_opposite)
+}
+
 fn measure_axis(
     view: &Widget,
     orientation: Orientation,
-    for_size: Option<f32>,
-    clamp_for_size: bool,
+    for_size: i32,
     available_space: AvailableSpace,
 ) -> f32 {
-    let for_size = match for_size {
-        Some(size) if clamp_for_size => match orientation {
-            Orientation::Horizontal => {
-                // GTK 4 requires `for_size >= minimum` of the opposite orientation;
-                // clamp so narrow/zero-width probes (e.g. `min_width(0)` during a
-                // `MinContent` pass) never trigger `Gtk-WARNING` diagnostics.
-                let (min_opposite, _, _, _) = view.measure(Orientation::Vertical, -1);
-                f32_to_i32(size).max(min_opposite)
-            }
-            Orientation::Vertical => {
-                let (min_opposite, _, _, _) = view.measure(Orientation::Horizontal, -1);
-                f32_to_i32(size).max(min_opposite)
-            }
-            _ => -1,
-        },
-        Some(size) => f32_to_i32(size),
-        None => -1,
-    };
     let (minimum, natural, _, _) = view.measure(orientation, for_size);
     match available_space {
         AvailableSpace::MinContent => minimum as f32,
@@ -377,7 +371,10 @@ fn measure_axis(
 /// which taffy adds around a leaf: `gtk_widget_measure` would return its whole
 /// size, padding included, so the padding would count twice. It still keeps
 /// its `set_size_request`, which `gtk_widget_measure` would have applied. Any
-/// other widget is asked through `gtk_widget_measure`.
+/// other widget is asked through `gtk_widget_measure`, clamping externally
+/// supplied `for_size` bounds to at least the opposite orientation's GTK
+/// minimum so narrow probes never trigger GTK warnings (note that below a
+/// widget's GTK minimum, the reported cross-axis size belongs to that minimum).
 #[instrument(skip(view), ret, level = "debug")]
 fn measure_native_view(
     view: &Widget,
@@ -393,27 +390,35 @@ fn measure_native_view(
     }
 
     let width = known_dimensions.width.unwrap_or_else(|| {
+        let for_height = known_dimensions
+            .height
+            .or(match available_space.height {
+                AvailableSpace::Definite(value) => Some(value),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
+            })
+            .map_or(-1, |h| {
+                at_least_opposite_minimum(view, Orientation::Horizontal, h)
+            });
         measure_axis(
             view,
             Orientation::Horizontal,
-            known_dimensions.height.or(match available_space.height {
-                AvailableSpace::Definite(value) => Some(value),
-                AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
-            }),
-            true,
+            for_height,
             available_space.width,
         )
     });
 
     // When `width` came from `measure_axis(Horizontal)` above it is already
-    // `>= minimum`, so we only need the opposite-axis minimum check when
-    // `known_dimensions.width` was supplied externally by Taffy.
+    // `>= minimum`, so only clamp when `known_dimensions.width` came from Taffy.
     let height = known_dimensions.height.unwrap_or_else(|| {
+        let for_width = if known_dimensions.width.is_some() {
+            at_least_opposite_minimum(view, Orientation::Vertical, width)
+        } else {
+            f32_to_i32(width)
+        };
         measure_axis(
             view,
             Orientation::Vertical,
-            Some(width),
-            known_dimensions.width.is_some(),
+            for_width,
             available_space.height,
         )
     });

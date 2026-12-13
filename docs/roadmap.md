@@ -136,11 +136,17 @@ before adding new structural hosts.
 - [x] **Min/max sizing modifiers.** Added `min_width`, `min_height`, `min_sized`,
   `max_width`, `max_height`, and `max_sized` to `CommonModifiers`, Taffy
   `CoreStyle`, and `StackLayout`, guarded GTK `measure_axis` against
-  `for_size < minimum` warnings, fixed WinUI `FlexState::measure` clamping so
-  auto-sized containers re-layout children to fit finite widths (e.g. 320px),
-  and removed the platform-specific row and setup-form sizing workarounds in
-  `demos/jmap-client`. *(Follow-up: audit narrow/zero-width wrapping leaf
-  `MinContent` measurement across WinUI and GTK allocation clamping.)*
+  `for_size < minimum` warnings, added `FlexTaffyContainer::compute_clamped_layout`
+  so WinUI auto-sized containers re-layout children to fit finite bounds (e.g.
+  320px), and removed the platform-specific row and setup-form sizing
+  workarounds in `demos/jmap-client`.
+- [ ] **Narrow-width leaf `MinContent` and GTK allocation audit (Wave 1.1a).**
+  Verify and fix narrow/zero-width wrapping leaf measurement across WinUI,
+  Android, AppKit, and UIKit so a wrapping `Label` measured at a narrow definite
+  width returns a sane height (never collapsing to zero or a single-character
+  column), ensure GTK never allocates a child below its GTK minimum after
+  `min_width(0)`, and note Taffy's leaf `min_width` height re-measurement edge
+  case.
 - [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
   text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
   centered captions no longer need an extra wrapper row.
