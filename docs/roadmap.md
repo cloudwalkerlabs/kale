@@ -2,7 +2,7 @@
 
 Where the project stands and what comes next, in priority order. Tick items off as they land, and add new findings to the right phase. Backend-specific detail lives in the backend docs: [android.md](./android.md) and [text-editing-research.md](./text-editing-research.md).
 
-_Last reviewed 2026-12-08, after native project upgrade validation (Android, iOS, and desktop CMake contract)._
+_Last reviewed 2026-12-13, after the JMAP Mail five-platform redesign and gap review (#55)._
 
 ## Where we are
 
@@ -125,34 +125,75 @@ Native interaction checks used `navigation-demo`:
 
 ### JMAP app follow-ups
 
-The [email client gap review](../demos/jmap-client/gaps.md) links these priorities
-to the demo workarounds, native platform guidance, and acceptance checks.
+The [post-JMAP framework plan and handoff](./jmap-framework-handoff.md) sequences
+the confirmed gaps from the [email client gap review](../demos/jmap-client/gaps.md)
+into PR-sized waves with backend touchpoints and acceptance checks. Prioritize
+removing the backend-specific sizing and viewport workarounds in `demos/jmap-client`
+before adding new structural hosts.
 
-The [five-platform mailbox review](../demos/jmap-client/gaps.md#findings-from-the-five-platform-mailbox-redesign)
-adds checks for minimum and maximum widths, custom command states, label
-alignment, contrast and iOS vector packaging. Prioritize removing the
-backend-specific sizing branches in the inbox and account form.
+**Wave 1 — Layout constraints and backend parity**
 
-1. **Folder drawer and sidebar.** Add Android leading-edge drawer integration
-   and document sidebar or navigation-pane equivalents. Preserve folder
-   selection, focus, and Back behavior.
-2. **Android Material bottom sheet.** Provide a supported `BottomSheetDialog`
-   host with Reactive content, scroll sizing, expansion, native dismissal, and
-   a guide for dependencies and theme setup.
-3. **Adaptive list and detail.** Publish live content bounds and provide a
-   native layout recipe that preserves selection and scroll on resize.
-4. **Native mailbox interactions.** Prioritize toolbar commands, list selection
-   and accessibility, and selectable reader text. Probe search, bulk actions,
-   composition, and system attachment handling in the next mail milestones.
-5. **App integration and native testing.** Use the demo to exercise credential
-   storage and sign-in, offline recovery, notification routing, and repeatable
-   smoke checks on supported backends.
+- [ ] **Min/max sizing modifiers and min-content parity.** Add `min_width`,
+  `max_width`, `min_height`, and `max_height` to `CommonModifiers` / Taffy
+  `CoreStyle`, and align leaf min-content measurement across all five backends
+  so shrinking text beside fixed controls and centered max-width forms work
+  without `#[cfg]` workarounds or GTK warnings.
+- [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
+  text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
+  centered captions no longer need an extra wrapper row.
+- [ ] **GTK initial `List` scroll position.** Reproduce and fix the GTK 4
+  initial scroll position so a newly mounted inbox starts at row 0.
+
+**Wave 2 — Live content bounds and adaptive layout**
+
+- [ ] **Shared `CONTENT_BOUNDS` context signal.** Expose live, safe-area-adjusted
+  content bounds from `Window`, `NavigationStack`, and `TabView` hosts on all
+  five backends and `MockPlatform`, published outside native layout passes
+  (preserving AppKit live-resize safety). Delete the app-local viewport probes.
+- [ ] **`ListState` scroll restoration across layout remounts.** Preserve the
+  first visible item and offset when a `List` remounts across a compact/wide
+  breakpoint.
+
+**Wave 3 — Command semantics, theme roles, and reader/chrome ergonomics**
+
+- [ ] **`Pressable` `enabled` and `selected` states.** Bind enabled and selected
+  signals to native control and assistive-technology states across all five
+  backends and `MockPlatform` (including recycled list rows).
+- [ ] **Theme color roles for selection and inverse surfaces.** Extend
+  `ThemeColors` with selection/on-selection, inverse surface/foreground, and
+  on-accent pairs verified in light, dark, and high-contrast modes.
+- [ ] **Selectable read-only text and native toolbar commands.** Add opt-in
+  text selection on `Label` (or documented reader text mode) and screen-level
+  leading/trailing native toolbar actions on `NavigationStack`, plus desktop
+  keyboard list navigation checks.
+
+**Wave 4 — Native drawer, Android Material bottom sheet, and adaptive recipes**
+
+- [ ] **Android Material `BottomSheetDialog` host and sizing contract.** Fix
+  Android sheet viewport measurement so flex-growing scrollable sheets work
+  without fixed heights, provide a supported Material `BottomSheetDialog`
+  integration with expansion/dismissal/focus restoration, and document Material
+  dependency and theme setup.
+- [ ] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Add
+  Android leading-edge drawer integration (RTL, focus containment, background
+  isolation, Back priority) and document Apple sidebar/split-view, GTK, and
+  WinUI `NavigationView` recipes alongside an accurate backend control matrix
+  in [navigation-and-modals.md](./navigation-and-modals.md).
+
+**Wave 5 — Next mail-workflow probes (prototype in demo before standardizing)**
+
+- [ ] Prototype native search chrome and desktop shortcuts, keyed multi-selection
+  and undo/status banners, compose/IME/draft recovery, isolated HTML reader and
+  OS attachment handling, OS secret storage and offline recovery, and background
+  sync + notification deep-linking.
 
 ## Phase 5: Distribution
 
-- [ ] Keep the JMAP bundled SQLite simulator build as a smoke check for the
-  iOS helper's Cargo host SDK. Verify WinUI debugger symbols for packages with
-  both a desktop binary and a native library.
+- [ ] Add a `cargo-reactive` compatibility diagnostic so out-of-date generated
+  native projects (such as missing iOS vector asset catalogs) fail loudly
+  instead of launching with blank icons. Keep the JMAP bundled SQLite simulator
+  build as a smoke check for the iOS helper's Cargo host SDK, and verify WinUI
+  debugger symbols for packages with both a desktop binary and a native library.
   [JMAP packaging evidence](../demos/jmap-client/gaps.md)
 
 - [x] **Upgradeable ejected native projects** ([native-project-upgrades.md](./native-project-upgrades.md)): Android `io.cloudwalkerlabs.reactive.android.application` standalone host convention (#37), versioned iOS `cargo-reactive reactive ios-build` helper (#38), and desktop `reactive_main` export + CMake GTK4 consumer contract validation (#39).

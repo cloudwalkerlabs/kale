@@ -103,13 +103,19 @@ It is acceptable to keep a parent-driven layout model while exposing a more Comp
 
 These are different API surfaces over the same core idea: child layout metadata consumed by the parent during measurement and placement.
 
-### Safe Areas
+### Viewport Geometry: Safe Areas and Content Bounds
 
 The native hosts for windows, navigation screens, and tab pages own safe-area layout. By default they reserve the system UI that overlaps their viewport and give their content the resulting bounds. Flex and Stack lay out those bounds with the application's usual spacing, so the same screen can move between hosts and platforms.
 
 Edge-to-edge is a host-level opt-in. `CONTENT_INSETS` reports the remaining system UI overlap at the nearest host's content viewport in logical pixels. A host derives it from native geometry after accounting for space already reserved by its ancestors and by its own safe-area layout. This lets nested hosts and native navigation chrome handle each edge once, including when the viewport changes size. `WINDOW_INSETS` remains window-relative for consumers that need the window's geometry.
 
 Keyboard overlap is reported separately so screens can choose how to respond. Where the keyboard covers a system bar on the same edge, use the larger remaining overlap when applying padding for both.
+
+Live viewport bounds (`CONTENT_BOUNDS`) belong to the same host layer rather than to ad-hoc app probes:
+
+- A native host reports its safe-area-adjusted content size in logical pixels so screens can switch between compact and wide layouts across desktop resize, tablet split-screen, and mobile rotation.
+- **Never publish layout-derived viewport signals synchronously inside a native layout pass.** Native hosts coalesce geometry changes and publish after native layout completes (and on AppKit, outside active live-resize tracking), preventing structural component switches from tearing down live native collections or scroll hosts mid-layout.
+- Keep durable screen state (active folder, selection, loaded data, and `ListState`) above adaptive layout branches so crossing a breakpoint reuses state instead of refetching or resetting user context.
 
 ### Modifier Direction
 
@@ -120,6 +126,7 @@ Good candidates:
 - padding
 - align
 - width / height / size
+- min / max size constraints (`min_width`, `max_width`, `min_height`, `max_height`)
 - flex / weight / expand
 
 High-risk candidates:
@@ -129,6 +136,15 @@ High-risk candidates:
 - clipping, overlays, or visual effects that require additional rendering layers
 
 Those higher-risk APIs should not be adopted casually if they compromise the direct-native-view model.
+
+### Adaptive Navigation and Platform Chrome
+
+When a platform provides a strongly idiomatic structural container—such as an Android leading-edge `DrawerLayout` or Material `BottomSheetDialog`, an Apple sidebar or split view, or a WinUI `NavigationView`—do not approximate it with a lowest-common-denominator `Stack` overlay. Fake overlays routinely break focus containment, background assistive-technology isolation, RTL mirroring, and platform Back/Escape priority.
+
+Instead:
+
+- Standardize shared primitives where cross-platform semantics are uniform (layout constraints, live `CONTENT_BOUNDS`, `Pressable` enabled/selected states, semantic theme roles, selectable read-only text, and screen-level toolbar actions).
+- Pair those primitives with native host integrations and documented platform recipes where OS navigation chrome diverges, driven by the same shared reactive app state.
 
 ## Preferred Mental Model
 

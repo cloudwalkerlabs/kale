@@ -1,0 +1,180 @@
+# Post-JMAP Framework Plan and Handoff
+
+**Status** — Proposed implementation plan derived from the [JMAP Mail five-platform gap log](../demos/jmap-client/gaps.md).
+
+Building and validating the JMAP Mail client across AppKit, UIKit, Android Views, GTK 4, and WinUI 3 exposed concrete framework, layout, interaction, and tooling gaps. This document turns those confirmed findings into a sequenced, PR-sized plan for what to build in Reactive next, aligned with [Architecture Principles](./architecture-principles.md) and tracked in the [Roadmap](./roadmap.md#jmap-app-follow-ups).
+
+## Guiding priorities
+
+1. **Remove backend-specific app workarounds first.** Layout sizing hacks (`width(0)` on Apple, separate Windows form sizing, extra centering rows on Android, and app-local viewport probes) affect every real app and have small, well-scoped fixes in `ui-core`.
+2. **Keep shared APIs faithful to direct native ownership.** Prefer metadata on `Modifier`, reactive context signals from native hosts, and real native control states over wrapper views or fake overlays.
+3. **Separate confirmed framework primitives from platform-idiomatic chrome.** Where platforms share semantics (`min_size`/`max_size`, `CONTENT_BOUNDS`, `Pressable` enabled/selected, theme selection roles, selectable text), ship a shared cross-platform API. Where OS navigation conventions diverge (Android drawers and Material bottom sheets vs. Apple sidebars and WinUI `NavigationView`), ship native host integrations and runnable recipes.
+4. **Prototype before standardizing.** Source-audit candidates for later mail milestones (search chrome, multi-selection, compose/rich text, isolated HTML rendering, OS secret storage, background sync) stay in the prototype queue until exercised in the demo.
+
+## Execution order and dependencies
+
+| Wave | Focus | Depends on | Target PRs |
+| --- | --- | --- | --- |
+| **Wave 1** | Layout constraints (`min_size`/`max_size`), Android `Label` alignment, GTK initial list scroll | — | 2–3 focused PRs |
+| **Wave 2** | Live `CONTENT_BOUNDS` host signal and `ListState` scroll restoration across remounts | Wave 1 (for clean responsive panes) | 2 PRs |
+| **Wave 3** | `Pressable` `enabled`/`selected`, theme selection/inverse color roles, selectable reader text, and native toolbar/command slots | Wave 1 | 3–4 PRs |
+| **Wave 4** | Android Material `BottomSheetDialog` sizing contract, leading-edge drawer host, and adaptive sidebar/split-view recipes | Waves 2 & 3 | 2–3 PRs |
+| **Wave 5** | CLI/packaging diagnostics (`cargo-reactive` staleness check, iOS host SDK smoke check, WinUI PDB naming) and next-milestone probes | Independent | Ongoing / Phase 5 |
+
+---
+
+## Wave 1: Layout constraints and backend parity
+
+Goal: Delete the platform-specific sizing and alignment branches in `demos/jmap-client/src/panes.rs` and `demos/jmap-client/src/actions.rs`.
+
+### 1.1 Min/max sizing modifiers and min-content measurement parity
+
+- **Evidence:** [Shrinking text beside fixed controls](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app) and [Maximum width for a centered form](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app).
+- **Root cause:** `CommonModifiers` ([`ui-core/src/widgets/common_modifiers.rs`](../ui-core/src/widgets/common_modifiers.rs)) only exposes `width`, `height`, and `sized`. `CoreStyle` for `Modifier` ([`ui-core/src/widgets/taffy_modifier.rs`](../ui-core/src/widgets/taffy_modifier.rs)) inherits Taffy's default `min_size = auto` and `max_size = auto`. In Flexbox, `min-width: auto` prevents text children from shrinking below their intrinsic minimum width, while centered forms cannot cap width without hardcoding a preferred width that clips on narrow phones.
+- **Proposed API:**
+  - Extend `CommonModifiers` with `min_width`, `min_height`, `min_sized`, `max_width`, `max_height`, `max_sized` (backed by `SizeSpec` modifier keys with merging, matching `SIZES_KEY`).
+  - Wire `CoreStyle::min_size` and `CoreStyle::max_size` in `ui-core/src/widgets/taffy_modifier.rs`, and honor min/max bounds in `StackLayout` ([`ui-core/src/widgets/stack.rs`](../ui-core/src/widgets/stack.rs)) where appropriate.
+  - Audit leaf `min-content` measurement across AppKit, UIKit, Android, GTK, and WinUI so `min_width(0)` + `flex_grow(1.0)` truncates text cleanly without GTK minimum-width warnings or WinUI collapsing text to zero height.
+- **Acceptance:**
+  - Headless `FlexTaffyContainer` tests cover `min_width(0)` truncation beside fixed siblings and `max_width(460)` centered containers at 320, 460, and 1180 logical pixels.
+  - JMAP Mail removes its `#[cfg]` row and setup-form sizing branches; one row definition truncates only text at 320 and 370 logical pixels, keeps timestamps and status icons visible, and emits no GTK measurement warnings.
+  - Resizing the setup form through 320, 460, and 1180 logical pixels keeps it centered with every field and the primary action reachable.
+
+### 1.2 Android `Label` text alignment parity
+
+- **Evidence:** [Native label alignment](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app).
+- **Root cause:** [`ui-core/src/android/ui/label.rs`](../ui-core/src/android/ui/label.rs) calls `setTextAlignment(View.TEXT_ALIGNMENT_*)`, which on Android `TextView` does not center text within its assigned layout bounds unless `setGravity` (or matching gravity + text alignment) is also configured consistently with LTR/RTL.
+- **Proposed change:** Align `TextView` gravity and text alignment for `TextAlignment::Leading`, `Center`, and `Trailing` (using `Gravity.START`, `Gravity.CENTER_HORIZONTAL`, `Gravity.END`), and verify parity on AppKit, UIKit, GTK, and WinUI.
+- **Acceptance:** Render four equal-width action slots with different caption lengths; verify each caption is centered under its icon at 1× and large font scales and in RTL; remove the extra centering row wrapper in `demos/jmap-client/src/actions.rs`.
+
+### 1.3 GTK initial `List` scroll position
+
+- **Evidence:** [Packaging and capture checks](../demos/jmap-client/gaps.md#packaging-and-capture-checks) (GTK capture harness had to scroll to row 0 because the initial snapshot showed the end of the inbox).
+- **Proposed change:** Reproduce on a normal GTK 4 launch without the capture harness; determine whether focus, selection, or `ScrolledWindow` adjustment initialization moves the viewport during initial mount or after returning from a reader, and fix in `ui-core/src/gtk/ui/list_view.rs`.
+- **Acceptance:** First visible row is row 0 on initial mount and after opening and closing a reader in a normal GTK launch.
+
+---
+
+## Wave 2: Live content bounds and adaptive layout foundation
+
+Goal: Delete `demos/jmap-client/src/viewport.rs` and bring adaptive multi-pane layout to all five backends.
+
+### 2.1 Shared `CONTENT_BOUNDS` reactive context signal
+
+- **Evidence:** [Adaptive list and detail layout](../demos/jmap-client/gaps.md#adaptive-list-and-detail-layout) and [AppKit online window resize](../demos/jmap-client/gaps.md#demo-implementation-and-validation-notes).
+- **Proposed API:**
+  - Add `ContentBounds { width: f32, height: f32 }` (logical pixels) and `pub static CONTENT_BOUNDS: ContextKey<ContentBounds>` in [`ui-core/src/widgets/window.rs`](../ui-core/src/widgets/window.rs), exported alongside `CONTENT_INSETS` in the `reactive` facade.
+  - Provided by native hosts (`Window`, `NavigationStack` screens, `TabView` pages) reflecting the safe-area-adjusted content viewport offered to their child subtree, and configurable in `MockPlatform` / `TestHarness`.
+- **Critical runtime invariant:**
+  - **Never publish `CONTENT_BOUNDS` synchronously inside a native layout pass.** Coalesce geometry updates and publish after layout returns.
+  - On AppKit, schedule publication in `NSDefaultRunLoopMode` (or equivalent post-tracking boundary) so live-resize mouse tracking does not tear down an active `NSCollectionView` while AppKit is still invalidating items, preserving the 13 ms release resize responsiveness measured in `gaps.md`.
+  - Keep updates quantized/deduplicated (`update_if_changes`) so identical bounds do not wake subscribers.
+- **Backend touchpoints:**
+  - **AppKit:** Window content host / `ReactiveFlexView` frame observer with `NSDefaultRunLoopMode` coalescing and cleanup cancellation.
+  - **UIKit:** Root/screen host `viewDidLayoutSubviews` / `layoutSubviews` reporting safe-area-adjusted bounds (unlocks iPad split-screen and rotation).
+  - **Android:** `ReactiveLayout` / activity content host reporting `width / density`, `height / density` (looper delivers tick after `onLayout`).
+  - **GTK:** `size_allocate` / surface allocation observer posting via `glib::idle_add_local_once`.
+  - **WinUI:** `FrameworkElement::SizeChanged` / `ArrangeOverride` posting via `DispatcherQueue::TryEnqueue`.
+  - **MockPlatform:** Seeded from window initial size with a `TestHarness` helper to simulate resize/rotation in unit tests.
+- **Acceptance:**
+  - Remove `demos/jmap-client/src/viewport.rs`.
+  - Headless `TestHarness` test resizes across the 960 logical-pixel breakpoint and asserts folder, selected message, and loaded body survive without refetching.
+  - Native verification on AppKit, GTK, WinUI, UIKit (iPad simulator / rotation), and Android (rotation / split-screen).
+
+### 2.2 `ListState` scroll restoration across layout remounts
+
+- **Evidence:** [Adaptive list and detail layout](../demos/jmap-client/gaps.md#adaptive-list-and-detail-layout) (selected message survived AppKit resize, but the first visible inbox row shifted).
+- **Proposed change:**
+  - Audit `ListState` attachment/detachment lifecycle in [`ui-core/src/widgets/list_state.rs`](../ui-core/src/widgets/list_state.rs) and all five `List` backends when a `List` unmounts in one branch of a `Show`/`Switch` and mounts in another sharing the same `ListState`.
+  - Restore the previously recorded `(first_visible_index, offset)` (or keyed item anchor when combined with app-level ID lookup) once the new native list has laid out its initial items, without flashing row 0 or firing a spurious animated scroll.
+- **Acceptance:** Scroll to a marker row mid-inbox, open a message, resize across the compact/wide threshold in both directions, and verify the same marker row remains at the top of the list on all five backends.
+
+---
+
+## Wave 3: Command semantics, theme roles, selectable text, and native chrome
+
+Goal: Replace visual-only workarounds with real native semantics for custom controls, dark/selected surfaces, readable prose, and screen actions.
+
+### 3.1 `Pressable` `enabled` and `selected` states
+
+- **Evidence:** [Custom command semantics](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app) and [AppKit message rows](../demos/jmap-client/gaps.md#demo-implementation-and-validation-notes).
+- **Proposed API:**
+  - Extend `Pressable` ([`ui-core/src/widgets/pressable.rs`](../ui-core/src/widgets/pressable.rs)) with:
+    - `.enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self`
+    - `.selected(self, selected: impl Signal<Value = bool> + 'static) -> Self`
+  - Bind directly to native control state and assistive-technology traits on all five backends and `MockPlatform`:
+    - **AppKit:** `NSControl::setEnabled`, `NSAccessibility` selected state (`NSButton` state / accessibilitySelected) while keeping custom content unobscured.
+    - **UIKit:** `UIControl::setEnabled`, `UIControl::setSelected`, `UIAccessibilityTraitSelected` / `UIAccessibilityTraitNotEnabled`.
+    - **Android:** `View::setEnabled`, `View::setSelected` (which TalkBack announces natively).
+    - **GTK:** `Widget::set_sensitive`, accessible `State::Selected` (or `gtk4::Accessible::update_state`).
+    - **WinUI:** `Control::SetIsEnabled`, UIA `SelectionItem` / `AutomationProperties` state while preserving subtle-button focus ring, hover, and pressed states.
+- **Acceptance:**
+  - Verify keyboard activation, pointer clicks, focusability, and screen-reader announcements (VoiceOver, TalkBack, AT-SPI, UIA) for enabled/disabled pending actions and selected folder/message rows, including recycled `List` rows after item reuse.
+  - Remove manual click guards and accessibility-label state stuffing in `demos/jmap-client/src/design.rs` and `src/panes.rs`.
+
+### 3.2 Theme semantic color roles for selection and inverse surfaces
+
+- **Evidence:** [Color roles](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app).
+- **Proposed API:**
+  - Extend `ThemeColors` ([`ui-core/src/widgets/theme.rs`](../ui-core/src/widgets/theme.rs)) with explicit pairs for:
+    - `selection` and `on_selection` (selected list rows, active navigation items)
+    - `inverse_surface` and `on_inverse_surface` (dark sidebars, snackbars/banners, high-contrast toolbars)
+    - `on_accent` (foreground text/icons on accent-filled surfaces)
+  - Provide platform-aware defaults in `ThemeColors::default()` (and consider adding `Color::Selection` / `Color::OnSelection` if native system accent-selection tinting is needed).
+  - Coordinate with the existing `Toggle` / `Slider` accent follow-up from [theme-provider-handoff.md](./theme-provider-handoff.md).
+- **Acceptance:** Verify contrast in light, dark, and high-contrast modes across all five backends; confirm selected rows are clearly distinct on light AppKit and remain identifiable without relying on color alone (paired with 3.1).
+
+### 3.3 Selectable read-only text and native toolbar commands
+
+- **Evidence:** [Native commands, row selection, and reader text](../demos/jmap-client/gaps.md#native-commands-row-selection-and-reader-text).
+- **Proposed API:**
+  - **Selectable text:** Add `.selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self` to `Label` (default `false` to preserve lightweight label behavior), backed by native text selection (`NSTextField::setSelectable`, `TextView::setTextIsSelectable`, `gtk4::Label::set_selectable`, `TextBlock::SetIsTextSelectionEnabled`, and a selectable read-only `UITextView` or equivalent on UIKit). Keep `TextInput::read_only` documented as the escape hatch when full caret/editor semantics are wanted.
+  - **Native toolbar/command slots:** Extend `NavigationStack` route metadata (`NavRoute` / screen options in [`ui-core/src/widgets/navigation_stack.rs`](../ui-core/src/widgets/navigation_stack.rs)) with optional leading and trailing native bar actions (title/icon/accessibility label/enabled/callback) that map to `UINavigationItem`, Android toolbar/action bar, AppKit/GTK/WinUI header bar actions.
+  - **Desktop keyboard list navigation:** Document and verify arrow-key movement and Enter/Space activation in recycled desktop lists (`NSCollectionView`, `gtk4::ListView`, WinUI `List`).
+- **Acceptance:** Users can select and copy message body text on all five backends; Folders and Refresh live in native screen chrome on compact navigation; arrow keys and activation work in a recycled desktop list.
+
+---
+
+## Wave 4: Native drawer, Android Material bottom sheet, and adaptive navigation recipes
+
+Goal: Replace `Sheet` workarounds with accessible, platform-idiomatic navigation and modal surfaces.
+
+### 4.1 Android Material `BottomSheetDialog` host and sizing contract
+
+- **Evidence:** [Material bottom sheet on Android](../demos/jmap-client/gaps.md#material-bottom-sheet-on-android).
+- **Root cause:** [`ReactiveDialogs.java`](../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDialogs.java) hosts `Sheet` in a plain `android.app.Dialog`. When a sheet body uses flex growth (`ScrollView` inside a growing `Flex`), `WRAP_CONTENT` measures to 0 height, forcing `demos/jmap-client/src/panes.rs` and `src/actions.rs` to hardcode `height(390)` and `height(340)`.
+- **Proposed change:**
+  - Fix the sheet measurement contract on Android so a sheet body measures against available viewport height (capped reasonably when scrollable, expanding naturally up to viewport height when content grows) and handles IME overlap.
+  - Provide a supported Material `BottomSheetDialog` integration path (either as the default host when Material is present or via an explicit Material host recipe + `android-lib` / Gradle plugin support) with expansion/peek configuration, drag/scrim/Back dismissal delivering a single state update back to the reactive open signal, and focus restoration on close.
+  - Document adding the Material dependency and theme cleanly in an ejected or plugin-managed Android project ([native-project-upgrades.md](./native-project-upgrades.md)).
+- **Acceptance:** Remove the fixed `height(390)` / `height(340)` workarounds in `demos/jmap-client`; verify a long folder list scrolls and expands naturally with large system text and an open keyboard, and Back, scrim tap, drag, and explicit close each update the open signal once and restore focus.
+
+### 4.2 Leading-edge navigation drawer and adaptive sidebar/split-view recipes
+
+- **Evidence:** [Drawer and native folder navigation](../demos/jmap-client/gaps.md#drawer-and-native-folder-navigation).
+- **Proposed change:**
+  - **Android:** Add a native leading-edge navigation drawer host (backed by `DrawerLayout` or modal navigation drawer) with RTL edge mirroring, focus containment while open, background input and TalkBack isolation, Back priority ahead of `NavigationStack` pop, and focus restoration to the trigger on dismissal without a choice.
+  - **Apple, GTK, and WinUI:** Document and provide runnable adaptive recipes (and native host hooks where needed) for Apple sidebar / split view, GTK `AdwOverlaySplitView` / pane, and WinUI `NavigationView` / resizable split pane, all driven by the same shared folder and selection signals above the layout branch.
+  - **Docs:** Update [navigation-and-modals.md](./navigation-and-modals.md) and the manual with an accurate backend mapping table for `Sheet`, drawer, sidebar, and toolbar controls so docs never overstate what a backend ships.
+- **Acceptance:** Folder picker opens from the leading edge (mirrored in RTL), exposes selected folder to assistive technology, isolates the underlying inbox while modal, closes on Back before popping a message, and restores focus to the trigger when dismissed without selecting a folder.
+
+---
+
+## Wave 5: Tooling, packaging, and next-milestone probes
+
+### 5.1 Tooling and packaging follow-ups (Phase 5)
+
+- **CLI / generated-project compatibility diagnostic:** Detect when a generated iOS/Android project (such as Xcode asset catalogs for vector resources) is out of sync with the workspace's `cargo-reactive` version or declared resources, failing with an actionable message instead of launching with blank icons.
+- **iOS host-SDK validation:** Keep a packaged iOS simulator build with a host-side C dependency (such as JMAP's bundled SQLite / SQLx migration macro) in validation for changes to `cargo reactive ios-build`.
+- **WinUI dual bin+lib PDB naming:** Investigate Cargo's duplicate PDB warning when a package emits both a desktop binary and a mobile library (`cdylib`/`staticlib`), and verify MSVC debugger symbol loading on Windows.
+- **Repeatable native smoke checks:** Document and script deterministic smoke flows (using the JMAP sample fixture) covering layout, Back/dismissal, keyboard focus, large text, dark mode, and screen-reader traversal across all five backends.
+
+### 5.2 Next mail-workflow probes (prototype before standardizing)
+
+These items from [Extend the demo to test the rest of the client](../demos/jmap-client/gaps.md#extend-the-demo-to-test-the-rest-of-the-client) should be prototyped in future JMAP Mail milestones before promoting into shared `ui-core` APIs:
+
+1. **Search chrome and desktop shortcuts** — native search bar integration, submit/clear actions, keyboard shortcuts, and retaining query + scroll across Back.
+2. **Bulk actions and undo** — keyed multi-selection, contextual selection toolbar / swipe actions, and undo/status banner (snackbar/toast) with assistive-technology live-region announcements.
+3. **Compose, reply, and draft recovery** — token/chip recipient input, multiline `TextEditor` with IME and keyboard avoidance, native compose modal, and draft recovery across process/activity recreation.
+4. **Isolated HTML reader and attachments** — native webview/rich-text embedding recipe with remote resources blocked by default and explicit external-link interception, plus OS file picker, preview, save, and share across sandboxed platforms.
+5. **Account storage, OS secrets, and background sync** — private data vs. cache and backup policy (iOS/desktop/Android no-backup), OS secret storage adapters (Keychain, Android Keystore, libsecret, Windows Credential Locker), browser-based OAuth callback, and background sync + notification deep-linking on warm and cold start.

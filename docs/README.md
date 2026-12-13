@@ -5,6 +5,7 @@
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
 - [Read-only JMAP client implementation plan](./jmap-client-plan.md)
+- [Post-JMAP Framework Plan and Handoff](./jmap-framework-handoff.md) — sequenced waves for layout constraints, `CONTENT_BOUNDS`, `Pressable` states, theme roles, selectable text, and native drawers/sheets
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
 - [Reactive Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
 - [Native Vector Resources](./vector-resources.md) — native SVG resources across AppKit, UIKit, Android, GTK 4, and WinUI 3
