@@ -1,7 +1,8 @@
 # Reactive gaps for a full email client
 
-The [read-only JMAP demo](../../docs/jmap-client-plan.md) is the starting point.
-The next milestones should exercise folder navigation, search, mailbox actions,
+The [original read-only demo](../../docs/jmap-client-plan.md) now includes
+local search over loaded summaries and single-message actions in the reader
+and row context menu. The next milestones should exercise server search, bulk actions,
 composition, attachments, and account and background integration. The app owns
 JMAP requests, mail data, sync policy, and send semantics. Reactive's work is to
 make those flows straightforward to build with native controls and platform
@@ -13,7 +14,7 @@ services. The [roadmap](../../docs/roadmap.md#jmap-app-follow-ups) tracks that w
 
 Reactive has no drawer host in its public widget API. Compact mail mounts
 `Sheet` with an explicit Close button. The wide layout builds its sidebar from
-buttons and adds “(selected)” to the active folder's label. Add a leading-edge
+icon buttons and highlights the selected folder. Add a leading-edge
 navigation drawer on Android, with a persistent navigation pane where space
 allows. Document the corresponding sidebar or split view pattern on Apple and
 pane on WinUI. Keep the folder and message selection in shared app state so the

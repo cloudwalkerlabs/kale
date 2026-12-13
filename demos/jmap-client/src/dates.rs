@@ -14,6 +14,17 @@ pub fn received(received_at: &str) -> String {
     )
 }
 
+pub fn full(received_at: &str) -> String {
+    received_at
+        .parse::<Timestamp>()
+        .map(|time| {
+            time.to_zoned_datetime(TimeZone::system())
+                .strftime("%a, %d %b %Y · %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| received_at.to_owned())
+}
+
 /// Buckets a parsed timestamp against `now`, both in the same time zone.
 pub fn format_zoned(local: ZonedDateTime, now: ZonedDateTime) -> String {
     let today = now.date();
@@ -44,14 +55,26 @@ mod tests {
     #[test]
     fn received_dates_follow_mail_client_buckets() {
         let now = zoned(2026, 12, 12, 15, 30); // A Saturday.
-        assert_eq!(format_zoned(zoned(2026, 12, 12, 9, 41), now.clone()), "09:41");
-        assert_eq!(format_zoned(zoned(2026, 12, 12, 23, 59), now.clone()), "23:59");
+        assert_eq!(
+            format_zoned(zoned(2026, 12, 12, 9, 41), now.clone()),
+            "09:41"
+        );
+        assert_eq!(
+            format_zoned(zoned(2026, 12, 12, 23, 59), now.clone()),
+            "23:59"
+        );
         // A clock that runs ahead still reads as today's time.
-        assert_eq!(format_zoned(zoned(2026, 12, 12, 18, 5), now.clone()), "18:05");
+        assert_eq!(
+            format_zoned(zoned(2026, 12, 12, 18, 5), now.clone()),
+            "18:05"
+        );
         assert_eq!(format_zoned(zoned(2026, 12, 11, 20, 0), now.clone()), "Fri");
         assert_eq!(format_zoned(zoned(2026, 12, 7, 8, 0), now.clone()), "Mon");
         // Seven days back leaves the weekday window.
-        assert_eq!(format_zoned(zoned(2026, 12, 5, 8, 0), now.clone()), "05 Dec");
+        assert_eq!(
+            format_zoned(zoned(2026, 12, 5, 8, 0), now.clone()),
+            "05 Dec"
+        );
         assert_eq!(format_zoned(zoned(2025, 12, 20, 8, 0), now), "20 Dec 2025");
         // Midnight boundaries compare calendar days, not hours.
         assert_eq!(

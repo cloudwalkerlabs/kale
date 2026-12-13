@@ -2,9 +2,11 @@ use reactive::core::ContextKey;
 use reactive::prelude::*;
 
 mod account;
+mod actions;
 mod body;
 mod config;
 mod dates;
+mod filter;
 mod fixtures;
 mod jmap;
 mod mail;
@@ -58,6 +60,7 @@ fn setup_view(ctx: &mut SetupContext) {
 }
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
+    app.mail.dialogs.mount(ctx, app.mail.clone());
     let wide = ctx.create_signal(false);
     ctx.child(
         column(0)
@@ -134,10 +137,13 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     }
     let routes = nav.routes();
     let mail = app.mail.clone();
+    let reader_nav = nav.clone();
     ctx.create_effect(move |_, previous: Option<bool>| {
         let detail = routes.read().len() > 1;
         if previous == Some(true) && !detail {
             mail.clear_selection();
+        } else if detail && mail.selected().read().is_none() {
+            reader_nav.pop();
         }
         detail
     });

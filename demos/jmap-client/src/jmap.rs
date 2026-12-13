@@ -240,14 +240,25 @@ pub enum Change {
 #[serde(rename_all = "camelCase")]
 struct SetReply {
     account_id: String,
-    #[serde(default)]
-    updated: HashMap<String, Value>,
-    #[serde(default)]
-    destroyed: Vec<String>,
-    #[serde(default)]
-    not_updated: HashMap<String, Value>,
-    #[serde(default)]
-    not_destroyed: Vec<String>,
+    updated: Option<HashMap<String, Value>>,
+    destroyed: Option<Vec<String>>,
+    not_updated: Option<HashMap<String, Value>>,
+    not_destroyed: Option<HashMap<String, Value>>,
+}
+
+impl SetReply {
+    fn confirms(&self, changes: &[Change]) -> bool {
+        self.not_updated.as_ref().is_none_or(HashMap::is_empty)
+            && self.not_destroyed.as_ref().is_none_or(HashMap::is_empty)
+            && changes.iter().all(|change| match change {
+                Change::Keywords { ids, .. } | Change::Move { ids, .. } => ids
+                    .iter()
+                    .all(|id| self.updated.as_ref().is_some_and(|ok| ok.contains_key(id))),
+                Change::Destroy { ids } => ids
+                    .iter()
+                    .all(|id| self.destroyed.as_ref().is_some_and(|ok| ok.contains(id))),
+            })
+    }
 }
 
 /// Builds the single `Email/set` call that applies every change. Keyword and
@@ -262,10 +273,10 @@ fn change_args(account: &str, changes: &[Change]) -> Value {
                 for id in ids {
                     let entry = update.entry(id.clone()).or_insert_with(|| json!({}));
                     if let Some(seen) = seen {
-                        entry["keywords/$seen"] = json!(seen);
+                        entry["keywords/$seen"] = json!(seen.then_some(true));
                     }
                     if let Some(flagged) = flagged {
-                        entry["keywords/$flagged"] = json!(flagged);
+                        entry["keywords/$flagged"] = json!(flagged.then_some(true));
                     }
                 }
             }
@@ -563,25 +574,7 @@ impl Reader {
             .call("Email/set", change_args(&self.account, changes))
             .await?;
         self.check_account(&reply.account_id)?;
-        if !reply.not_updated.is_empty() || !reply.not_destroyed.is_empty() {
-            return Err(Error::Action);
-        }
-        let mut expected: HashSet<String> = HashSet::new();
-        for change in changes {
-            match change {
-                Change::Keywords { ids, .. } | Change::Move { ids, .. } => {
-                    expected.extend(ids.iter().cloned())
-                }
-                Change::Destroy { ids } => expected.extend(ids.iter().cloned()),
-            }
-        }
-        for id in reply.updated.keys() {
-            expected.remove(id);
-        }
-        for id in &reply.destroyed {
-            expected.remove(id);
-        }
-        if expected.is_empty() {
+        if reply.confirms(changes) {
             Ok(())
         } else {
             Err(Error::Action)
@@ -1025,7 +1018,7 @@ mod tests {
             ],
         );
         assert_eq!(args["accountId"], "account");
-        assert_eq!(args["update"]["a"]["keywords/$seen"], json!(false));
+        assert_eq!(args["update"]["a"]["keywords/$seen"], Value::Null);
         assert!(args["update"]["a"].get("keywords/$flagged").is_none());
         assert_eq!(args["update"]["b"]["mailboxIds/inbox"], Value::Null);
         assert_eq!(args["update"]["b"]["mailboxIds/archive"], json!(true));
@@ -1064,5 +1057,41 @@ mod tests {
         assert!(!decoded.unread);
         assert!(!decoded.flagged);
         assert!(!decoded.has_attachment);
+    }
+
+    #[test]
+    fn set_reply_requires_the_right_acknowledgement_for_every_id() {
+        let changes = [
+            Change::Keywords {
+                ids: vec!["a".into()],
+                seen: None,
+                flagged: Some(false),
+            },
+            Change::Destroy {
+                ids: vec!["b".into()],
+            },
+        ];
+        let args = change_args("account", &changes);
+        assert_eq!(
+            args["update"]["a"].get("keywords/$flagged"),
+            Some(&Value::Null)
+        );
+        let mut reply: SetReply = serde_json::from_value(json!({
+            "accountId":"account", "updated":{"a":null}, "destroyed":["b"],
+            "notUpdated":null, "notDestroyed":null
+        }))
+        .unwrap();
+        assert!(reply.confirms(&changes));
+        reply.destroyed = None;
+        assert!(!reply.confirms(&changes));
+        reply.updated = Some(HashMap::from([("b".into(), Value::Null)]));
+        reply.destroyed = Some(vec!["a".into()]);
+        assert!(!reply.confirms(&changes));
+        let failed: SetReply = serde_json::from_value(json!({
+            "accountId":"account", "updated":null, "destroyed":null,
+            "notDestroyed":{"b":{"type":"forbidden"}}
+        }))
+        .unwrap();
+        assert!(!failed.confirms(&changes));
     }
 }

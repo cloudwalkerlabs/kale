@@ -52,7 +52,7 @@ pub enum Body {
     Removed,
 }
 
-const PAGE_SIZE: usize = 12;
+pub const PAGE_SIZE: usize = 12;
 
 const NOTES: [(&str, &str, &str, &str); 6] = [
     (
@@ -126,6 +126,20 @@ pub fn page(folder: SampleFolder, offset: usize) -> (Rc<[Summary]>, bool) {
         })
         .collect();
     (rows, end < folder.len())
+}
+
+/// A fresh, mutable copy of the small fixture for each sample session.
+pub fn mailbox() -> std::collections::HashMap<String, Vec<Summary>> {
+    SampleFolder::ALL
+        .into_iter()
+        .map(|folder| {
+            let mut rows = Vec::new();
+            while rows.len() < folder.len() {
+                rows.extend_from_slice(&page(folder, rows.len()).0);
+            }
+            (folder.id().to_owned(), rows)
+        })
+        .collect()
 }
 
 pub fn body(id: SampleId) -> Body {

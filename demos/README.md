@@ -1,6 +1,6 @@
 # Reactive Documentation Demos
 
-This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Reactive User Manual](../docs/manual/README.md), plus a read-only JMAP mail browser.
+This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Reactive User Manual](../docs/manual/README.md), plus a JMAP mail client.
 
 For now, `[workspace.dependencies]` in `demos/Cargo.toml` points to `../reactive` via a local `path` dependency. Once `reactive` is published to crates.io, switching the demos over is a one-line change in `demos/Cargo.toml`.
 
@@ -49,11 +49,21 @@ app-data directory. **Disconnect and forget** removes the saved connection.
 Open a message to load its headers and body. The reader renders plain text and
 extracts readable text from HTML messages without loading remote resources.
 It shows when a message was removed, its body is unavailable or truncated, or
-the request can be retried. Browsing never changes read status.
+the request can be retried. Opening a message leaves its read status unchanged.
+
+Search matches the sender, subject, and preview of loaded messages. Combine it
+with **Unread**, **Flagged**, or **Files** (messages with attachments). Choose
+**Load more messages** to include another page. **Clear** resets both controls.
+
+The reader buttons and row context menu (right-click or long-press) change
+read status, set or remove flags, move mail between folders, and delete mail.
+**Confirming Delete permanently removes the message from every folder on the
+server.** A rejected change shows an error and restores the previous state.
 
 **Open sample mailbox** exercises the same shell with offline messages, including
 sample bodies. Its Inbox starts with 12 messages, Archive has six, and Drafts is
-empty. The sample mailbox leaves any saved connection settings alone.
+empty. Changes persist across refreshes and folder switches until you close
+the sample. The sample mailbox leaves any saved connection settings alone.
 
 Run from inside the `demos/` directory.
 

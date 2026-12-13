@@ -16,7 +16,7 @@ fn icon(
     )
 }
 
-fn icon_row(gap: usize) -> Flex {
+pub(super) fn icon_row(gap: usize) -> Flex {
     Flex::new(
         FlexProps {
             direction: FlexDirection::Row,
@@ -51,6 +51,10 @@ pub fn setup(ctx: &mut SetupContext, app: App) {
                 column(12)
                     .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
                     .with_child(|_| app_heading())
+                    .with_child(|_| {
+                        muted("Use a test account. Message actions change mail on the server.")
+                            .max_lines(None.into_signal())
+                    })
                     .with_child(|_| Label::new("Opening saved account…")),
             )
         },
@@ -82,6 +86,10 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
                 }
             }))
             .with_child(|_| app_heading())
+            .with_child(|_| {
+                muted("Use a test account. Message actions change mail on the server.")
+                    .max_lines(None.into_signal())
+            })
             .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child(|_| title("Connect an account", 19.0))
             .with_child(|_| field_label(icons::LINK, "JMAP Session URL"))
@@ -232,27 +240,60 @@ fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'stati
             .with_child(move |_| title(heading, 18.0))
     });
     let folders = mail.folders.read();
-    for folder in folders.iter().cloned() {
+    for folder in folders.iter() {
+        let folder = folder.clone();
         let dismiss = dismiss.clone();
         let mail = mail.clone();
         items = items.with_child(move |_| {
-            Button::new(
-                {
-                    let active = mail.folder.clone();
-                    let folder = folder.clone();
-                    move || {
-                        if active.read().as_ref() == Some(&folder) {
-                            format!("{} (selected)", folder.name)
-                        } else {
-                            folder.name.clone()
-                        }
-                    }
+            let active = mail.folder.clone();
+            let choice = folder.clone();
+            let selected = move || active.read().as_ref() == Some(&choice);
+            let background = selected.clone();
+            let color = selected.clone();
+            let asset = if folder.inbox {
+                icons::INBOX
+            } else {
+                icons::FOLDER
+            };
+            let label = folder.name.clone();
+            let name = label.clone();
+            Pressable::new(
+                move |_| {
+                    icon_row(8)
+                        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(12, 10)))
+                        .surface_style(move || SurfaceStyle {
+                            background: background().then_some(Color::SecondaryBackground),
+                            corner_radius: 9.0,
+                            ..Default::default()
+                        })
+                        .with_child(move |_| {
+                            icon(asset, 18, move || {
+                                Some(if color() {
+                                    Color::Accent
+                                } else {
+                                    Color::SecondaryLabel
+                                })
+                            })
+                        })
+                        .with_child(move |layout| {
+                            Label::new(label.into_signal())
+                                .font_size(14.0)
+                                .max_lines(Some(1).into_signal())
+                                .modifier(fill(&layout))
+                        })
                 },
                 move || {
                     mail.choose_folder(folder.clone());
                     dismiss();
                 },
             )
+            .modifier(Modifier::new().accessibility(move || {
+                Accessibility::new().label(if selected() {
+                    format!("{name}, selected")
+                } else {
+                    name.clone()
+                })
+            }))
         });
     }
     items
@@ -271,7 +312,7 @@ fn disconnect(app: App) -> Button {
         },
     )
     .role(ButtonRole::Destructive)
-    .enabled(move || !app.busy.read())
+    .enabled(move || !app.busy.read() && !app.mail.mutating.read())
 }
 
 pub fn messages(
@@ -301,12 +342,35 @@ pub fn messages(
     };
     let toolbar = toolbar.with_child({
         let mail = mail.clone();
+        move |layout| {
+            muted(move || {
+                let count = mail.rows.read().len();
+                if mail.mutating.read() {
+                    "Saving…".into()
+                } else if mail.search.active() {
+                    format!("{} of {count} loaded", mail.search.results.read().len())
+                } else {
+                    format!(
+                        "{count} loaded · {} unread",
+                        mail.rows.read().iter().filter(|row| row.unread).count()
+                    )
+                }
+            })
+            .font_size(12.0)
+            .max_lines(Some(1).into_signal())
+            .modifier(fill(&layout))
+        }
+    });
+    let toolbar = toolbar.with_child({
+        let mail = mail.clone();
         move |_| {
             Button::new("Refresh", {
                 let mail = mail.clone();
                 move || mail.refresh()
             })
-            .enabled(move || mail.folder.read().is_some())
+            .enabled(move || {
+                mail.folder.read().is_some() && !mail.mutating.read() && !mail.loading.read()
+            })
         }
     });
 
@@ -355,10 +419,14 @@ pub fn messages(
                         muted(if sample.read() {
                             "Sample mailbox"
                         } else {
-                            "Read-only account"
+                            "Connected account"
                         })
                     })
             }
+        })
+        .with_child({
+            let search = mail.search.clone();
+            move |_| filter::controls(search)
         })
         .with_child(|_| toolbar.modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12))))
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
@@ -401,27 +469,38 @@ pub fn messages(
                 )
             }
         })
+        .with_child({
+            let mail = mail.clone();
+            move |_| action_error(mail)
+        })
         .with_child(move |layout| {
             let scroll = mail.scroll.clone();
             LazyList::new(move |list| {
-                list.items_keyed(mail.rows.clone(), |row: &Summary| row.id.clone(), {
-                    let selected = mail.selected();
-                    move |item| message_row(item, selected.clone(), open.clone())
-                });
+                list.items_keyed(
+                    mail.search.results.clone(),
+                    |row: &Summary| row.id.clone(),
+                    {
+                        let selected = mail.selected();
+                        let mail = mail.clone();
+                        move |item| message_row(item, selected.clone(), mail.clone(), open.clone())
+                    },
+                );
                 list.item_when(
                     {
                         let mail = mail.clone();
                         move || {
-                            mail.rows.read().is_empty()
+                            mail.search.results.read().is_empty()
                                 && !mail.loading.read()
                                 && mail.error.read().is_none()
-                                && !mail.has_more.read()
+                                && (!mail.has_more.read() || mail.search.active())
                         }
                     },
                     {
                         let mail = mail.clone();
                         move || {
-                            muted(if mail.folder.read().is_some() {
+                            muted(if mail.search.active() {
+                                "No matching messages loaded."
+                            } else if mail.folder.read().is_some() {
                                 "This folder is empty."
                             } else {
                                 "There are no readable folders."
@@ -439,6 +518,7 @@ pub fn messages(
                         let mail = mail.clone();
                         move || {
                             mail.has_more.read()
+                                && !mail.mutating.read()
                                 && !mail.loading.read()
                                 && mail.error.read().is_none()
                         }
@@ -509,7 +589,9 @@ fn avatar(sender: impl Signal<Value = String> + 'static, size: usize) -> Flex {
     .surface_style({
         let sender = sender.clone();
         move || SurfaceStyle {
-            background: Some(avatar_color(&sender.read())),
+            background: Some(avatar_color(
+                sender.read().split('<').next().unwrap_or_default().trim(),
+            )),
             corner_radius: (size / 2) as f32,
             ..Default::default()
         }
@@ -540,202 +622,107 @@ fn unread_dot() -> Flex {
         )
 }
 
-/// A row whose children sit at opposite ends.
-fn split_row(gap: usize) -> Flex {
-    Flex::new(
-        FlexProps {
-            direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::SpaceBetween,
-            gap: FlexUnit::Absolute(gap),
-            ..Default::default()
-        }
-        .into_signal(),
-    )
+fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, size: f64) -> Label {
+    let value = item.clone();
+    Label::new(move || text(value.read()))
+        .font_size(size)
+        .font_weight(move || {
+            if item.read().unread {
+                FontWeight::Semibold
+            } else {
+                FontWeight::Regular
+            }
+        })
+        .max_lines(Some(1).into_signal())
+}
+
+fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
+    let sender = item.clone();
+    let date = item.clone();
+    let unread = item.clone();
+    let subject = item.clone();
+    let preview = item.clone();
+    let flag = item.clone();
+    column(3)
+        .with_child(move |_| {
+            icon_row(8)
+                .with_child(move |layout| {
+                    summary_label(sender, |row| row.sender, 13.0).modifier(fill(&layout))
+                })
+                .with_child(move |_| {
+                    muted(move || crate::dates::received(&date.read().received_at))
+                        .font_size(12.0)
+                        .max_lines(Some(1).into_signal())
+                })
+        })
+        .with_child(move |_| {
+            icon_row(6)
+                .with_child(move |_| {
+                    Show::new(
+                        move || unread.read().unread,
+                        || Box::new(unread_dot()),
+                        || Box::new(()),
+                    )
+                })
+                .with_child(move |layout| {
+                    summary_label(subject, |row| row.subject, 14.0).modifier(fill(&layout))
+                })
+        })
+        .with_child(move |_| {
+            icon_row(6)
+                .with_child(move |layout| {
+                    muted(move || preview.read().preview)
+                        .font_size(12.0)
+                        .max_lines(Some(1).into_signal())
+                        .modifier(fill(&layout))
+                })
+                .with_child(move |_| {
+                    Show::new(
+                        move || flag.read().flagged,
+                        || Box::new(icon(icons::FLAG, 13, Some(Color::Accent).into_signal())),
+                        || Box::new(()),
+                    )
+                })
+                .with_child(move |_| {
+                    Show::new(
+                        move || item.read().has_attachment,
+                        || {
+                            Box::new(icon(
+                                icons::ATTACHMENT,
+                                13,
+                                Some(Color::SecondaryLabel).into_signal(),
+                            ))
+                        },
+                        || Box::new(()),
+                    )
+                })
+        })
 }
 
 fn message_row(
     item: ReadStoredSignal<Summary>,
     selected: ReadStoredSignal<Option<MessageId>>,
+    mail: Mail,
     open: Rc<impl Fn(MessageId) + 'static>,
-) -> Pressable {
-    let is_selected = {
-        let item = item.clone();
-        move || selected.read() == Some(item.read().id)
-    };
-    Pressable::new(
+) -> ContextMenu {
+    let row = Pressable::new(
         {
-            let item = item.clone();
-            let is_selected = is_selected.clone();
+            let sender = item.clone();
+            let status = item.clone();
+            let lines = item.clone();
             move |_| {
-                column(3)
+                icon_row(10)
                     .modifier(Modifier::new().paddings(EdgeInsets::symmetric(10, 12)))
-                    .surface_style({
-                        let is_selected = is_selected.clone();
-                        move || SurfaceStyle {
-                            background: Some(if is_selected() {
-                                Color::SecondaryBackground
-                            } else {
-                                Color::Background
-                            }),
-                            ..Default::default()
-                        }
+                    .surface_style(move || SurfaceStyle {
+                        background: Some(if selected.read() == Some(status.read().id) {
+                            Color::SecondaryBackground
+                        } else {
+                            Color::Background
+                        }),
+                        ..Default::default()
                     })
-                    .with_child(move |layout| {
-                        icon_row(10)
-                            .modifier(fill(&layout))
-                            .with_child({
-                                let item = item.clone();
-                                move |_| avatar(move || item.read().sender.clone(), 36)
-                            })
-                            .with_child(move |layout| {
-                                column(3)
-                                    .modifier(fill(&layout))
-                                    .with_child({
-                                        let item = item.clone();
-                                        move |layout| {
-                                            split_row(8)
-                                                .modifier(fill(&layout))
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        let text = {
-                                                            let item = item.clone();
-                                                            move || item.read().sender
-                                                        };
-                                                        let weight = {
-                                                            let item = item.clone();
-                                                            move || {
-                                                                if item.read().unread {
-                                                                    FontWeight::Semibold
-                                                                } else {
-                                                                    FontWeight::Regular
-                                                                }
-                                                            }
-                                                        };
-                                                        Label::new(text)
-                                                            .font_size(13.0)
-                                                            .font_weight(weight)
-                                                            .max_lines(Some(1).into_signal())
-                                                            .modifier(fill(&layout))
-                                                    }
-                                                })
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        muted(move || {
-                                                            crate::dates::received(
-                                                                &item.read().received_at,
-                                                            )
-                                                        })
-                                                        .font_size(12.0)
-                                                        .max_lines(Some(1).into_signal())
-                                                    }
-                                                })
-                                        }
-                                    })
-                                    .with_child({
-                                        let item = item.clone();
-                                        move |layout| {
-                                            icon_row(6)
-                                                .modifier(fill(&layout))
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        Show::new(
-                                                            {
-                                                                let item = item.clone();
-                                                                move || item.read().unread
-                                                            },
-                                                            || Box::new(unread_dot()),
-                                                            || Box::new(()),
-                                                        )
-                                                    }
-                                                })
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        let text = {
-                                                            let item = item.clone();
-                                                            move || item.read().subject
-                                                        };
-                                                        let weight = {
-                                                            let item = item.clone();
-                                                            move || {
-                                                                if item.read().unread {
-                                                                    FontWeight::Semibold
-                                                                } else {
-                                                                    FontWeight::Regular
-                                                                }
-                                                            }
-                                                        };
-                                                        Label::new(text)
-                                                            .font_size(14.0)
-                                                            .font_weight(weight)
-                                                            .max_lines(Some(1).into_signal())
-                                                            .modifier(fill(&layout))
-                                                    }
-                                                })
-                                        }
-                                    })
-                                    .with_child({
-                                        let item = item.clone();
-                                        move |layout| {
-                                            icon_row(6)
-                                                .modifier(fill(&layout))
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        muted(move || item.read().preview)
-                                                            .font_size(12.0)
-                                                            .max_lines(Some(1).into_signal())
-                                                            .modifier(fill(&layout))
-                                                    }
-                                                })
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        Show::new(
-                                                            {
-                                                                let item = item.clone();
-                                                                move || item.read().flagged
-                                                            },
-                                                            || {
-                                                                Box::new(icon(
-                                                                    icons::FLAG,
-                                                                    13,
-                                                                    Some(Color::Accent)
-                                                                        .into_signal(),
-                                                                ))
-                                                            },
-                                                            || Box::new(()),
-                                                        )
-                                                    }
-                                                })
-                                                .with_child({
-                                                    let item = item.clone();
-                                                    move |_| {
-                                                        Show::new(
-                                                            {
-                                                                let item = item.clone();
-                                                                move || item.read().has_attachment
-                                                            },
-                                                            || {
-                                                                Box::new(icon(
-                                                                    icons::ATTACHMENT,
-                                                                    13,
-                                                                    Some(Color::SecondaryLabel)
-                                                                        .into_signal(),
-                                                                ))
-                                                            },
-                                                            || Box::new(()),
-                                                        )
-                                                    }
-                                                })
-                                        }
-                                    })
-                            })
-                    })
+                    .with_child(move |_| avatar(move || sender.read().sender, 36))
+                    .with_child(move |layout| summary_lines(lines).modifier(fill(&layout)))
             }
         },
         {
@@ -743,29 +730,96 @@ fn message_row(
             move || open(item.read().id)
         },
     )
-    .modifier(Modifier::new().accessibility(move || {
-        let row = item.read();
-        let mut label = format!(
-            "{}, from {}, {}",
-            row.subject,
-            row.sender,
-            crate::dates::received(&row.received_at)
-        );
-        if row.unread {
-            label.push_str(", unread");
+    .modifier(Modifier::new().accessibility({
+        let item = item.clone();
+        move || {
+            let row = item.read();
+            let mut label = format!(
+                "{}, from {}, {}",
+                row.subject,
+                row.sender,
+                crate::dates::received(&row.received_at)
+            );
+            if row.unread {
+                label.push_str(", unread");
+            }
+            if row.flagged {
+                label.push_str(", flagged");
+            }
+            if row.has_attachment {
+                label.push_str(", has attachment");
+            }
+            Accessibility::new().label(label)
         }
-        if row.flagged {
-            label.push_str(", flagged");
-        }
-        if row.has_attachment {
-            label.push_str(", has attachment");
-        }
-        Accessibility::new().label(label)
-    }))
+    }));
+    ContextMenu::new(row)
+        .item("Toggle read status", {
+            let item = item.clone();
+            let mail = mail.clone();
+            move || {
+                let row = item.read();
+                mail.mark_seen(Rc::from([row.id]), row.unread);
+            }
+        })
+        .item("Toggle flag", {
+            let item = item.clone();
+            let mail = mail.clone();
+            move || {
+                let row = item.read();
+                mail.set_flagged(Rc::from([row.id]), !row.flagged);
+            }
+        })
+        .item("Move…", {
+            let item = item.clone();
+            let mail = mail.clone();
+            move || {
+                if mail.can_mutate() {
+                    mail.dialogs.move_message(item.read());
+                }
+            }
+        })
+        .item_with_role("Delete…", MenuItemRole::Destructive, move || {
+            if mail.can_mutate() {
+                mail.dialogs.confirm_delete(item.read());
+            }
+        })
+}
+
+fn action_error(mail: Mail) -> impl Component {
+    Show::new(
+        {
+            let action_error = mail.action_error.clone();
+            move || action_error.read().is_some()
+        },
+        move || {
+            let mail = mail.clone();
+            Box::new(
+                column(4)
+                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12)))
+                    .with_child({
+                        let action_error = mail.action_error.clone();
+                        move |_| {
+                            Label::new(move || {
+                                action_error
+                                    .read()
+                                    .map(|error| error.to_string())
+                                    .unwrap_or_default()
+                            })
+                        }
+                    })
+                    .with_child(move |_| Button::new("Dismiss", move || mail.clear_action_error())),
+            )
+        },
+        || Box::new(()),
+    )
 }
 
 pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
     let mut pane = column(0);
+    if nav.is_some() {
+        let mail = mail.clone();
+        pane = pane.with_child(move |_| action_error(mail));
+    }
     if let Some(nav) = nav.filter(|_| !cfg!(target_os = "ios")) {
         pane = pane.with_child(move |_| {
             Button::new("Back to messages", move || {
@@ -795,7 +849,7 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
                             if let Some(id) = id {
                                 let summary =
                                     mail.rows.read().iter().find(|row| row.id == id).cloned();
-                                detail(mail, summary)
+                                detail(mail, id, summary)
                             } else {
                                 column(8)
                                     .modifier(Modifier::new().paddings(EdgeInsets::all(24)))
@@ -819,7 +873,7 @@ pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
     })
 }
 
-fn detail(mail: Mail, summary: Option<Summary>) -> Flex {
+fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
     let modifier = Modifier::new().paddings(EdgeInsets::all(24));
     let reading = mail.reading();
     column(13)
@@ -850,25 +904,49 @@ fn detail(mail: Mail, summary: Option<Summary>) -> Flex {
         .with_child({
             let reading = reading.clone();
             move |_| {
-                muted(move || match reading.read() {
-                    Reading::Ready(detail) => {
-                        let header = format!("From {}  ·  {}", detail.sender, detail.date);
-                        if detail.recipients.is_empty() {
-                            header
-                        } else {
-                            format!("{header}\n{}", detail.recipients)
-                        }
+                let sender = {
+                    let reading = reading.clone();
+                    let summary = summary.clone();
+                    move || match reading.read() {
+                        Reading::Ready(detail) => detail.sender.clone(),
+                        _ => summary
+                            .as_ref()
+                            .map(|row| row.sender.clone())
+                            .unwrap_or_default(),
                     }
-                    _ => summary.as_ref().map_or_else(String::new, |row| {
-                        format!(
-                            "From {}  ·  {}",
-                            row.sender,
-                            crate::dates::received(&row.received_at)
-                        )
-                    }),
-                })
-                .max_lines(None.into_signal())
+                };
+                icon_row(12)
+                    .with_child({
+                        let sender = sender.clone();
+                        move |_| avatar(sender, 42)
+                    })
+                    .with_child(move |layout| {
+                        column(3)
+                            .modifier(fill(&layout))
+                            .with_child(move |_| title(sender, 15.0))
+                            .with_child(move |_| {
+                                muted(move || match reading.read() {
+                                    Reading::Ready(detail) => {
+                                        let date = crate::dates::full(&detail.date);
+                                        if detail.recipients.is_empty() {
+                                            date
+                                        } else {
+                                            format!("{}\n{date}", detail.recipients)
+                                        }
+                                    }
+                                    _ => summary
+                                        .as_ref()
+                                        .map(|row| crate::dates::full(&row.received_at))
+                                        .unwrap_or_default(),
+                                })
+                                .max_lines(None.into_signal())
+                            })
+                    })
             }
+        })
+        .with_child({
+            let mail = mail.clone();
+            move |_| actions::toolbar(mail, id)
         })
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
         .with_child({
