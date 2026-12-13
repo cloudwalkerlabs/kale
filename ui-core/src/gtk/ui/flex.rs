@@ -346,8 +346,22 @@ fn measure_axis(
     for_size: Option<f32>,
     available_space: AvailableSpace,
 ) -> f32 {
-    let (minimum, natural, _, _) =
-        view.measure(orientation, for_size.map(f32_to_i32).unwrap_or(-1));
+    let for_size = match for_size {
+        Some(size) => {
+            let opposite = match orientation {
+                Orientation::Horizontal => Orientation::Vertical,
+                Orientation::Vertical => Orientation::Horizontal,
+                _ => orientation,
+            };
+            // GTK 4 requires `for_size >= minimum` of the opposite orientation;
+            // clamp so narrow/zero-width probes (e.g. `min_width(0)` during a
+            // `MinContent` pass) never trigger `Gtk-WARNING` diagnostics.
+            let (min_opposite, _, _, _) = view.measure(opposite, -1);
+            f32_to_i32(size).max(min_opposite)
+        }
+        None => -1,
+    };
+    let (minimum, natural, _, _) = view.measure(orientation, for_size);
     match available_space {
         AvailableSpace::MinContent => minimum as f32,
         AvailableSpace::MaxContent => natural as f32,

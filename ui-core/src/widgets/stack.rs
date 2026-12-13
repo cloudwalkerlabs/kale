@@ -125,26 +125,62 @@ impl<V: Clone + PartialEq> StackLayout<V> {
         mut measure: impl FnMut(&V, (Option<f32>, Option<f32>)) -> (f32, f32),
     ) -> Vec<(f32, f32)> {
         let clamp = |size: f32, limit: Option<f32>| limit.map_or(size, |l| size.min(l));
+        let apply_bounds =
+            |size: f32, min_spec: SizeSpec, max_spec: SizeSpec, axis_limit: Option<f32>| {
+                let size = match max_spec {
+                    SizeSpec::Fixed(max) => size.min(max as f32),
+                    SizeSpec::Unspecified => size,
+                };
+                let size = match min_spec {
+                    SizeSpec::Fixed(min) => size.max(min as f32),
+                    SizeSpec::Unspecified => size,
+                };
+                clamp(size, axis_limit)
+            };
+        let measure_limit = |min_spec: SizeSpec, max_spec: SizeSpec, axis_limit: Option<f32>| {
+            let bound = match max_spec {
+                SizeSpec::Fixed(max) => {
+                    let max = match min_spec {
+                        SizeSpec::Fixed(min) => (max as f32).max(min as f32),
+                        SizeSpec::Unspecified => max as f32,
+                    };
+                    Some(clamp(max, axis_limit))
+                }
+                SizeSpec::Unspecified => axis_limit,
+            };
+            bound
+        };
         self.children
             .iter()
             .map(|child| {
                 let (width, height) = child.modifier.get_size().read();
-                let fixed = |spec, axis_limit| match spec {
-                    SizeSpec::Fixed(size) => Some(clamp(size as f32, axis_limit)),
+                let (min_width, min_height) = child.modifier.get_min_size().read();
+                let (max_width, max_height) = child.modifier.get_max_size().read();
+                let fixed = |spec, min_spec, max_spec, axis_limit| match spec {
+                    SizeSpec::Fixed(size) => {
+                        Some(apply_bounds(size as f32, min_spec, max_spec, axis_limit))
+                    }
                     SizeSpec::Unspecified => None,
                 };
-                let (fixed_width, fixed_height) = (fixed(width, limit.0), fixed(height, limit.1));
+                let fixed_width = fixed(width, min_width, max_width, limit.0);
+                let fixed_height = fixed(height, min_height, max_height, limit.1);
                 let measured = if fixed_width.is_some() && fixed_height.is_some() {
                     (0.0, 0.0)
                 } else {
                     measure(
                         &child.view,
-                        (fixed_width.or(limit.0), fixed_height.or(limit.1)),
+                        (
+                            fixed_width.or_else(|| measure_limit(min_width, max_width, limit.0)),
+                            fixed_height.or_else(|| measure_limit(min_height, max_height, limit.1)),
+                        ),
                     )
                 };
                 (
-                    clamp(fixed_width.unwrap_or(measured.0), limit.0),
-                    clamp(fixed_height.unwrap_or(measured.1), limit.1),
+                    fixed_width
+                        .unwrap_or_else(|| apply_bounds(measured.0, min_width, max_width, limit.0)),
+                    fixed_height.unwrap_or_else(|| {
+                        apply_bounds(measured.1, min_height, max_height, limit.1)
+                    }),
                 )
             })
             .collect()
@@ -283,5 +319,46 @@ mod tests {
         });
         assert_eq!(frames, [("wrapping", (0.0, 0.0, 100.0, 60.0))]);
         assert_eq!(seen_widths, [100.0, 100.0]);
+    }
+
+    #[test]
+    fn honors_min_and_max_size_modifiers() {
+        let (scope, _contexts, ids) = components();
+        let mut stack = StackLayout::new(scope);
+        stack.insert(ids[0], "small", Modifier::new().min_sized(80usize, 30usize));
+        stack.insert(
+            ids[1],
+            "wrapping",
+            Modifier::new().max_width(100usize).max_height(50usize),
+        );
+
+        let mut seen_wrapping_widths = Vec::new();
+        let mut measure = |view: &&str, limit: (Option<f32>, Option<f32>)| match *view {
+            "small" => (20.0, 10.0),
+            "wrapping" => {
+                let width = limit.0.expect("max_width passed as measure limit");
+                seen_wrapping_widths.push(width);
+                (width, 80.0)
+            }
+            _ => (0.0, 0.0),
+        };
+
+        assert_eq!(
+            stack.measure((Some(200.0), Some(200.0)), &mut measure),
+            (100.0, 50.0)
+        );
+
+        let mut frames = Vec::new();
+        stack.layout((200.0, 200.0), &mut measure, |view, frame| {
+            frames.push((*view, frame));
+        });
+        assert_eq!(
+            frames,
+            [
+                ("small", (60.0, 85.0, 80.0, 30.0)),
+                ("wrapping", (50.0, 75.0, 100.0, 50.0)),
+            ]
+        );
+        assert_eq!(seen_wrapping_widths, [100.0, 100.0]);
     }
 }

@@ -804,3 +804,112 @@ fn flex_basis_zero_with_grow_fills_remaining_viewport_in_both_axes() {
         assert_eq!(harness.frames()[1], expected);
     }
 }
+
+#[test]
+fn min_width_zero_lets_text_truncate_beside_fixed_siblings() {
+    for viewport_width in [320.0_f32, 370.0_f32] {
+        let mut harness = Harness::new(FlexProps {
+            direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: FlexUnit::Absolute(8),
+            ..Default::default()
+        });
+        let avatar = harness.new_component();
+        let preview = harness.new_component();
+        let timestamp = harness.new_component();
+        let icon = harness.new_component();
+
+        // Single-line text whose intrinsic min-content equals its full width
+        // (matching AppKit/UIKit single-line labels).
+        harness.insert(
+            &avatar,
+            FakeView::fixed(1, 40., 40.),
+            Modifier::new().sized(40usize, 40usize),
+        );
+        harness.insert(
+            &preview,
+            FakeView::fixed(2, 520., 18.),
+            Modifier::new()
+                .with(&KEY_FLEX_GROW, 1.0_f32)
+                .with(&KEY_FLEX_SHRINK, 1.0_f32)
+                .min_width(0usize),
+        );
+        harness.insert(&timestamp, FakeView::fixed(3, 56., 16.), Modifier::new());
+        harness.insert(
+            &icon,
+            FakeView::fixed(4, 16., 16.),
+            Modifier::new().sized(16usize, 16usize),
+        );
+
+        harness.layout(viewport_width, 60.);
+        let frames = harness.frames();
+        let expected_text_width = viewport_width - 40.0 - 56.0 - 16.0 - 3.0 * 8.0;
+
+        assert_eq!(frames[0].width, 40.0);
+        assert_eq!(frames[1].width, expected_text_width);
+        assert_eq!(frames[2].width, 56.0);
+        assert_eq!(frames[3].width, 16.0);
+        assert_eq!(frames[3].x + frames[3].width, viewport_width);
+    }
+}
+
+#[test]
+fn max_width_centers_form_at_narrow_exact_and_wide_viewports() {
+    let mut harness = Harness::with_root_modifier(
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Start,
+            ..Default::default()
+        },
+        Modifier::new().paddings(EdgeInsets::all(18)),
+    );
+    let form = harness.new_component();
+    harness.insert(
+        &form,
+        FakeView::text(1, 120., 300., 20.),
+        Modifier::new()
+            .with(&KEY_FLEX_GROW, 1.0_f32)
+            .with(&KEY_FLEX_SHRINK, 1.0_f32)
+            .min_width(0usize)
+            .max_width(460usize),
+    );
+
+    // Narrow phone: 320 - 36 padding = 284 wide, starts at x = 18.
+    harness.layout(320., 600.);
+    let f320 = harness.frames()[0];
+    assert_eq!(f320.x, 18.0);
+    assert_eq!(f320.width, 284.0);
+
+    // 460 viewport: 460 - 36 padding = 424 wide, starts at x = 18.
+    harness.layout(460., 600.);
+    let f460 = harness.frames()[0];
+    assert_eq!(f460.x, 18.0);
+    assert_eq!(f460.width, 424.0);
+
+    // Wide desktop: capped at 460 and centered inside 1180.
+    harness.layout(1180., 600.);
+    let f1180 = harness.frames()[0];
+    assert_eq!(f1180.width, 460.0);
+    assert_eq!(f1180.x, (1180.0 - 460.0) / 2.0);
+}
+
+#[test]
+fn min_and_max_size_modifiers_merge_axes_independently() {
+    use crate::widgets::SizeSpec;
+    use reactive_core::Signal;
+
+    let m = Modifier::new()
+        .min_width(10usize)
+        .min_height(20usize)
+        .max_width(300usize)
+        .max_height(400usize);
+    assert_eq!(
+        m.get_min_size().read(),
+        (SizeSpec::Fixed(10), SizeSpec::Fixed(20))
+    );
+    assert_eq!(
+        m.get_max_size().read(),
+        (SizeSpec::Fixed(300), SizeSpec::Fixed(400))
+    );
+}
