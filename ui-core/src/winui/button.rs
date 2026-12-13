@@ -89,7 +89,7 @@ pub(super) fn set_resource_brush(resources: &ResourceDictionary, key: &str, brus
     }
 }
 
-fn apply_style(view: &XamlButton, name: &str) {
+pub(super) fn apply_style(view: &XamlButton, name: &str) {
     if let Ok(style) = Application::Current()
         .and_then(|app| app.Resources())
         .and_then(|resources| {

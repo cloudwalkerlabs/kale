@@ -12,6 +12,14 @@ impl widgets::Pressable for Pressable {
     ) -> Self {
         let view = <super::button::Button as widgets::Button>::new("", on_press).into_native_view();
         NativePressable::from_view(view.bind_setup(move |button, ctx| {
+            super::button::apply_style(&button, "SubtleButtonStyle");
+            super::ignore_error(button.SetHorizontalAlignment(
+                naui_winui3::Microsoft::UI::Xaml::HorizontalAlignment::Stretch,
+            ));
+            super::ignore_error(button.SetPadding(Default::default()));
+            super::ignore_error(button.SetHorizontalContentAlignment(
+                naui_winui3::Microsoft::UI::Xaml::HorizontalAlignment::Stretch,
+            ));
             host_content::<super::platform::WinUI, C>(ctx, content, |child| {
                 super::ignore_error(button.SetContent(&child));
             });

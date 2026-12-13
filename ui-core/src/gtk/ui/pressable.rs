@@ -12,6 +12,7 @@ impl widgets::Pressable for Pressable {
     ) -> Self {
         let view = <super::button::Button as widgets::Button>::new("", on_press).into_native_view();
         NativePressable::from_view(view.bind_setup(move |button, ctx| {
+            button.add_css_class("flat");
             host_content::<super::platform::Gtk, C>(ctx, content, |child| {
                 button.set_child(Some(&child));
             });

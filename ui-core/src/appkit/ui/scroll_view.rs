@@ -64,6 +64,8 @@ impl widgets::ScrollView for ScrollView {
                     }
                 }));
                 let horizontal = direction == ScrollDirection::Horizontal;
+                // Let the enclosing surface show through the entire viewport.
+                view.setDrawsBackground(false);
                 view.setHasHorizontalScroller(horizontal);
                 view.setHasVerticalScroller(!horizontal);
                 view.setAutohidesScrollers(true);
