@@ -636,6 +636,17 @@ fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, s
         .max_lines(Some(1).into_signal())
 }
 
+// Let single-line text shrink before it pushes the date and status icons
+// offscreen. GTK already measures the ellipsis and rejects zero-width probes.
+fn summary_fill(layout: &reactive::widgets::FlexScope) -> Modifier {
+    let modifier = fill(layout);
+    if cfg!(any(target_os = "linux", feature = "gtk")) {
+        modifier
+    } else {
+        modifier.width(0_usize)
+    }
+}
+
 fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
     let sender = item.clone();
     let date = item.clone();
@@ -647,7 +658,7 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
         .with_child(move |_| {
             icon_row(8)
                 .with_child(move |layout| {
-                    summary_label(sender, |row| row.sender, 13.0).modifier(fill(&layout))
+                    summary_label(sender, |row| row.sender, 13.0).modifier(summary_fill(&layout))
                 })
                 .with_child(move |_| {
                     muted(move || crate::dates::received(&date.read().received_at))
@@ -665,7 +676,7 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
                     )
                 })
                 .with_child(move |layout| {
-                    summary_label(subject, |row| row.subject, 14.0).modifier(fill(&layout))
+                    summary_label(subject, |row| row.subject, 14.0).modifier(summary_fill(&layout))
                 })
         })
         .with_child(move |_| {
@@ -674,7 +685,7 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
                     muted(move || preview.read().preview)
                         .font_size(12.0)
                         .max_lines(Some(1).into_signal())
-                        .modifier(fill(&layout))
+                        .modifier(summary_fill(&layout))
                 })
                 .with_child(move |_| {
                     Show::new(
@@ -722,7 +733,7 @@ fn message_row(
                         ..Default::default()
                     })
                     .with_child(move |_| avatar(move || sender.read().sender, 36))
-                    .with_child(move |layout| summary_lines(lines).modifier(fill(&layout)))
+                    .with_child(move |layout| summary_lines(lines).modifier(summary_fill(&layout)))
             }
         },
         {
