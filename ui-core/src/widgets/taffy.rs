@@ -232,9 +232,10 @@ impl<N: 'static> FlexTaffyContainer<N> {
     }
 
     /// Measures this container within `available_space`, resolves each axis
-    /// once (honoring `known_dimensions`, otherwise clamping the ceiled
-    /// measured size to any definite available space), and runs a single
-    /// `PerformLayout` pass at that resolved size.
+    /// once (starting from `known_dimensions` if set or the measured size
+    /// otherwise, rounding up via `ceil`, and clamping to any `Definite`
+    /// available space to match Android's `AT_MOST` `resolve_size`), and runs
+    /// a single `PerformLayout` pass at that resolved size.
     ///
     /// Both width and height are clamped when finite: an auto-sized container
     /// (such as a centered `NoWrap` row inside a vertical `ScrollView` or a
@@ -253,12 +254,12 @@ impl<N: 'static> FlexTaffyContainer<N> {
             RequestedAxis::Both,
         );
         let resolve = |known: Option<f32>, value: f32, avail: AvailableSpace| {
-            let resolved = match (known, avail) {
-                (Some(k), _) => k,
-                (None, AvailableSpace::Definite(limit)) => value.ceil().min(limit),
-                (None, _) => value.ceil(),
-            };
-            resolved.max(0.0)
+            let size = known.unwrap_or(value).ceil();
+            match avail {
+                AvailableSpace::Definite(limit) => size.min(limit),
+                _ => size,
+            }
+            .max(0.0)
         };
         let resolved = Size {
             width: resolve(

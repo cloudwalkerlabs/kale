@@ -161,32 +161,18 @@ impl<V: Clone + PartialEq> StackLayout<V> {
                 };
                 let fixed_width = fixed(width, bounds_w);
                 let fixed_height = fixed(height, bounds_h);
-                if let (Some(w), Some(h)) = (fixed_width, fixed_height) {
-                    return (w, h);
-                }
-                let measured = measure(
-                    &child.view,
-                    (fixed_width.or(bounds_w.1), fixed_height.or(bounds_h.1)),
-                );
-                let clamped_w = fixed_width.unwrap_or_else(|| clamp(measured.0, bounds_w));
-                let clamped_h = fixed_height.unwrap_or_else(|| clamp(measured.1, bounds_h));
-                let width_clamped = fixed_width.is_none()
-                    && (clamped_w - measured.0).abs() > f32::EPSILON
-                    && bounds_w.1 != Some(clamped_w);
-                let height_clamped = fixed_height.is_none()
-                    && (clamped_h - measured.1).abs() > f32::EPSILON
-                    && bounds_h.1 != Some(clamped_h);
-                if width_clamped && fixed_height.is_none() && !height_clamped {
-                    // Re-measure height at the clamped width so a wrapping child
-                    // does not keep the taller height measured at its narrower width.
-                    let remeasured = measure(&child.view, (Some(clamped_w), bounds_h.1));
-                    (clamped_w, clamp(remeasured.1, bounds_h))
-                } else if height_clamped && fixed_width.is_none() && !width_clamped {
-                    let remeasured = measure(&child.view, (bounds_w.1, Some(clamped_h)));
-                    (clamp(remeasured.0, bounds_w), clamped_h)
+                let measured = if fixed_width.is_some() && fixed_height.is_some() {
+                    (0.0, 0.0)
                 } else {
-                    (clamped_w, clamped_h)
-                }
+                    measure(
+                        &child.view,
+                        (fixed_width.or(bounds_w.1), fixed_height.or(bounds_h.1)),
+                    )
+                };
+                (
+                    fixed_width.unwrap_or_else(|| clamp(measured.0, bounds_w)),
+                    fixed_height.unwrap_or_else(|| clamp(measured.1, bounds_h)),
+                )
             })
             .collect()
     }
@@ -365,38 +351,5 @@ mod tests {
             ]
         );
         assert_eq!(seen_wrapping_widths, [100.0, 100.0]);
-    }
-
-    #[test]
-    fn remeasures_opposite_axis_when_min_width_widens_wrapping_child() {
-        let (scope, _contexts, ids) = components();
-        let mut stack = StackLayout::new(scope);
-        stack.insert(ids[0], "wrapping", Modifier::new().min_width(200usize));
-
-        // Naturally reports 100px wide (3 lines = 60px high) when offered 300px,
-        // but when re-measured at its clamped min_width of 200px it fits on 2
-        // lines (40px high).
-        let mut seen_limits = Vec::new();
-        let mut measure = |_view: &&str, limit: (Option<f32>, Option<f32>)| {
-            let offered = limit.0.expect("width limit");
-            seen_limits.push(offered);
-            if offered >= 300.0 {
-                (100.0, 60.0)
-            } else {
-                (offered, (300.0 / offered).ceil() * 20.0)
-            }
-        };
-
-        assert_eq!(
-            stack.measure((Some(300.0), None), &mut measure),
-            (200.0, 40.0)
-        );
-
-        let mut frames = Vec::new();
-        stack.layout((300.0, 100.0), &mut measure, |view, frame| {
-            frames.push((*view, frame));
-        });
-        assert_eq!(frames, [("wrapping", (50.0, 30.0, 200.0, 40.0))]);
-        assert_eq!(seen_limits, [300.0, 200.0, 300.0, 200.0]);
     }
 }
