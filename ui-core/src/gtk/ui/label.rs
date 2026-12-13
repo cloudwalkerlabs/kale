@@ -1,13 +1,15 @@
 use crate::Prop;
 use crate::widgets;
 use crate::widgets::FontWeight;
-use crate::widgets::{Color, NativeView, TextAlignment};
+use crate::widgets::{
+    Color, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
+};
 use glib::object::Cast;
 use gtk4::pango;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::WidgetExt;
-use reactive_core::{Signal, SignalExt};
+use reactive_core::Signal;
 
 pub type Label = NativeView<gtk4::Widget, gtk4::Label>;
 
@@ -121,14 +123,29 @@ impl widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(
-            PROP_XALIGN,
-            alignment.map_value(|a| match a {
-                TextAlignment::Leading => 0.0,
-                TextAlignment::Center => 0.5,
-                TextAlignment::Trailing => 1.0,
-            }),
-        )
+        self.bind_keyed("alignment", move |view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            ctx.create_effect(move |_, _| {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                let widget_rtl = view.direction() == gtk4::TextDirection::Rtl;
+                let resolved = alignment.read().resolve(dir);
+                let (xalign, justify) = match resolved {
+                    HorizontalAlignment::Center => (0.5, gtk4::Justification::Center),
+                    HorizontalAlignment::Left => (
+                        if widget_rtl { 1.0 } else { 0.0 },
+                        gtk4::Justification::Left,
+                    ),
+                    HorizontalAlignment::Right => (
+                        if widget_rtl { 0.0 } else { 1.0 },
+                        gtk4::Justification::Right,
+                    ),
+                };
+                view.set_xalign(xalign);
+                view.set_justify(justify);
+            });
+        })
     }
 }
 

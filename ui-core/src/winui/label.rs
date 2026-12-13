@@ -1,10 +1,14 @@
 use crate::Prop;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
-use crate::widgets::{self, NativeView, TextAlignment};
+use crate::widgets::{
+    self, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
+};
 use naui_winui3::Microsoft::UI::Xaml::Controls::TextBlock;
-use naui_winui3::Microsoft::UI::Xaml::{TextAlignment as XamlTextAlignment, TextWrapping};
-use reactive_core::{Signal, SignalExt};
+use naui_winui3::Microsoft::UI::Xaml::{
+    FlowDirection, TextAlignment as XamlTextAlignment, TextWrapping,
+};
+use reactive_core::Signal;
 
 pub type Label = NativeView<super::NativeViewHandle, TextBlock>;
 
@@ -99,14 +103,25 @@ impl widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(
-            PROP_ALIGNMENT,
-            alignment.map_value(|alignment| match alignment {
-                TextAlignment::Leading => XamlTextAlignment::Left,
-                TextAlignment::Center => XamlTextAlignment::Center,
-                TextAlignment::Trailing => XamlTextAlignment::Right,
-            }),
-        )
+        self.bind_keyed("alignment", move |view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            ctx.create_effect(move |_, _| {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                let flow_rtl = view
+                    .FlowDirection()
+                    .is_ok_and(|dir| dir == FlowDirection::RightToLeft);
+                let mapped = match alignment.read().resolve(dir) {
+                    HorizontalAlignment::Center => XamlTextAlignment::Center,
+                    HorizontalAlignment::Left if !flow_rtl => XamlTextAlignment::Left,
+                    HorizontalAlignment::Left => XamlTextAlignment::Right,
+                    HorizontalAlignment::Right if !flow_rtl => XamlTextAlignment::Right,
+                    HorizontalAlignment::Right => XamlTextAlignment::Left,
+                };
+                PROP_ALIGNMENT.call(&view, mapped);
+            });
+        })
     }
 }
 

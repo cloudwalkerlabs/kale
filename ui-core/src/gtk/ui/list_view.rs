@@ -164,19 +164,6 @@ fn setup_list<I, L, Comp>(
         drop(unsafe { list_item.steal_data::<ListRow<Widget, I>>(ROW_KEY) });
     });
 
-    ctx.create_effect({
-        let store = store.clone();
-        move |_, previous: Option<Entries<I>>| {
-            let next = ListItems::new(list_data.read());
-            sync_store(
-                &store,
-                previous.unwrap_or_default(),
-                next,
-                comparator.as_ref(),
-            )
-        }
-    });
-
     let list_view = GtkListView::builder()
         .model(&NoSelection::new(Some(store.clone())))
         .factory(&item_factory)
@@ -194,6 +181,56 @@ fn setup_list<I, L, Comp>(
         scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
     }
     scroll.set_child(Some(&list_view));
+
+    // GTK's ListView anchors its viewport to an existing row across
+    // `items-changed`. When a list starts with a trailing section (such as a
+    // "Load more" footer) and items are prepended at index 0 before the user
+    // has scrolled, GTK follows that old row and jumps to the bottom. Reset
+    // the anchor back to row 0 whenever items are inserted at index 0 while
+    // the list is still at the start (or not yet mapped).
+    let pin_to_start = Rc::new(Cell::new(false));
+    list_view.connect_map({
+        let store = store.clone();
+        let pin_to_start = pin_to_start.clone();
+        move |view| {
+            if pin_to_start.replace(false) && store.n_items() > 0 {
+                view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
+            }
+        }
+    });
+
+    let adjustment = if horizontal {
+        scroll.hadjustment()
+    } else {
+        scroll.vadjustment()
+    };
+    ctx.create_effect({
+        let store = store.clone();
+        let list_view = list_view.clone();
+        let pin_to_start = pin_to_start.clone();
+        move |_, previous: Option<Entries<I>>| {
+            let at_start = !list_view.is_mapped()
+                || adjustment.page_size() <= 0.0
+                || adjustment.value() <= adjustment.lower() + 0.5;
+            let next = ListItems::new(list_data.read());
+            let (entries, inserted_at_start) = sync_store(
+                &store,
+                previous.unwrap_or_default(),
+                next,
+                comparator.as_ref(),
+            );
+            if inserted_at_start && at_start && store.n_items() > 0 {
+                list_view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
+                if list_view.is_mapped() {
+                    adjustment.set_value(adjustment.lower());
+                } else {
+                    pin_to_start.set(true);
+                }
+            }
+            entries
+        }
+    });
+
     if let (Some(state), Some(rows)) = (state, bound_rows) {
         attach_scroll(ctx, &scroll, &list_view, &store, state, rows, horizontal);
     }
@@ -607,13 +644,14 @@ impl<I: 'static> Default for Entries<I> {
 }
 
 /// Brings the store from `previous` to `next`, reusing the objects of items
-/// that stayed, and splices only the range that differs.
+/// that stayed, and splices only the range that differs. Returns the new
+/// entries and whether items were inserted at index 0.
 fn sync_store<I, Comp>(
     store: &gio::ListStore,
     previous: Entries<I>,
     next: ListItems<I>,
     comparator: &Comp,
-) -> Entries<I>
+) -> (Entries<I>, bool)
 where
     I: Clone + 'static,
     Comp: ListComparator<I>,
@@ -658,11 +696,15 @@ where
     if removed > 0 || !added.is_empty() {
         store.splice(prefix as u32, removed as u32, added);
     }
+    let inserted_at_start = prefix == 0 && !added.is_empty();
 
-    Entries {
-        items: next,
-        objects,
-    }
+    (
+        Entries {
+            items: next,
+            objects,
+        },
+        inserted_at_start,
+    )
 }
 
 /// GTK does not rebind a row whose object stays: hand the bound row its new
@@ -679,5 +721,47 @@ where
     };
     if let Some(row) = unsafe { list_item.data::<ListRow<Widget, I>>(ROW_KEY) } {
         unsafe { row.as_ref() }.set_item(item, comparator);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::DefaultListComparator;
+
+    #[test]
+    fn sync_store_reports_insertions_at_start() {
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let comparator = DefaultListComparator;
+
+        // Initial trailing item (e.g. a "Load more" footer) inserts at index 0.
+        let (entries, at_start) = sync_store(
+            &store,
+            Entries::default(),
+            ListItems::new(vec![99usize]),
+            &comparator,
+        );
+        assert!(at_start);
+        assert_eq!(store.n_items(), 1);
+
+        // Prepending inbox items ahead of the footer inserts at index 0.
+        let (entries, at_start) = sync_store(
+            &store,
+            entries,
+            ListItems::new(vec![0, 1, 2, 99]),
+            &comparator,
+        );
+        assert!(at_start);
+        assert_eq!(store.n_items(), 4);
+
+        // Appending more items after index 0 does not count as an insertion at start.
+        let (_entries, at_start) = sync_store(
+            &store,
+            entries,
+            ListItems::new(vec![0, 1, 2, 3, 4, 99]),
+            &comparator,
+        );
+        assert!(!at_start);
+        assert_eq!(store.n_items(), 6);
     }
 }

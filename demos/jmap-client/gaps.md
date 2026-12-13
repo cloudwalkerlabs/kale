@@ -24,7 +24,7 @@ the captured layouts. Large type, dark mode and screen readers still need a pass
 | --- | --- | --- |
 | Shrinking text beside fixed controls *(Resolved in demo)* | Previously used a platform-conditional `width(0)` workaround in [the row helper](src/panes.rs). Now uses shared `CommonModifiers::min_width(0)` across all five backends with GTK `measure_axis` clamped to `for_size >= minimum`, keeping timestamps and status icons visible with no GTK measurement warnings. | Verified across AppKit, UIKit, Android, GTK, and WinUI (including 320 and 370 logical px) plus headless `FlexTaffyContainer` tests. |
 | Maximum width for a centered form *(Resolved in demo)* | Previously used a separate `#[cfg(target_os = "windows")]` rule in the [setup form](src/panes.rs). Now uses shared `CommonModifiers::min_width(0)` + `max_width(460)` with flex grow/shrink across all five backends, plus WinUI `FlexState::measure` re-layout when clamping an auto-sized container to a finite available width. | Verified across AppKit, UIKit, Android, GTK, and WinUI (including 320 logical px) plus headless nested-Flex `FlexTaffyContainer` tests. |
-| Native label alignment | On Android the reader action captions sat at the leading edge even with center alignment. The [action strip](src/actions.rs) centers the label view inside another row. | Render four equal slots with different caption lengths and check the center of each icon against its caption at two font scales and in RTL. |
+| Native label alignment *(Resolved in demo)* | Previously the [action strip](src/actions.rs) wrapped each centered caption in an extra row because Android `TextView` only set `textAlignment` without matching `gravity`. Android now sets both `Gravity.TOP \| START/CENTER_HORIZONTAL/END` and `TEXT_ALIGNMENT_*`, AppKit/UIKit/GTK/WinUI resolve `TextAlignment` against `LAYOUT_DIRECTION` (with GTK `Justification` for wrapped lines), and the extra wrapper row is removed. | Verified across AppKit, UIKit, Android, GTK, and WinUI plus `TextAlignment::resolve` unit tests. |
 | Custom command semantics | [Pressable](../../ui-core/src/widgets/pressable.rs) has no shared enabled or selected signal. The demo guards clicks, dims unavailable actions and adds selection to accessibility labels. A dimmed action can still appear enabled to assistive technology. | Bind enabled and selected state to native controls. Verify keyboard, pointer, VoiceOver and TalkBack behavior while a change is pending and after a rejected change. Restore focus after a modal closes. |
 | Color roles | [Mailbox colors](src/design.rs) supply explicit pairs for dark panels, colored actions and selection. Platform secondary backgrounds alone did not make the selected row distinct in the light AppKit capture. | Provide theme pairs for selection, inverse surfaces and their foregrounds. Verify contrast in light, dark and high-contrast modes and expose selection independently of color. |
 
@@ -51,10 +51,7 @@ Check that the generated catalog contains every vector referenced by the
 app and that the installed simulator app renders the plane and search icons.
 A CLI compatibility diagnostic would make this failure easier to find.
 
-The GTK capture harness requested row zero after the first layout because
-the initial snapshot showed the end of the inbox. Reproduce with a normal
-launch before attributing this to scrolling, focus or timing. Check the first
-visible message after mount and after opening and closing a reader.
+*(Resolved)* The GTK capture harness previously requested row zero after the first layout because the initial snapshot showed the end of the inbox. Reproduced on a normal GTK 4 launch: when `LazyList` initially mounted a trailing item (such as "Load more messages") and then prepended inbox rows at index 0, `GtkListView` anchored on that trailing item and scrolled to the bottom (`upper - page`). `ui-core/src/gtk/ui/list_view.rs` now resets the anchor to row 0 whenever items are inserted at index 0 while the list is at the start or not yet mapped, keeping row 0 visible on initial mount and after opening and closing a reader.
 
 ## Start with the gaps the reader exposed
 

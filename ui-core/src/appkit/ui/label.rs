@@ -1,13 +1,15 @@
 use super::flex::invalidate_layout;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
-use crate::widgets::{NativeView, TextAlignment};
+use crate::widgets::{
+    HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
+};
 use crate::{Prop, apple_view_props};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSFont, NSTextAlignment, NSTextField, NSView};
 use objc2_foundation::NSString;
-use reactive_core::{Signal, SignalExt};
+use reactive_core::Signal;
 
 pub type Label = NativeView<Retained<NSView>, Retained<NSTextField>>;
 
@@ -120,14 +122,19 @@ impl crate::widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(
-            PROP_ALIGNMENT,
-            alignment.map_value(|align| match align {
-                TextAlignment::Leading => NSTextAlignment::Left,
-                TextAlignment::Center => NSTextAlignment::Center,
-                TextAlignment::Trailing => NSTextAlignment::Right,
-            }),
-        )
+        self.bind_keyed("alignment", move |view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                match alignment.read().resolve(dir) {
+                    HorizontalAlignment::Left => NSTextAlignment::Left,
+                    HorizontalAlignment::Center => NSTextAlignment::Center,
+                    HorizontalAlignment::Right => NSTextAlignment::Right,
+                }
+            });
+        })
     }
 }
 

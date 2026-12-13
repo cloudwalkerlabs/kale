@@ -154,11 +154,17 @@ before adding new structural hosts.
   [DioxusLabs/taffy#1398](https://github.com/DioxusLabs/taffy/pull/1398) ship,
   revisit the leaf `max_size` cap in `FlexTaffyContainer::compute_child_layout`
   and the `Definite` clamp in `compute_clamped_layout`.
-- [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
-  text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
-  centered captions no longer need an extra wrapper row.
-- [ ] **GTK initial `List` scroll position.** Reproduce and fix the GTK 4
-  initial scroll position so a newly mounted inbox starts at row 0.
+- [x] **Android `Label` text alignment parity.** Aligned Android `TextView`
+  gravity (`Gravity.TOP | START/CENTER_HORIZONTAL/END`) and `textAlignment` for
+  `Leading`, `Center`, and `Trailing` in LTR and RTL, added shared
+  `LAYOUT_DIRECTION`-aware alignment resolution (and GTK multiline
+  `Justification`) across AppKit, UIKit, GTK, and WinUI, and removed the extra
+  centering wrapper row in `demos/jmap-client/src/actions.rs`.
+- [x] **GTK initial `List` scroll position.** Reproduced and fixed the GTK 4
+  `ListView` anchor shift in `ui-core/src/gtk/ui/list_view.rs`: prepending items
+  at index 0 ahead of an existing trailing item (such as a "Load more" footer)
+  while at the start or before map now resets the anchor to row 0 so newly
+  mounted inboxes start at row 0.
 
 **Wave 2 — Live content bounds and adaptive layout**
 

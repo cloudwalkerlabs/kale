@@ -5,7 +5,7 @@ use crate::widgets::Color;
 use crate::widgets::FontWeight;
 use crate::widgets::{self, NativeView, TextAlignment};
 use jni::objects::JValue;
-use reactive_core::{Signal, SignalExt};
+use reactive_core::Signal;
 
 pub type Label = NativeView<JavaObject, TextView>;
 
@@ -24,6 +24,25 @@ pub static PROP_TEXT_ALIGNMENT: Prop<Label, TextView, i32> = Prop::new(|view, al
 const TEXT_ALIGNMENT_CENTER: i32 = 4;
 const TEXT_ALIGNMENT_VIEW_START: i32 = 5;
 const TEXT_ALIGNMENT_VIEW_END: i32 = 6;
+
+const GRAVITY_TOP: i32 = 0x30;
+const GRAVITY_CENTER_HORIZONTAL: i32 = 0x01;
+const GRAVITY_START: i32 = 0x0080_0003;
+const GRAVITY_END: i32 = 0x0080_0005;
+
+static PROP_ALIGNMENT: Prop<Label, TextView, TextAlignment> = Prop::new(|view, alignment| {
+    let (text_alignment, horizontal_gravity) = match alignment {
+        TextAlignment::Leading => (TEXT_ALIGNMENT_VIEW_START, GRAVITY_START),
+        TextAlignment::Center => (TEXT_ALIGNMENT_CENTER, GRAVITY_CENTER_HORIZONTAL),
+        TextAlignment::Trailing => (TEXT_ALIGNMENT_VIEW_END, GRAVITY_END),
+    };
+    view.call_void(
+        "setGravity",
+        "(I)V",
+        &[JValue::Int(GRAVITY_TOP | horizontal_gravity)],
+    );
+    view.call_void("setTextAlignment", "(I)V", &[JValue::Int(text_alignment)]);
+});
 
 static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
     view.call_void(
@@ -151,14 +170,7 @@ impl widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(
-            PROP_TEXT_ALIGNMENT,
-            alignment.map_value(|a| match a {
-                TextAlignment::Leading => TEXT_ALIGNMENT_VIEW_START,
-                TextAlignment::Center => TEXT_ALIGNMENT_CENTER,
-                TextAlignment::Trailing => TEXT_ALIGNMENT_VIEW_END,
-            }),
-        )
+        self.bind(PROP_ALIGNMENT, alignment)
     }
 }
 

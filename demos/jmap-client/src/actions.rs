@@ -155,13 +155,11 @@ fn button(mail: Mail, id: MessageId, action: Action, modifier: Modifier) -> Pres
                 })
                 .with_child(move |_| centered(0).with_child(move |_| glyph(asset, 19, tint)))
                 .with_child(move |_| {
-                    centered(0).with_child(move |_| {
-                        Label::new(label)
-                            .font_size(11.)
-                            .font_weight(FontWeight::Semibold.into_signal())
-                            .alignment(TextAlignment::Center.into_signal())
-                            .color(WHITE.into_signal())
-                    })
+                    Label::new(label)
+                        .font_size(11.)
+                        .font_weight(FontWeight::Semibold.into_signal())
+                        .alignment(TextAlignment::Center.into_signal())
+                        .color(WHITE.into_signal())
                 })
         },
         move || {
