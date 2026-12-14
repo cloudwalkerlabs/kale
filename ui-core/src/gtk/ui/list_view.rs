@@ -313,7 +313,7 @@ fn attach_scroll(
         let controller = Rc::downgrade(&controller);
         move |_| {
             if let Some(controller) = controller.upgrade() {
-                controller.schedule_after_layout();
+                controller.on_map();
             }
         }
     });
@@ -435,12 +435,43 @@ impl GtkListScroll {
         self.last_offset.get() <= 0.5
     }
 
+    fn has_higher_priority_scroll(&self) -> bool {
+        self.animation.get().is_some()
+            || self.align_after_layout.get().is_some()
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.has_pending_request())
+    }
+
     fn request_pin_to_start(self: &Rc<Self>) {
-        if self.animation.get().is_some() || self.align_after_layout.get().is_some() {
+        if self.has_higher_priority_scroll() {
             return;
         }
-        self.pin_to_start.set(true);
-        self.schedule();
+        if let Some(view) = self.view.upgrade().filter(|view| view.is_mapped()) {
+            // Apply synchronously before GDK's frame-clock layout/paint
+            // (GDK_PRIORITY_REDRAW = 120) runs ahead of default idles (200),
+            // avoiding a one-frame flash of the old anchor row.
+            self.pin_to_start.set(false);
+            view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
+            if self.state.is_some() {
+                self.schedule_after_layout();
+            }
+        } else {
+            self.pin_to_start.set(true);
+        }
+    }
+
+    fn on_map(self: &Rc<Self>) {
+        if self.pin_to_start.get()
+            && !self.has_higher_priority_scroll()
+            && let Some(view) = self.view.upgrade()
+            && view.model().is_some_and(|model| model.n_items() > 0)
+        {
+            self.pin_to_start.set(false);
+            view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
+        }
+        self.schedule_after_layout();
     }
 
     fn interrupt(self: &Rc<Self>) {

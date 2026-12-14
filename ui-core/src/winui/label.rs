@@ -64,6 +64,19 @@ impl widgets::Label for Label {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind_setup(|view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            ctx.create_effect(move |_, _| {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                let flow = match dir {
+                    LayoutDirection::Ltr => FlowDirection::LeftToRight,
+                    LayoutDirection::Rtl => FlowDirection::RightToLeft,
+                };
+                super::ignore_error(view.SetFlowDirection(flow));
+            });
+        })
         .bind(PROP_TEXT, text)
         .bind_theme_default("color", |view, ctx, theme| {
             PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
@@ -102,16 +115,7 @@ impl widgets::Label for Label {
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
         self.bind_keyed("alignment", move |view, ctx| {
-            let direction = ctx.use_context(&LAYOUT_DIRECTION);
             ctx.create_effect(move |_, _| {
-                let dir = direction
-                    .as_ref()
-                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
-                let flow = match dir {
-                    LayoutDirection::Ltr => FlowDirection::LeftToRight,
-                    LayoutDirection::Rtl => FlowDirection::RightToLeft,
-                };
-                super::ignore_error(view.SetFlowDirection(flow));
                 let mapped = match alignment.read() {
                     TextAlignment::Leading => XamlTextAlignment::Left,
                     TextAlignment::Center => XamlTextAlignment::Center,

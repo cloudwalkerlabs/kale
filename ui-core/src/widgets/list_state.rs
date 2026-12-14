@@ -154,6 +154,11 @@ impl ListScroll {
         self.active.get()
     }
 
+    #[cfg(any(test, feature = "gtk"))]
+    pub fn has_pending_request(&self) -> bool {
+        self.active() && (self.state.0.request.get().is_some() || self.restore.get().is_some())
+    }
+
     pub fn take_request(&self, count: usize) -> Option<ScrollRequest> {
         if !self.active() || count == 0 {
             return None;
@@ -271,10 +276,13 @@ mod tests {
         state.scroll_to(50, ScrollAlign::End, true);
         let (list_id, list) =
             scope.setup_child(ctx.component_id(), |ctx| state.clone().bind(ctx).unwrap());
+        assert!(list.has_pending_request());
         assert!(list.take_request(0).is_none());
+        assert!(list.has_pending_request());
         assert!(state.clone().bind(&ctx).is_none());
 
         let request = list.take_request(12).unwrap();
+        assert!(!list.has_pending_request());
         assert_eq!(
             (request.index, request.align, request.animated),
             (11, ScrollAlign::End, true)
@@ -285,14 +293,18 @@ mod tests {
             move |_, _: Option<()>| list.watch()
         });
         state.scroll_to(50, ScrollAlign::End, true);
+        assert!(list.has_pending_request());
         assert_eq!(list.take_request(12).unwrap().index, 11);
 
         list.report(4..8, 12.0, true, true, true);
         scope.dispose_component(list_id);
+        assert!(!list.has_pending_request());
         assert!(!state.is_scrolling().read());
         list.report(0..3, 0.0, false, false, true);
         let new_list = state.clone().bind(&ctx).unwrap();
+        assert!(new_list.has_pending_request());
         let restore = new_list.take_request(12).unwrap();
+        assert!(!new_list.has_pending_request());
         assert_eq!((restore.index, restore.offset), (4, 12.0));
         assert!(!restore.animated);
     }

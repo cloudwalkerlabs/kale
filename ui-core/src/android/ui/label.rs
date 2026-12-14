@@ -142,6 +142,15 @@ impl widgets::Label for Label {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(PROP_TEXT, text)
+        .bind_keyed("alignment", |view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                TextAlignment::Leading.resolve(dir)
+            });
+        })
         .bind_theme_default("color", |view, ctx, theme| {
             PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
         })

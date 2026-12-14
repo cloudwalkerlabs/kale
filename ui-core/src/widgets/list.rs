@@ -70,6 +70,10 @@ impl<T: PartialEq> ListComparator<T> for EqualComparator {
 /// When items are inserted at (or replace) index `0` while the list is at the
 /// start and no explicit [`ListState::scroll_to`] or restore request is
 /// pending, the list stays at the start so the new leading items are visible.
+///
+/// Currently implemented on AppKit and UIKit (natively) and GTK; Android
+/// (`RecyclerView`) and WinUI parity (plus cross-backend prepend-at-0 tests)
+/// are tracked as a follow-up in `docs/roadmap.md`.
 pub trait List: Component + WithModifier + Sized + 'static {
     fn new<L, I, C>(
         list_data: impl Signal<Value = L> + 'static,
