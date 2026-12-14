@@ -730,7 +730,7 @@ mod tests {
 
     struct EqComparator;
     impl ListComparator<usize> for EqComparator {
-        fn are_items_the_same(&self, a: &usize, b: &usize) -> bool {
+        fn is_same_item(&self, a: &usize, b: &usize) -> bool {
             a == b
         }
         fn are_content_the_same(&self, a: &usize, b: &usize) -> bool {
