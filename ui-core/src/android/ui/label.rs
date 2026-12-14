@@ -3,7 +3,9 @@ use crate::Prop;
 use crate::android::JavaObject;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
-use crate::widgets::{self, NativeView, TextAlignment};
+use crate::widgets::{
+    self, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
+};
 use jni::objects::JValue;
 use reactive_core::Signal;
 
@@ -21,27 +23,33 @@ pub static PROP_TEXT_ALIGNMENT: Prop<Label, TextView, i32> = Prop::new(|view, al
     view.call_void("setTextAlignment", "(I)V", &[JValue::Int(alignment)])
 });
 
-const TEXT_ALIGNMENT_CENTER: i32 = 4;
-const TEXT_ALIGNMENT_VIEW_START: i32 = 5;
-const TEXT_ALIGNMENT_VIEW_END: i32 = 6;
+const TEXT_ALIGNMENT_GRAVITY: i32 = 1;
 
 const GRAVITY_TOP: i32 = 0x30;
 const GRAVITY_CENTER_HORIZONTAL: i32 = 0x01;
-const GRAVITY_START: i32 = 0x0080_0003;
-const GRAVITY_END: i32 = 0x0080_0005;
+const GRAVITY_LEFT: i32 = 0x03;
+const GRAVITY_RIGHT: i32 = 0x05;
 
-static PROP_ALIGNMENT: Prop<Label, TextView, TextAlignment> = Prop::new(|view, alignment| {
-    let (text_alignment, horizontal_gravity) = match alignment {
-        TextAlignment::Leading => (TEXT_ALIGNMENT_VIEW_START, GRAVITY_START),
-        TextAlignment::Center => (TEXT_ALIGNMENT_CENTER, GRAVITY_CENTER_HORIZONTAL),
-        TextAlignment::Trailing => (TEXT_ALIGNMENT_VIEW_END, GRAVITY_END),
+// `TEXT_ALIGNMENT_GRAVITY` makes `Gravity` the single source of truth for both
+// single-line and multiline text layout (even if a theme or parent sets
+// `textAlignment`), and physical `LEFT`/`RIGHT` follow `LAYOUT_DIRECTION`
+// regardless of whether the app manifest sets `android:supportsRtl="true"`.
+static PROP_ALIGNMENT: Prop<Label, TextView, HorizontalAlignment> = Prop::new(|view, alignment| {
+    let horizontal_gravity = match alignment {
+        HorizontalAlignment::Left => GRAVITY_LEFT,
+        HorizontalAlignment::Center => GRAVITY_CENTER_HORIZONTAL,
+        HorizontalAlignment::Right => GRAVITY_RIGHT,
     };
+    view.call_void(
+        "setTextAlignment",
+        "(I)V",
+        &[JValue::Int(TEXT_ALIGNMENT_GRAVITY)],
+    );
     view.call_void(
         "setGravity",
         "(I)V",
         &[JValue::Int(GRAVITY_TOP | horizontal_gravity)],
     );
-    view.call_void("setTextAlignment", "(I)V", &[JValue::Int(text_alignment)]);
 });
 
 static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
@@ -170,7 +178,15 @@ impl widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(PROP_ALIGNMENT, alignment)
+        self.bind_keyed("alignment", move |view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                alignment.read().resolve(dir)
+            });
+        })
     }
 }
 

@@ -64,6 +64,12 @@ impl<T: PartialEq> ListComparator<T> for EqualComparator {
 /// The list reads its data signal on every change and keeps the value it
 /// gets, to diff the next one against, so list data should be cheap to
 /// clone: `Rc<[T]>` rather than `Vec<T>`.
+///
+/// # Start-of-list anchoring
+///
+/// When items are inserted at (or replace) index `0` while the list is at the
+/// start and no explicit [`ListState::scroll_to`] or restore request is
+/// pending, the list stays at the start so the new leading items are visible.
 pub trait List: Component + WithModifier + Sized + 'static {
     fn new<L, I, C>(
         list_data: impl Signal<Value = L> + 'static,

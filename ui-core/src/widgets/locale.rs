@@ -8,6 +8,16 @@ pub enum LayoutDirection {
     Rtl,
 }
 
+/// Physical horizontal edge after resolving a logical alignment (such as
+/// `Leading` or `Trailing`) against a [`LayoutDirection`].
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HorizontalAlignment {
+    Left,
+    Center,
+    Right,
+}
+
 impl LayoutDirection {
     /// Infers a default layout direction from a BCP-47 or POSIX locale tag
     /// (e.g. `"ar-EG"`, `"he_IL.UTF-8"`, `"en-US"`).

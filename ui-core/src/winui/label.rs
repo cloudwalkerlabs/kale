@@ -1,9 +1,7 @@
 use crate::Prop;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
-use crate::widgets::{
-    self, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
-};
+use crate::widgets::{self, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment};
 use naui_winui3::Microsoft::UI::Xaml::Controls::TextBlock;
 use naui_winui3::Microsoft::UI::Xaml::{
     FlowDirection, TextAlignment as XamlTextAlignment, TextWrapping,
@@ -109,15 +107,15 @@ impl widgets::Label for Label {
                 let dir = direction
                     .as_ref()
                     .map_or(LayoutDirection::Ltr, |dir| dir.read());
-                let flow_rtl = view
-                    .FlowDirection()
-                    .is_ok_and(|dir| dir == FlowDirection::RightToLeft);
-                let mapped = match alignment.read().resolve(dir) {
-                    HorizontalAlignment::Center => XamlTextAlignment::Center,
-                    HorizontalAlignment::Left if !flow_rtl => XamlTextAlignment::Left,
-                    HorizontalAlignment::Left => XamlTextAlignment::Right,
-                    HorizontalAlignment::Right if !flow_rtl => XamlTextAlignment::Right,
-                    HorizontalAlignment::Right => XamlTextAlignment::Left,
+                let flow = match dir {
+                    LayoutDirection::Ltr => FlowDirection::LeftToRight,
+                    LayoutDirection::Rtl => FlowDirection::RightToLeft,
+                };
+                super::ignore_error(view.SetFlowDirection(flow));
+                let mapped = match alignment.read() {
+                    TextAlignment::Leading => XamlTextAlignment::Left,
+                    TextAlignment::Center => XamlTextAlignment::Center,
+                    TextAlignment::Trailing => XamlTextAlignment::Right,
                 };
                 PROP_ALIGNMENT.call(&view, mapped);
             });

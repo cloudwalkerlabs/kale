@@ -74,6 +74,8 @@ pub use list::{
 };
 pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use list_state::{ListState, ScrollAlign};
+#[allow(unused_imports)]
+pub(crate) use locale::HorizontalAlignment;
 pub use locale::{LAYOUT_DIRECTION, LOCALE, LayoutDirection};
 pub use modifier::*;
 pub use native::*;

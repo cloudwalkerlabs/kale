@@ -1,9 +1,7 @@
 use crate::Prop;
 use crate::widgets;
 use crate::widgets::FontWeight;
-use crate::widgets::{
-    Color, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
-};
+use crate::widgets::{Color, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment};
 use glib::object::Cast;
 use gtk4::pango;
 #[allow(deprecated)]
@@ -129,18 +127,14 @@ impl widgets::Label for Label {
                 let dir = direction
                     .as_ref()
                     .map_or(LayoutDirection::Ltr, |dir| dir.read());
-                let widget_rtl = view.direction() == gtk4::TextDirection::Rtl;
-                let resolved = alignment.read().resolve(dir);
-                let (xalign, justify) = match resolved {
-                    HorizontalAlignment::Center => (0.5, gtk4::Justification::Center),
-                    HorizontalAlignment::Left => (
-                        if widget_rtl { 1.0 } else { 0.0 },
-                        gtk4::Justification::Left,
-                    ),
-                    HorizontalAlignment::Right => (
-                        if widget_rtl { 0.0 } else { 1.0 },
-                        gtk4::Justification::Right,
-                    ),
+                view.set_direction(match dir {
+                    LayoutDirection::Ltr => gtk4::TextDirection::Ltr,
+                    LayoutDirection::Rtl => gtk4::TextDirection::Rtl,
+                });
+                let (xalign, justify) = match alignment.read() {
+                    TextAlignment::Leading => (0.0, gtk4::Justification::Left),
+                    TextAlignment::Center => (0.5, gtk4::Justification::Center),
+                    TextAlignment::Trailing => (1.0, gtk4::Justification::Right),
                 };
                 view.set_xalign(xalign);
                 view.set_justify(justify);

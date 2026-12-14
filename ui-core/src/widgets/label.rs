@@ -1,4 +1,4 @@
-use crate::widgets::{Color, WithModifier};
+use crate::widgets::{Color, HorizontalAlignment, LayoutDirection, WithModifier};
 use reactive_core::{Component, Signal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,31 +8,10 @@ pub enum TextAlignment {
     Trailing,
 }
 
-#[cfg(any(
-    test,
-    feature = "appkit",
-    feature = "uikit",
-    feature = "gtk",
-    feature = "winui"
-))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HorizontalAlignment {
-    Left,
-    Center,
-    Right,
-}
-
 impl TextAlignment {
     /// Resolves a logical alignment against `direction` into a physical horizontal edge.
-    #[cfg(any(
-        test,
-        feature = "appkit",
-        feature = "uikit",
-        feature = "gtk",
-        feature = "winui"
-    ))]
-    pub(crate) fn resolve(self, direction: crate::widgets::LayoutDirection) -> HorizontalAlignment {
-        use crate::widgets::LayoutDirection;
+    #[allow(dead_code)]
+    pub(crate) fn resolve(self, direction: LayoutDirection) -> HorizontalAlignment {
         match (self, direction) {
             (Self::Center, _) => HorizontalAlignment::Center,
             (Self::Leading, LayoutDirection::Ltr) | (Self::Trailing, LayoutDirection::Rtl) => {
