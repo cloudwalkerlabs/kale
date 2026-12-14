@@ -210,6 +210,7 @@ impl ListScroll {
 
     pub fn report(
         &self,
+        count: usize,
         range: Range<usize>,
         offset: f32,
         scrolling: bool,
@@ -219,15 +220,19 @@ impl ListScroll {
         if !self.active() {
             return;
         }
+        // A populated replacement can report no visible rows before layout.
+        if count > 0
+            && (self.restore.get() == Some(Restore::Pending)
+                || (self.restoring() && range.is_empty()))
+        {
+            return;
+        }
+        let range = if count == 0 { 0..0 } else { range };
         let state = &self.state.0;
         let offset = if range.is_empty() {
-            // Publish an empty viewport while retaining the saved anchor for
-            // data that may arrive after the replacement list mounts.
+            // Keep the saved anchor through an empty data set.
             0.0
         } else {
-            if self.restore.get() == Some(Restore::Pending) {
-                return;
-            }
             self.restore.set(None);
             state.position.set(Some((range.start, offset)));
             offset
@@ -295,7 +300,7 @@ mod tests {
         let ctx = SetupContext::new_root(&scope);
         let state = ListState::new(&ctx);
         let list = state.clone().bind(&ctx).unwrap();
-        list.report(3..7, 16.0, false, true, true);
+        list.report(12, 3..7, 16.0, false, true, true);
 
         let seen = Rc::new(RefCell::new(Vec::new()));
         ctx.create_effect({
@@ -303,7 +308,7 @@ mod tests {
             let seen = seen.clone();
             move |_, _: Option<()>| seen.borrow_mut().push(offset.read())
         });
-        list.report(3..7, 0.0, false, true, true);
+        list.report(12, 3..7, 0.0, false, true, true);
         scope.tick(&mut Context::from_waker(Waker::noop()));
         assert_eq!(*seen.borrow(), [16.0, 0.0]);
     }
@@ -336,18 +341,18 @@ mod tests {
         assert!(list.has_pending_request());
         assert_eq!(list.take_request(12).unwrap().index, 11);
 
-        list.report(4..8, 12.0, true, true, true);
+        list.report(12, 4..8, 12.0, true, true, true);
         scope.dispose_component(list_id);
         assert!(!list.has_pending_request());
         assert!(!state.is_scrolling().read());
-        list.report(0..3, 0.0, false, false, true);
+        list.report(12, 0..3, 0.0, false, false, true);
         let new_list = state.clone().bind(&ctx).unwrap();
         assert!(new_list.has_pending_request());
         let restore = new_list.take_request(12).unwrap();
         assert!(new_list.has_pending_request());
         assert_eq!((restore.index, restore.offset), (4, 12.0));
         assert!(!restore.animated);
-        new_list.report(4..8, 12.0, false, true, true);
+        new_list.report(12, 4..8, 12.0, false, true, true);
         assert!(!new_list.has_pending_request());
     }
 
@@ -359,28 +364,33 @@ mod tests {
         let mount =
             || scope.setup_child(ctx.component_id(), |ctx| state.clone().bind(ctx).unwrap());
         let (first_id, first) = mount();
-        first.report(4..8, 12.0, false, true, true);
+        first.report(12, 4..8, 12.0, false, true, true);
         scope.dispose_component(first_id);
 
         let (second_id, second) = mount();
-        second.report(0..3, 0.0, false, false, true);
+        second.report(12, 0..3, 0.0, false, false, true);
+        second.report(12, 0..0, 0.0, false, false, false);
         assert_eq!(state.visible_range().read(), 4..8);
+        assert_eq!(state.first_visible().read(), 4);
+        assert_eq!(state.scroll_offset().read(), 12.0);
         assert!(second.take_request(0).is_none());
-        second.report(0..0, 0.0, false, false, false);
+        assert_eq!(second.take_request(12).unwrap().index, 4);
+        second.report(12, 0..0, 0.0, false, false, false);
+        assert_eq!(state.visible_range().read(), 4..8);
+        assert!(second.has_pending_request());
+        scope.dispose_component(second_id);
+
+        let (third_id, third) = mount();
+        third.report(0, 0..0, 0.0, false, false, false);
         assert_eq!(state.visible_range().read(), 0..0);
         assert_eq!(state.first_visible().read(), 0);
         assert_eq!(state.scroll_offset().read(), 0.0);
         assert!(!state.can_scroll_back().read());
         assert!(!state.can_scroll_forward().read());
-        assert!(second.has_pending_request());
-        assert_eq!(second.take_request(12).unwrap().index, 4);
-        second.report(0..0, 0.0, false, false, false);
-        scope.dispose_component(second_id);
-
-        let (third_id, third) = mount();
+        assert!(third.has_pending_request());
         let restore = third.take_request(12).unwrap();
         assert_eq!((restore.index, restore.offset), (4, 12.0));
-        third.report(4..9, 12.0, false, true, true);
+        third.report(12, 4..9, 12.0, false, true, true);
         assert_eq!(state.visible_range().read(), 4..9);
         scope.dispose_component(third_id);
 
@@ -395,7 +405,7 @@ mod tests {
         );
         assert!(!fourth.has_pending_request());
         assert!(fourth.take_request(12).is_none());
-        fourth.report(0..4, 0.0, false, false, true);
+        fourth.report(12, 0..4, 0.0, false, false, true);
         assert_eq!(state.visible_range().read(), 0..4);
     }
 }

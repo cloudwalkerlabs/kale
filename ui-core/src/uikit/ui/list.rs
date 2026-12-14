@@ -565,6 +565,7 @@ fn update_scroll(
     }
     let (range, offset) = rows.finish();
     state.report(
+        view.numberOfItemsInSection(0) as usize,
         range,
         offset,
         animated.get() || view.isDragging() || view.isDecelerating(),

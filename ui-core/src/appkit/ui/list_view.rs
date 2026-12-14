@@ -749,6 +749,7 @@ fn update_scroll(
     }
     let (range, offset) = rows.finish();
     state.report(
+        count,
         range,
         offset,
         live || pending

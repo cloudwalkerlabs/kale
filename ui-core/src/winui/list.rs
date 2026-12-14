@@ -1080,11 +1080,12 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         {
             return;
         }
+        let count = coord.model.len();
         let (range, item_offset) = coord.model.visible_rows(offset, viewport);
         drop(coord);
         let back = offset > 0.5;
         let forward = scrollable > 0.5 && offset < scrollable - 0.5;
-        scroll.report(range, item_offset, is_scrolling, back, forward);
+        scroll.report(count, range, item_offset, is_scrolling, back, forward);
     }
 
     fn dispose(&self) {

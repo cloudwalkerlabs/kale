@@ -191,6 +191,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Com
             metrics.first as usize..metrics.last as usize + 1
         };
         scroll.report(
+            count,
             range,
             metrics.offset,
             metrics.scrolling,

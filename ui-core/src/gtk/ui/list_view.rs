@@ -687,6 +687,7 @@ impl GtkListScroll {
             .get()
             .is_some_and(|time| time.elapsed() < SCROLL_IDLE);
         state.report(
+            count,
             range,
             offset,
             moving || self.animation.get().is_some(),
