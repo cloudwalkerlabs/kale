@@ -613,7 +613,12 @@ impl GtkListScroll {
             self.align_after_layout.set(None);
             self.animation.set(None);
             match (request.animated, target(request)) {
-                (false, Some(to)) => self.adjustment.set_value(to),
+                (false, Some(to)) => {
+                    self.adjustment.set_value(to);
+                    if self.state.as_ref().is_some_and(|state| state.restoring()) {
+                        self.schedule_after_layout();
+                    }
+                }
                 (false, None) => {
                     self.scroll_to_index(&view, request);
                     self.schedule_after_layout();
@@ -655,6 +660,9 @@ impl GtkListScroll {
                 request.index = request.index.min(count - 1);
                 if let Some(to) = target(request) {
                     self.adjustment.set_value(to);
+                    if self.state.as_ref().is_some_and(|state| state.restoring()) {
+                        self.schedule_after_layout();
+                    }
                 }
             }
         } else if self.pin_to_start.replace(false) && count > 0 {
@@ -664,7 +672,7 @@ impl GtkListScroll {
         let Some(state) = &self.state else {
             return;
         };
-        if state.restoring() && self.align_after_layout.get().is_some() {
+        if state.restoring() && self.frame_scheduled.get() {
             return;
         }
         // Adjustment or row positions may have changed during the scroll.
