@@ -61,6 +61,7 @@ pub struct MockNode {
     pub read_only: bool,
     pub checked: Option<bool>,
     pub selected: Option<usize>,
+    pub pressable_selected: bool,
     pub options: Vec<String>,
     pub slider_value: Option<usize>,
     pub progress: Option<usize>,
@@ -100,6 +101,7 @@ impl MockNode {
             read_only: false,
             checked: None,
             selected: None,
+            pressable_selected: false,
             options: Vec::new(),
             slider_value: None,
             progress: None,
@@ -497,6 +499,18 @@ impl Pressable for MockPressable {
             Modifier::default(),
             &VIEW_REGISTRY_KEY,
         ))
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("enabled", enabled, |view, enabled| {
+            view.borrow_mut().enabled = enabled
+        })
+    }
+
+    fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("selected", selected, |view, selected| {
+            view.borrow_mut().pressable_selected = selected;
+        })
     }
 }
 
@@ -1376,7 +1390,7 @@ impl TestHarness {
         }
     }
 
-    /// Finds the first visible [`Pressable`] containing a label matching
+    /// Finds the first visible enabled [`Pressable`] containing a label matching
     /// `label_text`, invokes its callback, and ticks.
     pub fn tap_pressable(&self, label_text: &str) -> bool {
         let mut callback = None;
@@ -1385,7 +1399,7 @@ impl TestHarness {
                 return;
             }
             let node = view.borrow();
-            if node.kind == MockKind::Pressable {
+            if node.kind == MockKind::Pressable && node.enabled {
                 let mut found = false;
                 view.visit_visible(&mut |desc| {
                     let d = desc.borrow();
@@ -1655,6 +1669,43 @@ mod tests {
             }
             .into_signal(),
         )
+    }
+
+    #[test]
+    fn pressable_reacts_to_row_and_enabled_state() {
+        let row = RefCell::new(None);
+        let enabled = RefCell::new(None);
+        let presses = Rc::new(Cell::new(0));
+        let harness = TestHarness::new(|ctx| {
+            let item = ctx.create_signal("Inbox");
+            let can_press = ctx.create_signal(false);
+            row.replace(Some(item.clone()));
+            enabled.replace(Some(can_press.clone()));
+            let selection = item.clone();
+            let presses = presses.clone();
+            ctx.child(
+                MockPressable::new(
+                    move |_| MockLabel::new(move || item.read().to_owned()),
+                    move || presses.set(presses.get() + 1),
+                )
+                .enabled(true)
+                .enabled(can_press)
+                .selected(move || selection.read() == "Inbox"),
+            );
+        });
+        let pressable = harness.root().borrow().children[0].1.clone();
+        assert!(pressable.borrow().pressable_selected);
+        assert!(!harness.tap_pressable("Inbox"));
+        assert_eq!(presses.get(), 0);
+
+        row.into_inner().unwrap().update("Archive");
+        enabled.into_inner().unwrap().update(true);
+        harness.tick();
+
+        assert!(!pressable.borrow().pressable_selected);
+        assert!(harness.tap_pressable("Archive"));
+        assert_eq!(presses.get(), 1);
+        assert!(!pressable.borrow().pressable_selected);
     }
 
     #[test]

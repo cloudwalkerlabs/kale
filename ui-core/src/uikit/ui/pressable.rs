@@ -6,8 +6,11 @@ use crate::widgets::{self, NativePressable, NativeView};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::NSSize;
-use objc2_ui_kit::{UIButton, UIControlEvents, UIView};
-use reactive_core::{Component, SetupContext};
+use objc2_ui_kit::{
+    UIAccessibilityTraitButton, UIAccessibilityTraitNotEnabled, UIAccessibilityTraitSelected,
+    UIAccessibilityTraits, UIButton, UIControlEvents, UIView,
+};
+use reactive_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use taffy::Size;
 
@@ -21,6 +24,27 @@ define_class!(
     pub struct PressableButton;
 
     impl PressableButton {
+        #[unsafe(method(accessibilityTraits))]
+        fn accessibility_traits(&self) -> UIAccessibilityTraits {
+            let mut traits: UIAccessibilityTraits = unsafe {
+                msg_send![super(self), accessibilityTraits]
+            };
+            let (button, selected, disabled) = unsafe {
+                (UIAccessibilityTraitButton, UIAccessibilityTraitSelected, UIAccessibilityTraitNotEnabled)
+            };
+            traits &= !(selected | disabled);
+            if traits == 0 {
+                traits = button;
+            }
+            if self.isSelected() {
+                traits |= selected;
+            }
+            if !self.isEnabled() {
+                traits |= disabled;
+            }
+            traits
+        }
+
         #[unsafe(method(layoutSubviews))]
         fn layout(&self) {
             unsafe { let _: () = msg_send![super(self), layoutSubviews]; }
@@ -83,5 +107,17 @@ impl widgets::Pressable for Pressable {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         ))
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("enabled", enabled, |button, enabled| {
+            button.setEnabled(enabled)
+        })
+    }
+
+    fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("selected", selected, |button, selected| {
+            button.setSelected(selected)
+        })
     }
 }

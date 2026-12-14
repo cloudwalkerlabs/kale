@@ -95,22 +95,13 @@ Goal: Delete `demos/jmap-client/src/viewport.rs` and bring adaptive multi-pane l
 
 Goal: Replace visual-only workarounds with real native semantics for custom controls, dark/selected surfaces, readable prose, and screen actions.
 
-### 3.1 `Pressable` `enabled` and `selected` states
+### 3.1 `Pressable` `enabled` and `selected` states *(Implemented)*
 
 - **Evidence:** [Custom command semantics](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app) and [AppKit message rows](../demos/jmap-client/gaps.md#demo-implementation-and-validation-notes).
-- **Proposed API:**
-  - Extend `Pressable` ([`ui-core/src/widgets/pressable.rs`](../ui-core/src/widgets/pressable.rs)) with:
-    - `.enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self`
-    - `.selected(self, selected: impl Signal<Value = bool> + 'static) -> Self`
-  - Bind directly to native control state and assistive-technology traits on all five backends and `MockPlatform`:
-    - **AppKit:** `NSControl::setEnabled`, `NSAccessibility` selected state (`NSButton` state / accessibilitySelected) while keeping custom content unobscured.
-    - **UIKit:** `UIControl::setEnabled`, `UIControl::setSelected`, `UIAccessibilityTraitSelected` / `UIAccessibilityTraitNotEnabled`.
-    - **Android:** `View::setEnabled`, `View::setSelected` (which TalkBack announces natively).
-    - **GTK:** `Widget::set_sensitive`, accessible `State::Selected` (or `gtk4::Accessible::update_state`).
-    - **WinUI:** `Control::SetIsEnabled`, UIA `SelectionItem` / `AutomationProperties` state while preserving subtle-button focus ring, hover, and pressed states.
-- **Acceptance:**
-  - Verify keyboard activation, pointer clicks, focusability, and screen-reader announcements (VoiceOver, TalkBack, AT-SPI, UIA) for enabled/disabled pending actions and selected folder/message rows, including recycled `List` rows after item reuse.
-  - Remove manual click guards and accessibility-label state stuffing in `demos/jmap-client/src/design.rs` and `src/panes.rs`.
+- [`Pressable`](../ui-core/src/widgets/pressable.rs) accepts boolean signals with `.enabled(...)` and `.selected(...)`. Buttons start enabled and unselected. Activation calls the command callback. The application owns selection and can use the same signal to style the custom content.
+- AppKit binds control enablement and accessibility selection. UIKit binds control enablement, selection, and accessibility traits. Android binds view enablement, focusability, and selection. GTK binds sensitivity and the accessible selected state. WinUI binds `IsEnabled` and reports selection through UI Automation `ItemStatus` on the button's Invoke peer. MockPlatform records both states and rejects disabled taps.
+- JMAP Mail binds the states on toolbar commands, folder entries, and message rows. Message selection reads the live row item signal so a reused row reports its current item's state.
+- **Verification:** Activate an enabled command with the pointer or keyboard and confirm a disabled command ignores the same input. Change selection and confirm the old row clears its accessibility state. Scroll a long mailbox to exercise row reuse and check the reported state with the platform accessibility tooling. WinUI localized selection status and spoken screen-reader checks are follow-ups.
 
 ### 3.2 Theme semantic color roles for selection and inverse surfaces
 

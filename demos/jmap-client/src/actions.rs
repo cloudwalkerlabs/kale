@@ -163,9 +163,6 @@ fn button(mail: Mail, id: MessageId, action: Action, modifier: Modifier) -> Pres
                 })
         },
         move || {
-            if !enabled() {
-                return;
-            }
             let Some(row) = row(&mail) else { return };
             match action {
                 Action::Read => mail.mark_seen(Rc::from([row.id]), row.unread),
@@ -175,6 +172,7 @@ fn button(mail: Mail, id: MessageId, action: Action, modifier: Modifier) -> Pres
             }
         },
     )
+    .enabled(enabled)
     .modifier(modifier.accessibility(move || Accessibility::new().label(description())))
 }
 

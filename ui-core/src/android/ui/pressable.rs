@@ -5,7 +5,7 @@ use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView};
 use jni::JNIEnv;
 use jni::objects::{JObject, JValue};
-use reactive_core::{Component, SetupContext};
+use reactive_core::{Component, SetupContext, Signal};
 
 #[derive(Clone)]
 pub struct PressableView(JavaObject);
@@ -51,5 +51,27 @@ impl widgets::Pressable for Pressable {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_keyed("enabled", |view, ctx| {
+            crate::Prop::<Self, _, _>::new(|button: &PressableView, enabled: bool| {
+                let value = [JValue::Bool(enabled.into())];
+                button.0.call_void("setEnabled", "(Z)V", &value);
+                button.0.call_void("setFocusable", "(Z)V", &value);
+            })
+            .bind_if_changed(ctx, view, enabled);
+        })
+    }
+
+    fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_keyed("selected", |view, ctx| {
+            crate::Prop::<Self, _, _>::new(|button: &PressableView, selected: bool| {
+                button
+                    .0
+                    .call_void("setSelected", "(Z)V", &[JValue::Bool(selected.into())]);
+            })
+            .bind_if_changed(ctx, view, selected);
+        })
     }
 }

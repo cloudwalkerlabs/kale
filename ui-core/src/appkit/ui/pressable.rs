@@ -5,9 +5,9 @@ use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSButton, NSView};
+use objc2_app_kit::{NSAccessibility, NSButton, NSView};
 use objc2_foundation::{NSPoint, NSSize, NSString};
-use reactive_core::{Component, SetupContext};
+use reactive_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use taffy::Size;
 
@@ -90,5 +90,17 @@ impl widgets::Pressable for Pressable {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         ))
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("enabled", enabled, |button, enabled| {
+            button.setEnabled(enabled)
+        })
+    }
+
+    fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("selected", selected, |button, selected| {
+            button.setAccessibilitySelected(selected);
+        })
     }
 }

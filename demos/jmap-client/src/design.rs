@@ -72,12 +72,9 @@ pub fn command(
                         .max_lines(Some(1).into_signal())
                 })
         },
-        move || {
-            if enabled() {
-                on_press()
-            }
-        },
+        on_press,
     )
+    .enabled(move || enabled())
     .modifier(Modifier::new().accessibility(move || Accessibility::new().label(label.read())))
 }
 
