@@ -727,12 +727,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::DefaultListComparator;
+
+    struct EqComparator;
+    impl ListComparator<usize> for EqComparator {
+        fn are_items_the_same(&self, a: &usize, b: &usize) -> bool {
+            a == b
+        }
+        fn are_content_the_same(&self, a: &usize, b: &usize) -> bool {
+            a == b
+        }
+    }
 
     #[test]
     fn sync_store_reports_insertions_at_start() {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let comparator = DefaultListComparator;
+        let comparator = EqComparator;
 
         // Initial trailing item (e.g. a "Load more" footer) inserts at index 0.
         let (entries, at_start) = sync_store(
