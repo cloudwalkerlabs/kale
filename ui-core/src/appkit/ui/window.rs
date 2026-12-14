@@ -426,6 +426,26 @@ impl Component for Window {
         let host = MountHost::with_constraints(mtm, rect, true);
         host.setAutoresizesSubviews(false);
         window.setContentView(Some(&host));
+        if let Some(content_layout_guide) = window
+            .contentLayoutGuide()
+            .and_then(|guide| guide.downcast::<NSLayoutGuide>().ok())
+        {
+            host.setTranslatesAutoresizingMaskIntoConstraints(false);
+            let leading = host
+                .leadingAnchor()
+                .constraintEqualToAnchor(&content_layout_guide.leadingAnchor());
+            let trailing = host
+                .trailingAnchor()
+                .constraintEqualToAnchor(&content_layout_guide.trailingAnchor());
+            let top = host
+                .topAnchor()
+                .constraintEqualToAnchor(&content_layout_guide.topAnchor());
+            let bottom = host
+                .bottomAnchor()
+                .constraintEqualToAnchor(&content_layout_guide.bottomAnchor());
+            let constraints = NSArray::from_retained_slice(&[leading, trailing, top, bottom]);
+            NSLayoutConstraint::activateConstraints(&constraints);
+        }
         MountHost::provide_content_bounds(
             &host,
             ctx,
