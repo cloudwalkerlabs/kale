@@ -82,7 +82,7 @@ mod viewport_imp {
 }
 
 glib::wrapper! {
-    struct ReactiveViewportHost(ObjectSubclass<viewport_imp::ReactiveViewportHost>)
+    pub struct ReactiveViewportHost(ObjectSubclass<viewport_imp::ReactiveViewportHost>)
         @extends gtk4::Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
 }
