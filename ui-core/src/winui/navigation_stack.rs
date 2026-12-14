@@ -14,7 +14,7 @@ impl NavigationPlatform for super::WinUI {
                     ctx,
                     navigation,
                     |ctx, content| {
-                        ctx.boxed_child(content);
+                        super::window::mount_page(ctx, content);
                     },
                     {
                         let children = children.clone();

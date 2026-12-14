@@ -19,6 +19,8 @@ public final class ReactiveWindowLayout extends FrameLayout {
     private final int[] rootLocation = new int[2];
     private final android.view.ViewTreeObserver.OnGlobalLayoutListener layoutListener =
             this::updatePageInsets;
+    private boolean boundsScheduled;
+    private final Runnable boundsRunnable = this::publishBounds;
 
     public ReactiveWindowLayout(Context context) {
         super(context);
@@ -68,10 +70,37 @@ public final class ReactiveWindowLayout extends FrameLayout {
         if (!edgeToEdge && (getPaddingLeft() != safe.left || getPaddingTop() != safe.top
                 || getPaddingRight() != safe.right || getPaddingBottom() != safe.bottom)) {
             setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            scheduleBounds();
         }
         if (handle != 0) {
             nativeInsets(handle, safe.left, safe.top, safe.right, safe.bottom,
                     ime.left, ime.top, ime.right, ime.bottom);
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        scheduleBounds();
+    }
+
+    private void scheduleBounds() {
+        if (!connected || handle == 0 || boundsScheduled) {
+            return;
+        }
+        boundsScheduled = true;
+        post(boundsRunnable);
+    }
+
+    private void publishBounds() {
+        boundsScheduled = false;
+        if (!connected || handle == 0) {
+            return;
+        }
+        int contentWidth = Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
+        int contentHeight = Math.max(0, getHeight() - getPaddingTop() - getPaddingBottom());
+        if (contentWidth > 0 && contentHeight > 0) {
+            nativeBounds(handle, contentWidth, contentHeight);
         }
     }
 
@@ -81,12 +110,17 @@ public final class ReactiveWindowLayout extends FrameLayout {
         if (connected && !windowHost) {
             getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
         }
+        if (connected) {
+            scheduleBounds();
+        }
         ViewCompat.requestApplyInsets(this);
     }
 
     @Override
     protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
+        removeCallbacks(boundsRunnable);
+        boundsScheduled = false;
         windowInsets = null;
         super.onDetachedFromWindow();
     }
@@ -95,9 +129,13 @@ public final class ReactiveWindowLayout extends FrameLayout {
         handle = 0;
         connected = false;
         getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
+        removeCallbacks(boundsRunnable);
+        boundsScheduled = false;
         ViewCompat.setOnApplyWindowInsetsListener(this, null);
     }
 
     private static native void nativeInsets(long handle, int safeLeft, int safeTop,
             int safeRight, int safeBottom, int imeLeft, int imeTop, int imeRight, int imeBottom);
+
+    private static native void nativeBounds(long handle, int contentWidth, int contentHeight);
 }

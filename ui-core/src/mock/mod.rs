@@ -3,15 +3,16 @@
 
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
-    Button, ButtonRole, COLOR_SCHEME, CONTENT_INSETS, Color, ColorScheme, CommonFlex, CommonWindow,
-    ContentFit, ContextMenu, ContextMenuPlatform, Divider, DividerOrientation, Edit, FocusHandle,
-    FontWeight, HostedView, Image, ImageCodec, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection,
-    List, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, MenuItem,
-    Modifier, NativeAccessibility, NativeDivider, NativePressable, NativeView, NativeViewRegistry,
-    NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey,
-    ScrollDirection, ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle,
-    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
-    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
+    Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Color, ColorScheme,
+    CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu, ContextMenuPlatform, Divider,
+    DividerOrientation, Edit, FocusHandle, FontWeight, HostedView, Image, ImageCodec,
+    LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems,
+    ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider,
+    NativePressable, NativeView, NativeViewRegistry, NavigationPlatform, NavigationStack, Picker,
+    Platform, Pressable, ProgressIndicator, ReturnKey, ScrollDirection, ScrollView, SecureInput,
+    Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform, TabView, TextAlignment,
+    TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
+    bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, ReactiveScope, ReadStoredSignal,
@@ -210,6 +211,7 @@ impl NativeAccessibility for MockView {
 
 static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<MockView>>> = ContextKey::new();
 static OVERLAY_ROOT_KEY: ContextKey<MockView> = ContextKey::new();
+static MOCK_BOUNDS_SIGNAL: ContextKey<StoredSignal<ContentBounds>> = ContextKey::new();
 
 struct MockRegistry {
     scope: ReactiveScope,
@@ -971,9 +973,19 @@ impl Component for MockWindow {
         let Self {
             title,
             child,
+            initial_size: (initial_width, initial_height),
             on_close_request,
             ..
         } = *self;
+        let seeded = ContentBounds::sanitized(initial_width, initial_height);
+        if let Some(bounds) = ctx.use_context(&MOCK_BOUNDS_SIGNAL) {
+            let signal = bounds.read();
+            if signal.read() == ContentBounds::ZERO && seeded != ContentBounds::ZERO {
+                signal.update_if_changes(seeded);
+            }
+        } else {
+            ctx.provide_context(&CONTENT_BOUNDS, seeded);
+        }
         let view = NativeView::from_parts(
             move |_| {
                 let view = MockView::new(MockKind::Window);
@@ -1273,6 +1285,7 @@ pub struct TestHarness {
     locale: StoredSignal<String>,
     layout_direction: StoredSignal<LayoutDirection>,
     lifecycle: StoredSignal<AppLifecycle>,
+    content_bounds: StoredSignal<ContentBounds>,
 }
 
 impl TestHarness {
@@ -1286,6 +1299,8 @@ impl TestHarness {
         let locale = root_ctx.provide_context(&LOCALE, "en-US".to_string());
         let layout_direction = root_ctx.provide_context(&LAYOUT_DIRECTION, LayoutDirection::Ltr);
         let lifecycle = root_ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Active);
+        let content_bounds = root_ctx.provide_context(&CONTENT_BOUNDS, ContentBounds::ZERO);
+        root_ctx.set_static_context(&MOCK_BOUNDS_SIGNAL, content_bounds.clone());
         root_ctx.provide_context(&WINDOW_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&CONTENT_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&OVERLAY_ROOT_KEY, root_view.clone());
@@ -1308,6 +1323,7 @@ impl TestHarness {
             locale,
             layout_direction,
             lifecycle,
+            content_bounds,
         };
         harness.tick();
         harness
@@ -1605,6 +1621,14 @@ impl TestHarness {
 
     pub fn set_lifecycle(&self, state: AppLifecycle) {
         self.lifecycle.update_if_changes(state);
+        self.tick();
+    }
+
+    /// Simulates a window resize or device rotation by updating
+    /// [`CONTENT_BOUNDS`] and ticking.
+    pub fn set_content_bounds(&self, bounds: ContentBounds) {
+        self.content_bounds
+            .update_if_changes(ContentBounds::sanitized(bounds.width, bounds.height));
         self.tick();
     }
 
@@ -2035,5 +2059,134 @@ mod tests {
             let img = find_image(&harness);
             assert_eq!(img.borrow().tint, None);
         }
+    }
+
+    #[test]
+    fn content_bounds_seeds_from_window_and_switches_adaptive_layout_preserving_state() {
+        let fetch_count = Rc::new(Cell::new(0usize));
+        let bounds_runs = Rc::new(Cell::new(0usize));
+
+        let harness = TestHarness::new({
+            let fetch_count = fetch_count.clone();
+            let bounds_runs = bounds_runs.clone();
+            move |ctx| {
+                let folder = ctx.create_signal("Inbox".to_string());
+                let selected = ctx.create_signal(Some("msg-1".to_string()));
+                let loaded_body = ctx.create_signal(String::new());
+                ctx.create_effect({
+                    let selected = selected.clone();
+                    let loaded_body = loaded_body.clone();
+                    let fetch_count = fetch_count.clone();
+                    move |_, _| {
+                        if let Some(id) = selected.read() {
+                            fetch_count.set(fetch_count.get() + 1);
+                            loaded_body.update_if_changes(format!("Body for {id}"));
+                        }
+                    }
+                });
+
+                ctx.child(MockWindow::new(
+                    "Mail",
+                    move |ctx: &mut SetupContext| {
+                        let bounds = ctx
+                            .use_context(&CONTENT_BOUNDS)
+                            .expect("CONTENT_BOUNDS should be provided");
+                        ctx.create_effect({
+                            let bounds = bounds.clone();
+                            let bounds_runs = bounds_runs.clone();
+                            move |_, _| {
+                                let _ = bounds.read();
+                                bounds_runs.set(bounds_runs.get() + 1);
+                            }
+                        });
+                        ctx.child(reactive_core::Show::new(
+                            move || bounds.read().width >= 960.0,
+                            {
+                                let folder = folder.clone();
+                                let selected = selected.clone();
+                                let loaded_body = loaded_body.clone();
+                                move || {
+                                    let folder = folder.clone();
+                                    let selected = selected.clone();
+                                    let loaded_body = loaded_body.clone();
+                                    Box::new(
+                                        col()
+                                            .with_child(|_| MockLabel::new("Layout: wide"))
+                                            .with_child({
+                                                let folder = folder.clone();
+                                                move |_| {
+                                                    MockLabel::new(move || {
+                                                        format!("Folder: {}", folder.read())
+                                                    })
+                                                }
+                                            })
+                                            .with_child({
+                                                let loaded_body = loaded_body.clone();
+                                                move |_| MockLabel::new(move || loaded_body.read())
+                                            })
+                                            .with_child(move |_| {
+                                                MockButton::new("Open Archive", move || {
+                                                    folder.update("Archive".to_string());
+                                                    selected.update(Some("msg-2".to_string()));
+                                                })
+                                            }),
+                                    )
+                                }
+                            },
+                            move || {
+                                let folder = folder.clone();
+                                let loaded_body = loaded_body.clone();
+                                Box::new(
+                                    col()
+                                        .with_child(|_| MockLabel::new("Layout: compact"))
+                                        .with_child(move |_| {
+                                            MockLabel::new(move || {
+                                                format!("Folder: {}", folder.read())
+                                            })
+                                        })
+                                        .with_child(move |_| {
+                                            MockLabel::new(move || loaded_body.read())
+                                        }),
+                                )
+                            },
+                        ));
+                    },
+                    1180.0,
+                    720.0,
+                ));
+            }
+        });
+
+        assert!(harness.has_label("Layout: wide"));
+        assert!(harness.has_label("Folder: Inbox"));
+        assert!(harness.has_label("Body for msg-1"));
+        assert_eq!(fetch_count.get(), 1);
+        assert_eq!(bounds_runs.get(), 1);
+
+        assert!(harness.tap_button("Open Archive"));
+        harness.tick();
+        assert!(harness.has_label("Folder: Archive"));
+        assert!(harness.has_label("Body for msg-2"));
+        assert_eq!(fetch_count.get(), 2);
+
+        // Resize below the 960 logical-pixel breakpoint.
+        harness.set_content_bounds(ContentBounds::new(390.0, 844.0));
+        assert!(harness.has_label("Layout: compact"));
+        assert!(harness.has_label("Folder: Archive"));
+        assert!(harness.has_label("Body for msg-2"));
+        assert_eq!(fetch_count.get(), 2);
+        assert_eq!(bounds_runs.get(), 2);
+
+        // Identical bounds should not wake subscribers.
+        harness.set_content_bounds(ContentBounds::new(390.0, 844.0));
+        assert_eq!(bounds_runs.get(), 2);
+
+        // Resize back above the breakpoint.
+        harness.set_content_bounds(ContentBounds::new(1180.0, 720.0));
+        assert!(harness.has_label("Layout: wide"));
+        assert!(harness.has_label("Folder: Archive"));
+        assert!(harness.has_label("Body for msg-2"));
+        assert_eq!(fetch_count.get(), 2);
+        assert_eq!(bounds_runs.get(), 3);
     }
 }

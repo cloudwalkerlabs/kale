@@ -35,7 +35,7 @@ impl TabPlatform for super::WinUI {
                     ctx,
                     tabs,
                     |ctx, content| {
-                        ctx.boxed_child(content);
+                        super::window::mount_page(ctx, content);
                     },
                     |title, view| {
                         let item = NavigationViewItem::new().expect("failed to create WinUI tab");

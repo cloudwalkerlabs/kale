@@ -1,8 +1,11 @@
 use crate::Prop;
-use crate::widgets::{CommonWindow, Modifier, NativeView, NativeViewRegistry};
+use crate::widgets::{
+    CONTENT_BOUNDS, CommonWindow, ContentBounds, Modifier, NativeView, NativeViewRegistry,
+};
 use glib::object::Cast;
-use gtk4::prelude::{GtkApplicationExt, GtkWindowExt};
-use reactive_core::{Component, ComponentId, SetupContext};
+use gtk4::prelude::*;
+use gtk4::subclass::prelude::*;
+use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext};
 use std::rc::Rc;
 
 pub type Window = CommonWindow<gtk4::Widget>;
@@ -10,7 +13,122 @@ pub type Window = CommonWindow<gtk4::Widget>;
 pub static PROP_TITLE: Prop<Window, gtk4::ApplicationWindow, String> =
     Prop::new(|w, title| w.set_title(Some(&title)));
 
-struct WindowViewRegistry(gtk4::ApplicationWindow);
+mod viewport_imp {
+    use crate::widgets::ContentBounds;
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+    use gtk4::{Orientation, Widget, glib};
+    use reactive_core::StoredSignal;
+    use std::cell::{Cell, OnceCell};
+
+    #[derive(Default)]
+    pub struct ReactiveViewportHost {
+        pub content_bounds: OnceCell<StoredSignal<ContentBounds>>,
+        pub pending_bounds: Cell<Option<ContentBounds>>,
+        pub alive: Cell<bool>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for ReactiveViewportHost {
+        const NAME: &'static str = "ReactiveViewportHost";
+        type Type = super::ReactiveViewportHost;
+        type ParentType = Widget;
+    }
+
+    impl ObjectImpl for ReactiveViewportHost {
+        fn dispose(&self) {
+            self.alive.set(false);
+            self.pending_bounds.set(None);
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for ReactiveViewportHost {
+        fn request_mode(&self) -> gtk4::SizeRequestMode {
+            self.obj()
+                .first_child()
+                .map(|child| child.request_mode())
+                .unwrap_or(gtk4::SizeRequestMode::ConstantSize)
+        }
+
+        fn measure(&self, orientation: Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            self.obj()
+                .first_child()
+                .map(|child| child.measure(orientation, for_size))
+                .unwrap_or((0, 0, -1, -1))
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = self.obj().first_child() {
+                child.allocate(width, height, baseline, None);
+            }
+            let bounds = ContentBounds::sanitized(width as f32, height as f32);
+            if self.alive.get()
+                && bounds.width > 0.0
+                && bounds.height > 0.0
+                && self.pending_bounds.replace(Some(bounds)).is_none()
+            {
+                let weak = self.obj().downgrade();
+                glib::idle_add_local_once(move || {
+                    let Some(host) = weak.upgrade() else {
+                        return;
+                    };
+                    let imp = host.imp();
+                    if imp.alive.get()
+                        && let Some(bounds) = imp.pending_bounds.take()
+                        && let Some(signal) = imp.content_bounds.get()
+                    {
+                        signal.update_if_changes(bounds);
+                    }
+                });
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct ReactiveViewportHost(ObjectSubclass<viewport_imp::ReactiveViewportHost>)
+        @extends gtk4::Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+impl ReactiveViewportHost {
+    fn new() -> Self {
+        let host: Self = glib::Object::new();
+        host.set_hexpand(true);
+        host.set_vexpand(true);
+        host
+    }
+
+    fn set_child(&self, child: Option<&gtk4::Widget>) {
+        if let Some(existing) = self.first_child() {
+            if child == Some(&existing) {
+                return;
+            }
+            existing.unparent();
+        }
+        if let Some(child) = child {
+            child.set_parent(self);
+        }
+    }
+
+    fn provide_content_bounds(&self, ctx: &SetupContext, initial: ContentBounds) {
+        let signal = ctx.provide_context(&CONTENT_BOUNDS, initial);
+        let imp = self.imp();
+        let _ = imp.content_bounds.set(signal);
+        imp.alive.set(true);
+        let host = self.clone();
+        ctx.on_cleanup(move || {
+            let imp = host.imp();
+            imp.alive.set(false);
+            imp.pending_bounds.set(None);
+        });
+    }
+}
+
+struct WindowViewRegistry(ReactiveViewportHost);
 
 impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
     fn update_view(&self, _component_id: ComponentId, view: gtk4::Widget, _modifier: Modifier) {
@@ -18,10 +136,35 @@ impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: gtk4::Widget) {
-        if self.0.child().as_ref() == Some(&view) {
-            self.0.set_child(None::<&gtk4::Widget>);
+        if self.0.first_child().as_ref() == Some(&view) {
+            self.0.set_child(None);
         }
     }
+}
+
+/// Mounts a navigation screen or tab page in its own GTK viewport host so
+/// [`CONTENT_BOUNDS`] reflects the page's allocated size.
+pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
+    NativeView::from_parts(
+        |_| ReactiveViewportHost::new(),
+        |host: ReactiveViewportHost| host.upcast(),
+        |_, _| {},
+        Modifier::default(),
+        &super::VIEW_REGISTRY_KEY,
+    )
+    .bind_setup(move |host, ctx| {
+        let inherited = ctx
+            .use_context(&CONTENT_BOUNDS)
+            .map(|signal| signal.read())
+            .unwrap_or_default();
+        host.provide_content_bounds(ctx, inherited);
+        ctx.set_static_context(
+            &super::VIEW_REGISTRY_KEY,
+            Rc::new(WindowViewRegistry(host)) as Rc<dyn NativeViewRegistry<_>>,
+        );
+        ctx.boxed_child(content);
+    })
+    .setup_in_component(ctx);
 }
 
 impl Component for Window {
@@ -83,9 +226,13 @@ impl Component for Window {
         .bind(PROP_TITLE, title)
         .setup_in_component(ctx);
 
+        let host = ReactiveViewportHost::new();
+        app_window.set_child(Some(&host));
+        host.provide_content_bounds(ctx, ContentBounds::sanitized(initial_width, initial_height));
+
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,
-            Rc::new(WindowViewRegistry(app_window.clone())),
+            Rc::new(WindowViewRegistry(host)) as Rc<dyn NativeViewRegistry<_>>,
         );
 
         ctx.boxed_child(child);

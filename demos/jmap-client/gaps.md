@@ -94,12 +94,13 @@ focus. The app can remove its fixed-height workaround.
 ### Adaptive list and detail layout
 
 The demo hand-builds fixed-width columns and switches to a navigation stack at
-960 logical pixels. Its AppKit and Android viewport probes are local native
-code. UIKit, GTK, and WinUI only use the compact branch. The selected message
-survived AppKit resize, but the first visible inbox row shifted. Expose live
-content bounds and provide an adaptive list/detail recipe or host with a
-resizable sidebar on desktop and a stack on compact screens. [Shell](src/lib.rs) ·
-[Viewport probes](src/viewport.rs) · [Window API](../../ui-core/src/widgets/window.rs)
+960 logical pixels using the shared `CONTENT_BOUNDS` context signal across all
+five backends (the local `src/viewport.rs` probes have been removed). The
+selected message survived AppKit resize, but the first visible inbox row
+shifted. Preserve `ListState` scroll position across layout remounts (Wave 2.2)
+and provide an adaptive list/detail recipe or host with a resizable sidebar on
+desktop and a stack on compact screens. [Shell](src/lib.rs) ·
+[Window API](../../ui-core/src/widgets/window.rs)
 
 **Acceptance.** Resize an iPad or desktop window and rotate or split-screen an
 Android device with marker rows and a message open. Preserve the current folder,

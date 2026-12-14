@@ -12,6 +12,44 @@ pub struct WindowInsets {
     pub ime: EdgeInsets,
 }
 
+/// Logical size (in logical pixels: Apple points, Android dp, GTK pixels, or
+/// WinUI DIPs) of the safe-area-adjusted content viewport offered by the
+/// nearest window, navigation screen, or tab page.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContentBounds {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl ContentBounds {
+    pub const ZERO: Self = Self {
+        width: 0.0,
+        height: 0.0,
+    };
+
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+
+    /// Clamps negative or non-finite dimensions to `0.0` so `PartialEq`
+    /// comparisons stay well-behaved for reactive deduplication.
+    pub fn sanitized(width: f32, height: f32) -> Self {
+        let clean = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+        Self {
+            width: clean(width),
+            height: clean(height),
+        }
+    }
+}
+
+/// Reactive logical size of the nearest window, navigation screen, or tab
+/// page's safe-area-adjusted content viewport.
+///
+/// Native hosts coalesce geometry changes and publish them outside native
+/// layout passes (and on AppKit, outside active live-resize tracking) so
+/// subscribers can safely switch structural layouts across breakpoints.
+pub static CONTENT_BOUNDS: ContextKey<ContentBounds> = ContextKey::new();
+
 /// Reactive insets of the nearest window. Desktop windows report zero insets.
 pub static WINDOW_INSETS: ContextKey<WindowInsets> = ContextKey::new();
 
@@ -67,6 +105,22 @@ mod tests {
             },
         );
     }
+
+    #[test]
+    fn content_bounds_sanitizes_negative_and_non_finite_values() {
+        assert_eq!(
+            ContentBounds::sanitized(1180.0, 720.0),
+            ContentBounds::new(1180.0, 720.0)
+        );
+        assert_eq!(
+            ContentBounds::sanitized(-10.0, f32::NAN),
+            ContentBounds::ZERO
+        );
+        assert_eq!(
+            ContentBounds::sanitized(f32::INFINITY, 500.0),
+            ContentBounds::new(0.0, 500.0)
+        );
+    }
 }
 
 pub struct CommonWindow<N> {
@@ -75,16 +129,8 @@ pub struct CommonWindow<N> {
     pub(crate) phantom_data: PhantomData<N>,
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub(crate) edge_to_edge: bool,
-    // Android and mock ignore it: the activity/harness decides the window size.
-    #[cfg_attr(
-        not(any(
-            feature = "appkit",
-            feature = "gtk",
-            feature = "uikit",
-            feature = "winui"
-        )),
-        allow(dead_code)
-    )]
+    // Android ignores it: the activity decides the window size.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub(crate) initial_size: (f32, f32),
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) on_close_request: Option<Rc<dyn Fn() -> bool>>,
