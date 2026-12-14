@@ -1003,16 +1003,8 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 .borrow_mut()
                 .on_flush(current_offset, viewport, max_offset, new_request);
 
-        match action {
-            ReconcileAction::Settled => {
-                if self
-                    .scroll
-                    .as_ref()
-                    .is_some_and(|scroll| scroll.restoring())
-                {
-                    self.report_scroll(false);
-                }
-            }
+        let settled = match action {
+            ReconcileAction::Settled => true,
             ReconcileAction::MeasureDestination => {
                 let ranges = self
                     .coord
@@ -1022,6 +1014,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 if let Some(panel) = self.panel.borrow().as_ref() {
                     super::ignore_error(panel.InvalidateMeasure());
                 }
+                false
             }
             ReconcileAction::ScrollTo { target, animated } => {
                 let started = PropertyValue::CreateDouble(target)
@@ -1043,15 +1036,16 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 self.coord
                     .borrow_mut()
                     .on_scroll_result(started, current_offset, viewport);
-                if !started
-                    && self
-                        .scroll
-                        .as_ref()
-                        .is_some_and(|scroll| scroll.restoring())
-                {
-                    self.report_scroll(false);
-                }
+                !started
             }
+        };
+        if settled
+            && self
+                .scroll
+                .as_ref()
+                .is_some_and(|scroll| scroll.restoring())
+        {
+            self.report_scroll(false);
         }
     }
 

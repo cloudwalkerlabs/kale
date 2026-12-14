@@ -30,6 +30,8 @@ impl ScrollAlign {
 /// App-owned scroll state for a single List or LazyList. Keep it above
 /// conditional layouts to restore the first visible index and its offset
 /// across remounts. A queued `scroll_to` takes precedence over restoration.
+/// When reusing the state for different items, call `scroll_to` to choose
+/// a position in the new data.
 /// LazyList indices refer to the flattened list, including headers and footers.
 #[derive(Clone)]
 pub struct ListState(Rc<State>);
@@ -172,7 +174,7 @@ impl ListScroll {
 
     /// Starts a saved-position jump on backends that can set their anchor
     /// before initial layout. Explicit scrolls use the normal request path.
-    #[cfg(any(feature = "android", feature = "gtk"))]
+    #[cfg(any(test, feature = "android", feature = "gtk"))]
     pub fn take_initial_restore(&self, count: usize) -> Option<ScrollRequest> {
         if self.state.0.request.get().is_some() {
             return None;
@@ -214,18 +216,22 @@ impl ListScroll {
         back: bool,
         forward: bool,
     ) {
-        if !self.active()
-            || self.restore.get() == Some(Restore::Pending)
-            || (self.restoring() && range.is_empty())
-        {
+        if !self.active() {
             return;
         }
-        self.restore.set(None);
         let state = &self.state.0;
-        if !range.is_empty() {
+        let offset = if range.is_empty() {
+            // Publish an empty viewport while retaining the saved anchor for
+            // data that may arrive after the replacement list mounts.
+            0.0
+        } else {
+            if self.restore.get() == Some(Restore::Pending) {
+                return;
+            }
+            self.restore.set(None);
             state.position.set(Some((range.start, offset)));
-        }
-        let offset = if range.is_empty() { 0.0 } else { offset };
+            offset
+        };
         state.offset.update_if_changes(offset);
         state.first_visible.update_if_changes(range.start);
         state.visible_range.update_if_changes(range);
@@ -360,9 +366,15 @@ mod tests {
         second.report(0..3, 0.0, false, false, true);
         assert_eq!(state.visible_range().read(), 4..8);
         assert!(second.take_request(0).is_none());
+        second.report(0..0, 0.0, false, false, false);
+        assert_eq!(state.visible_range().read(), 0..0);
+        assert_eq!(state.first_visible().read(), 0);
+        assert_eq!(state.scroll_offset().read(), 0.0);
+        assert!(!state.can_scroll_back().read());
+        assert!(!state.can_scroll_forward().read());
+        assert!(second.has_pending_request());
         assert_eq!(second.take_request(12).unwrap().index, 4);
         second.report(0..0, 0.0, false, false, false);
-        assert_eq!(state.scroll_offset().read(), 12.0);
         scope.dispose_component(second_id);
 
         let (third_id, third) = mount();
@@ -373,8 +385,15 @@ mod tests {
         scope.dispose_component(third_id);
 
         let (_, fourth) = mount();
-        state.scroll_to(0, ScrollAlign::Start, false);
-        assert_eq!(fourth.take_request(12).unwrap().index, 0);
+        state.scroll_to(7, ScrollAlign::Center, true);
+        assert!(fourth.take_initial_restore(12).is_none());
+        assert!(fourth.restoring());
+        let request = fourth.take_request(12).unwrap();
+        assert_eq!(
+            (request.index, request.align, request.animated),
+            (7, ScrollAlign::Center, true)
+        );
+        assert!(!fourth.has_pending_request());
         assert!(fourth.take_request(12).is_none());
         fourth.report(0..4, 0.0, false, false, true);
         assert_eq!(state.visible_range().read(), 0..4);

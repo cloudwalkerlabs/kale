@@ -513,31 +513,40 @@ fn update_scroll(
         animated.set(moves);
         view.scrollToItemAtIndexPath_atScrollPosition_animated(&path, align, request.animated);
         if state.restoring() {
-            // The jump can use estimated frames. Resolve the saved position
-            // against the destination's self-sized frame after layout.
+            // Each correction can bring more self-sizing cells into view.
+            // Recheck the anchor against their measured frames before reporting.
             view.layoutIfNeeded();
-            if !state.active() {
-                return;
+            for _ in 0..3 {
+                if !state.active() {
+                    return;
+                }
+                let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) else {
+                    break;
+                };
+                let (start, _) = axis(attrs.frame());
+                let (_, extent) = axis(view.bounds());
+                let (before, after) = insets();
+                let (minimum, maximum) = limits(extent, before, after);
+                let target = (start - before + f64::from(request.offset)).clamp(minimum, maximum);
+                let mut point = view.contentOffset();
+                let value = if horizontal {
+                    &mut point.x
+                } else {
+                    &mut point.y
+                };
+                if (*value - target).abs() <= 0.25 {
+                    break;
+                }
+                *value = target;
+                view.setContentOffset(point);
+                view.layoutIfNeeded();
             }
-            let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) else {
-                return;
-            };
-            let (start, _) = axis(attrs.frame());
-            let (_, extent) = axis(view.bounds());
-            let (before, after) = insets();
-            let (minimum, maximum) = limits(extent, before, after);
-            let mut point = view.contentOffset();
-            let value = if horizontal {
-                &mut point.x
-            } else {
-                &mut point.y
-            };
-            *value = (start - before + f64::from(request.offset)).clamp(minimum, maximum);
-            view.setContentOffset(point);
-            view.layoutIfNeeded();
         }
     }
 
+    if !state.active() {
+        return;
+    }
     let (origin, extent) = axis(view.bounds());
     let (before, after) = insets();
     let (minimum, maximum) = limits(extent, before, after);
