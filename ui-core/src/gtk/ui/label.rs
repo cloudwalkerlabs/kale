@@ -1,13 +1,13 @@
 use crate::Prop;
 use crate::widgets;
 use crate::widgets::FontWeight;
-use crate::widgets::{Color, NativeView, TextAlignment};
+use crate::widgets::{Color, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment};
 use glib::object::Cast;
 use gtk4::pango;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::WidgetExt;
-use reactive_core::{Signal, SignalExt};
+use reactive_core::Signal;
 
 pub type Label = NativeView<gtk4::Widget, gtk4::Label>;
 
@@ -84,6 +84,18 @@ impl widgets::Label for Label {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind_setup(|view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            ctx.create_effect(move |_, _| {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                view.set_direction(match dir {
+                    LayoutDirection::Ltr => gtk4::TextDirection::Ltr,
+                    LayoutDirection::Rtl => gtk4::TextDirection::Rtl,
+                });
+            });
+        })
         .bind(PROP_TEXT, text)
         .bind_theme_default("color", |view, ctx, theme| {
             bind_label_color(view, ctx, move || theme.read().colors.text_primary);
@@ -121,14 +133,17 @@ impl widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(
-            PROP_XALIGN,
-            alignment.map_value(|a| match a {
-                TextAlignment::Leading => 0.0,
-                TextAlignment::Center => 0.5,
-                TextAlignment::Trailing => 1.0,
-            }),
-        )
+        self.bind_keyed("alignment", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                let (xalign, justify) = match alignment.read() {
+                    TextAlignment::Leading => (0.0, gtk4::Justification::Left),
+                    TextAlignment::Center => (0.5, gtk4::Justification::Center),
+                    TextAlignment::Trailing => (1.0, gtk4::Justification::Right),
+                };
+                view.set_xalign(xalign);
+                view.set_justify(justify);
+            });
+        })
     }
 }
 

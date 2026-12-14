@@ -154,11 +154,23 @@ before adding new structural hosts.
   [DioxusLabs/taffy#1398](https://github.com/DioxusLabs/taffy/pull/1398) ship,
   revisit the leaf `max_size` cap in `FlexTaffyContainer::compute_child_layout`
   and the `Definite` clamp in `compute_clamped_layout`.
-- [ ] **Android `Label` text alignment parity.** Align `TextView` gravity and
-  text alignment for `Leading`, `Center`, and `Trailing` in LTR and RTL so
-  centered captions no longer need an extra wrapper row.
-- [ ] **GTK initial `List` scroll position.** Reproduce and fix the GTK 4
-  initial scroll position so a newly mounted inbox starts at row 0.
+- [x] **Android `Label` text alignment parity.** Resolved `Label::alignment`
+  (and default `Leading` labels) through `LAYOUT_DIRECTION` across all five
+  backends: Android uses `TEXT_ALIGNMENT_GRAVITY` with physical
+  `Gravity.LEFT`/`CENTER_HORIZONTAL`/`RIGHT`, GTK and WinUI set native
+  direction (`set_direction` / `FlowDirection`) directly from
+  `LAYOUT_DIRECTION` (with GTK multiline `Justification`), and AppKit/UIKit
+  resolve to physical `NSTextAlignment`. Removed the extra centering wrapper
+  row in `demos/jmap-client/src/actions.rs`.
+- [x] **GTK initial `List` scroll position.** Reproduced and fixed the GTK 4
+  `ListView` anchor shift in `ui-core/src/gtk/ui/list_view.rs`: prepending or
+  replacing items at index 0 while at the start (or before first layout) now
+  routes a low-priority pin-to-start through `GtkListScroll` so newly mounted
+  inboxes start at row 0 without overriding explicit `ListState` requests.
+- [ ] **Cross-backend `List` start-of-list anchoring parity.** Bring Android
+  (`RecyclerView`) and WinUI (`ViewportModel` after scrolling back to top) up
+  to the documented `List` start-of-list anchoring contract and add
+  cross-backend prepend-at-0 verification tests.
 
 **Wave 2 — Live content bounds and adaptive layout**
 

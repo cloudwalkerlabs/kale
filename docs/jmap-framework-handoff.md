@@ -42,14 +42,14 @@ Goal: Delete the platform-specific sizing and alignment branches in `demos/jmap-
   - JMAP Mail removes its `#[cfg]` row and setup-form sizing branches; one row definition truncates only text at 320 and 370 logical pixels, keeps timestamps and status icons visible, and emits no GTK measurement warnings.
   - Resizing the setup form through 320, 460, and 1180 logical pixels keeps it centered with every field and the primary action reachable.
 
-### 1.2 Android `Label` text alignment parity
+### 1.2 Android `Label` text alignment parity *(Done)*
 
 - **Evidence:** [Native label alignment](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app).
 - **Root cause:** [`ui-core/src/android/ui/label.rs`](../ui-core/src/android/ui/label.rs) calls `setTextAlignment(View.TEXT_ALIGNMENT_*)`, which on Android `TextView` does not center text within its assigned layout bounds unless `setGravity` (or matching gravity + text alignment) is also configured consistently with LTR/RTL.
 - **Proposed change:** Align `TextView` gravity and text alignment for `TextAlignment::Leading`, `Center`, and `Trailing` (using `Gravity.START`, `Gravity.CENTER_HORIZONTAL`, `Gravity.END`), and verify parity on AppKit, UIKit, GTK, and WinUI.
 - **Acceptance:** Render four equal-width action slots with different caption lengths; verify each caption is centered under its icon at 1× and large font scales and in RTL; remove the extra centering row wrapper in `demos/jmap-client/src/actions.rs`.
 
-### 1.3 GTK initial `List` scroll position
+### 1.3 GTK initial `List` scroll position *(Done)*
 
 - **Evidence:** [Packaging and capture checks](../demos/jmap-client/gaps.md#packaging-and-capture-checks) (GTK capture harness had to scroll to row 0 because the initial snapshot showed the end of the inbox).
 - **Proposed change:** Reproduce on a normal GTK 4 launch without the capture harness; determine whether focus, selection, or `ScrolledWindow` adjustment initialization moves the viewport during initial mount or after returning from a reader, and fix in `ui-core/src/gtk/ui/list_view.rs`.

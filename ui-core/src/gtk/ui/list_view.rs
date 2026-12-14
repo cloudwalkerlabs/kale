@@ -164,19 +164,6 @@ fn setup_list<I, L, Comp>(
         drop(unsafe { list_item.steal_data::<ListRow<Widget, I>>(ROW_KEY) });
     });
 
-    ctx.create_effect({
-        let store = store.clone();
-        move |_, previous: Option<Entries<I>>| {
-            let next = ListItems::new(list_data.read());
-            sync_store(
-                &store,
-                previous.unwrap_or_default(),
-                next,
-                comparator.as_ref(),
-            )
-        }
-    });
-
     let list_view = GtkListView::builder()
         .model(&NoSelection::new(Some(store.clone())))
         .factory(&item_factory)
@@ -194,9 +181,37 @@ fn setup_list<I, L, Comp>(
         scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
     }
     scroll.set_child(Some(&list_view));
-    if let (Some(state), Some(rows)) = (state, bound_rows) {
-        attach_scroll(ctx, &scroll, &list_view, &store, state, rows, horizontal);
-    }
+
+    let scroll_controller = attach_scroll(
+        ctx, &scroll, &list_view, &store, state, bound_rows, horizontal,
+    );
+
+    // GTK's ListView anchors its viewport to an existing row across
+    // `items-changed`. When items are inserted at (or replace) index 0 while
+    // the list is still at the start, route a low-priority pin-to-start
+    // through `GtkListScroll` so explicit requests and restores still win.
+    ctx.create_effect({
+        let store = store.clone();
+        let scroll_controller = scroll_controller.clone();
+        move |_, previous: Option<Entries<I>>| {
+            let at_start = scroll_controller.is_at_start();
+            let next = ListItems::new(list_data.read());
+            let (entries, splice) = sync_store(
+                &store,
+                previous.unwrap_or_default(),
+                next,
+                comparator.as_ref(),
+            );
+            if at_start
+                && splice.is_some_and(|splice| splice.position == 0 && splice.added > 0)
+                && store.n_items() > 0
+            {
+                scroll_controller.request_pin_to_start();
+            }
+            entries
+        }
+    });
+
     NativeView::from_parts(
         move |_| scroll,
         |scroll| scroll.upcast(),
@@ -212,11 +227,14 @@ fn setup_list<I, L, Comp>(
 type BoundRows = Rc<RefCell<HashMap<*mut gtk4::ffi::GtkListItem, glib::WeakRef<gtk4::ListItem>>>>;
 
 struct GtkListScroll {
-    state: Rc<ListScroll>,
+    state: Option<Rc<ListScroll>>,
     view: glib::WeakRef<GtkListView>,
     adjustment: gtk4::Adjustment,
-    rows: BoundRows,
+    rows: Option<BoundRows>,
     horizontal: bool,
+    laid_out: Cell<bool>,
+    last_offset: Cell<f64>,
+    pin_to_start: Cell<bool>,
     scheduled: Cell<bool>,
     frame_scheduled: Cell<bool>,
     last_motion: Cell<Option<Instant>>,
@@ -243,10 +261,10 @@ fn attach_scroll(
     scroll: &ScrolledWindow,
     view: &GtkListView,
     store: &gio::ListStore,
-    state: Rc<ListScroll>,
-    rows: BoundRows,
+    state: Option<Rc<ListScroll>>,
+    rows: Option<BoundRows>,
     horizontal: bool,
-) {
+) -> Rc<GtkListScroll> {
     let controller = Rc::new(GtkListScroll {
         state,
         view: view.downgrade(),
@@ -257,6 +275,9 @@ fn attach_scroll(
         },
         rows,
         horizontal,
+        laid_out: Cell::new(false),
+        last_offset: Cell::new(0.0),
+        pin_to_start: Cell::new(false),
         scheduled: Cell::new(false),
         frame_scheduled: Cell::new(false),
         last_motion: Cell::new(None),
@@ -268,9 +289,12 @@ fn attach_scroll(
         let controller = Rc::downgrade(&controller);
         move |_| {
             if let Some(controller) = controller.upgrade() {
-                controller.last_motion.set(Some(Instant::now()));
-                controller.schedule_idle_report();
-                controller.schedule();
+                controller.record_position();
+                if controller.state.is_some() {
+                    controller.last_motion.set(Some(Instant::now()));
+                    controller.schedule_idle_report();
+                    controller.schedule();
+                }
             }
         }
     });
@@ -278,7 +302,10 @@ fn attach_scroll(
         let controller = Rc::downgrade(&controller);
         move |_| {
             if let Some(controller) = controller.upgrade() {
-                controller.schedule();
+                controller.record_position();
+                if controller.state.is_some() || controller.pin_to_start.get() {
+                    controller.schedule();
+                }
             }
         }
     });
@@ -286,14 +313,16 @@ fn attach_scroll(
         let controller = Rc::downgrade(&controller);
         move |_| {
             if let Some(controller) = controller.upgrade() {
-                controller.schedule_after_layout();
+                controller.on_map();
             }
         }
     });
     store.connect_items_changed({
         let controller = Rc::downgrade(&controller);
         move |_, _, _, _| {
-            if let Some(controller) = controller.upgrade() {
+            if let Some(controller) = controller.upgrade()
+                && (controller.state.is_some() || controller.pin_to_start.get())
+            {
                 controller.schedule_after_layout();
             }
         }
@@ -352,10 +381,14 @@ fn attach_scroll(
             EventType::ButtonPress | EventType::TouchBegin
         )
     });
-    ctx.create_effect(move |_, _: Option<()>| {
-        controller.state.watch();
-        controller.schedule();
-    });
+    if let Some(state) = controller.state.clone() {
+        let controller = controller.clone();
+        ctx.create_effect(move |_, _: Option<()>| {
+            state.watch();
+            controller.schedule();
+        });
+    }
+    controller
 }
 
 fn cancel_scroll_on_input(
@@ -378,7 +411,71 @@ fn cancel_scroll_on_input(
 }
 
 impl GtkListScroll {
+    fn record_position(&self) {
+        if let Some(view) = self.view.upgrade()
+            && view.is_mapped()
+            && self.adjustment.page_size() > 0.0
+        {
+            self.laid_out.set(true);
+            self.last_offset
+                .set((self.adjustment.value() - self.adjustment.lower()).max(0.0));
+        }
+    }
+
+    fn is_at_start(&self) -> bool {
+        if !self.laid_out.get() {
+            return true;
+        }
+        if let Some(view) = self.view.upgrade()
+            && view.is_mapped()
+            && self.adjustment.page_size() > 0.0
+        {
+            return self.adjustment.value() <= self.adjustment.lower() + 0.5;
+        }
+        self.last_offset.get() <= 0.5
+    }
+
+    fn has_higher_priority_scroll(&self) -> bool {
+        self.animation.get().is_some()
+            || self.align_after_layout.get().is_some()
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.has_pending_request())
+    }
+
+    fn request_pin_to_start(self: &Rc<Self>) {
+        if self.has_higher_priority_scroll() {
+            return;
+        }
+        if let Some(view) = self.view.upgrade().filter(|view| view.is_mapped()) {
+            // Apply synchronously before GDK's frame-clock layout/paint
+            // (GDK_PRIORITY_REDRAW = 120) runs ahead of default idles (200),
+            // avoiding a one-frame flash of the old anchor row.
+            self.pin_to_start.set(false);
+            view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
+            if self.state.is_some() {
+                self.schedule_after_layout();
+            }
+        } else {
+            self.pin_to_start.set(true);
+        }
+    }
+
+    fn on_map(self: &Rc<Self>) {
+        if self.pin_to_start.get()
+            && !self.has_higher_priority_scroll()
+            && let Some(view) = self.view.upgrade()
+            && view.model().is_some_and(|model| model.n_items() > 0)
+        {
+            self.pin_to_start.set(false);
+            view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
+        }
+        self.schedule_after_layout();
+    }
+
     fn interrupt(self: &Rc<Self>) {
+        self.pin_to_start.set(false);
         let animation = self.animation.take();
         let alignment = self.align_after_layout.take();
         if animation.is_some() || alignment.is_some() {
@@ -439,8 +536,10 @@ impl GtkListScroll {
     }
 
     fn row_bounds(&self, view: &GtkListView) -> Vec<(usize, f64, f64)> {
-        self.rows
-            .borrow()
+        let Some(rows) = &self.rows else {
+            return Vec::new();
+        };
+        rows.borrow()
             .values()
             .filter_map(|weak| {
                 let item = weak.upgrade()?;
@@ -473,17 +572,17 @@ impl GtkListScroll {
     }
 
     fn update(self: &Rc<Self>) {
-        let Some(view) = self
-            .view
-            .upgrade()
-            .filter(|view| view.is_mapped() && self.state.active())
-        else {
+        let Some(view) = self.view.upgrade().filter(|view| view.is_mapped()) else {
             return;
         };
+        if self.state.as_ref().is_some_and(|state| !state.active()) {
+            return;
+        }
         let page = self.adjustment.page_size();
         if page <= 0.0 {
             return;
         }
+        self.record_position();
         let count = view.model().map_or(0, |model| model.n_items() as usize);
         let value = self.adjustment.value();
         let minimum = self.adjustment.lower();
@@ -498,7 +597,12 @@ impl GtkListScroll {
                 })
         };
 
-        if let Some(request) = self.state.take_request(count) {
+        if let Some(request) = self
+            .state
+            .as_ref()
+            .and_then(|state| state.take_request(count))
+        {
+            self.pin_to_start.set(false);
             self.align_after_layout.set(None);
             self.animation.set(None);
             match (request.animated, target(request)) {
@@ -518,32 +622,41 @@ impl GtkListScroll {
                     self.schedule_after_layout();
                 }
             }
-        } else if let Some(animation) = self.animation.get().filter(|_| !self.frame_scheduled.get())
-        {
-            let progress = animation.start.elapsed().as_secs_f64() / ANIMATION_TIME.as_secs_f64();
-            if progress >= 1.0 {
-                self.animation.set(None);
-                self.adjustment.set_value(animation.to);
-                if let Some(mut request) = animation.resolve.filter(|_| count > 0) {
-                    request.index = request.index.min(count - 1);
-                    self.scroll_to_index(&view, request);
+        } else if let Some(animation) = self.animation.get() {
+            if !self.frame_scheduled.get() {
+                let progress =
+                    animation.start.elapsed().as_secs_f64() / ANIMATION_TIME.as_secs_f64();
+                if progress >= 1.0 {
+                    self.animation.set(None);
+                    self.adjustment.set_value(animation.to);
+                    if let Some(mut request) = animation.resolve.filter(|_| count > 0) {
+                        request.index = request.index.min(count - 1);
+                        self.scroll_to_index(&view, request);
+                        self.schedule_after_layout();
+                    }
+                } else {
+                    let eased = 1.0 - (1.0 - progress).powi(3);
+                    self.adjustment
+                        .set_value(animation.from + (animation.to - animation.from) * eased);
                     self.schedule_after_layout();
                 }
-            } else {
-                let eased = 1.0 - (1.0 - progress).powi(3);
-                self.adjustment
-                    .set_value(animation.from + (animation.to - animation.from) * eased);
-                self.schedule_after_layout();
             }
-        } else if !self.frame_scheduled.get() {
-            if let Some(mut request) = self.align_after_layout.take().filter(|_| count > 0) {
+        } else if self.align_after_layout.get().is_some() {
+            if !self.frame_scheduled.get()
+                && let Some(mut request) = self.align_after_layout.take().filter(|_| count > 0)
+            {
                 request.index = request.index.min(count - 1);
                 if let Some(to) = target(request) {
                     self.adjustment.set_value(to);
                 }
             }
+        } else if self.pin_to_start.replace(false) && count > 0 {
+            view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
         }
 
+        let Some(state) = &self.state else {
+            return;
+        };
         // Adjustment or row positions may have changed during the scroll.
         let leading = self.adjustment.value();
         let mut visible = VisibleRows::default();
@@ -555,7 +668,7 @@ impl GtkListScroll {
             .last_motion
             .get()
             .is_some_and(|time| time.elapsed() < SCROLL_IDLE);
-        self.state.report(
+        state.report(
             range,
             offset,
             moving || self.animation.get().is_some(),
@@ -606,14 +719,23 @@ impl<I: 'static> Default for Entries<I> {
     }
 }
 
+/// The slice of the store replaced by [`sync_store`], if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StoreSplice {
+    position: usize,
+    removed: usize,
+    added: usize,
+}
+
 /// Brings the store from `previous` to `next`, reusing the objects of items
-/// that stayed, and splices only the range that differs.
+/// that stayed, and splices only the range that differs. Returns the new
+/// entries and the spliced range, if the store changed.
 fn sync_store<I, Comp>(
     store: &gio::ListStore,
     previous: Entries<I>,
     next: ListItems<I>,
     comparator: &Comp,
-) -> Entries<I>
+) -> (Entries<I>, Option<StoreSplice>)
 where
     I: Clone + 'static,
     Comp: ListComparator<I>,
@@ -655,14 +777,24 @@ where
 
     let removed = previous.objects.len() - prefix - suffix;
     let added = &objects[prefix..objects.len() - suffix];
-    if removed > 0 || !added.is_empty() {
+    let splice = if removed > 0 || !added.is_empty() {
         store.splice(prefix as u32, removed as u32, added);
-    }
+        Some(StoreSplice {
+            position: prefix,
+            removed,
+            added: added.len(),
+        })
+    } else {
+        None
+    };
 
-    Entries {
-        items: next,
-        objects,
-    }
+    (
+        Entries {
+            items: next,
+            objects,
+        },
+        splice,
+    )
 }
 
 /// GTK does not rebind a row whose object stays: hand the bound row its new
@@ -679,5 +811,103 @@ where
     };
     if let Some(row) = unsafe { list_item.data::<ListRow<Widget, I>>(ROW_KEY) } {
         unsafe { row.as_ref() }.set_item(item, comparator);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct EqComparator;
+    impl ListComparator<usize> for EqComparator {
+        fn is_same_item(&self, a: &usize, b: &usize) -> bool {
+            a == b
+        }
+        fn are_content_the_same(&self, a: &usize, b: &usize) -> bool {
+            a == b
+        }
+    }
+
+    #[test]
+    fn sync_store_reports_splice_ranges() {
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let comparator = EqComparator;
+
+        // Initial trailing item (e.g. a "Load more" footer) inserts at index 0.
+        let (entries, splice) = sync_store(
+            &store,
+            Entries::default(),
+            ListItems::new(vec![99usize]),
+            &comparator,
+        );
+        assert_eq!(
+            splice,
+            Some(StoreSplice {
+                position: 0,
+                removed: 0,
+                added: 1,
+            })
+        );
+        assert_eq!(store.n_items(), 1);
+
+        // Prepending inbox items ahead of the footer inserts at index 0.
+        let (entries, splice) = sync_store(
+            &store,
+            entries,
+            ListItems::new(vec![0, 1, 2, 99]),
+            &comparator,
+        );
+        assert_eq!(
+            splice,
+            Some(StoreSplice {
+                position: 0,
+                removed: 0,
+                added: 3,
+            })
+        );
+        assert_eq!(store.n_items(), 4);
+
+        // Replacing row 0 splices at index 0 with both removed and added items.
+        let (entries, splice) = sync_store(
+            &store,
+            entries,
+            ListItems::new(vec![10, 1, 2, 99]),
+            &comparator,
+        );
+        assert_eq!(
+            splice,
+            Some(StoreSplice {
+                position: 0,
+                removed: 1,
+                added: 1,
+            })
+        );
+        assert_eq!(store.n_items(), 4);
+
+        // Appending more items after index 0 splices at a non-zero position.
+        let (entries, splice) = sync_store(
+            &store,
+            entries,
+            ListItems::new(vec![10, 1, 2, 3, 4, 99]),
+            &comparator,
+        );
+        assert_eq!(
+            splice,
+            Some(StoreSplice {
+                position: 3,
+                removed: 0,
+                added: 2,
+            })
+        );
+        assert_eq!(store.n_items(), 6);
+
+        // No-op diff produces no splice.
+        let (_entries, splice) = sync_store(
+            &store,
+            entries,
+            ListItems::new(vec![10, 1, 2, 3, 4, 99]),
+            &comparator,
+        );
+        assert_eq!(splice, None);
     }
 }

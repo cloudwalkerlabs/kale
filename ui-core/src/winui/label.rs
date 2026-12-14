@@ -1,10 +1,12 @@
 use crate::Prop;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
-use crate::widgets::{self, NativeView, TextAlignment};
+use crate::widgets::{self, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment};
 use naui_winui3::Microsoft::UI::Xaml::Controls::TextBlock;
-use naui_winui3::Microsoft::UI::Xaml::{TextAlignment as XamlTextAlignment, TextWrapping};
-use reactive_core::{Signal, SignalExt};
+use naui_winui3::Microsoft::UI::Xaml::{
+    FlowDirection, TextAlignment as XamlTextAlignment, TextWrapping,
+};
+use reactive_core::Signal;
 
 pub type Label = NativeView<super::NativeViewHandle, TextBlock>;
 
@@ -62,6 +64,19 @@ impl widgets::Label for Label {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind_setup(|view, ctx| {
+            let direction = ctx.use_context(&LAYOUT_DIRECTION);
+            ctx.create_effect(move |_, _| {
+                let dir = direction
+                    .as_ref()
+                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                let flow = match dir {
+                    LayoutDirection::Ltr => FlowDirection::LeftToRight,
+                    LayoutDirection::Rtl => FlowDirection::RightToLeft,
+                };
+                super::ignore_error(view.SetFlowDirection(flow));
+            });
+        })
         .bind(PROP_TEXT, text)
         .bind_theme_default("color", |view, ctx, theme| {
             PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
@@ -99,14 +114,16 @@ impl widgets::Label for Label {
     }
 
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind(
-            PROP_ALIGNMENT,
-            alignment.map_value(|alignment| match alignment {
-                TextAlignment::Leading => XamlTextAlignment::Left,
-                TextAlignment::Center => XamlTextAlignment::Center,
-                TextAlignment::Trailing => XamlTextAlignment::Right,
-            }),
-        )
+        self.bind_keyed("alignment", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                let mapped = match alignment.read() {
+                    TextAlignment::Leading => XamlTextAlignment::Left,
+                    TextAlignment::Center => XamlTextAlignment::Center,
+                    TextAlignment::Trailing => XamlTextAlignment::Right,
+                };
+                PROP_ALIGNMENT.call(&view, mapped);
+            });
+        })
     }
 }
 
