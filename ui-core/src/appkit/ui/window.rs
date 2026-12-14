@@ -1,14 +1,16 @@
 use crate::apple_view_props;
 use crate::widgets::{
-    COLOR_SCHEME, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
-    NativeViewRegistry,
+    COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonModifiers, CommonWindow, ContentBounds,
+    EdgeInsets, Modifier, NativeView, NativeViewRegistry,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use reactive_core::{Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal};
+use reactive_core::{
+    BoxedComponent, Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal,
+};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -84,6 +86,8 @@ struct WindowViewRegistry {
 struct MountState {
     content: RefCell<Option<(Retained<NSView>, EdgeInsets)>>,
     scheme: OnceCell<StoredSignal<ColorScheme>>,
+    content_bounds: OnceCell<StoredSignal<ContentBounds>>,
+    pending_bounds: Cell<Option<ContentBounds>>,
 }
 
 define_class!(
@@ -112,6 +116,16 @@ define_class!(
         fn set_frame_size(&self, size: NSSize) {
             unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
             self.setNeedsLayout(true);
+            self.schedule_bounds(size);
+        }
+
+        #[unsafe(method(publishContentBounds:))]
+        fn publish_content_bounds(&self, _: Option<&AnyObject>) {
+            if let Some(bounds) = self.ivars().pending_bounds.take()
+                && let Some(signal) = self.ivars().content_bounds.get()
+            {
+                signal.update_if_changes(bounds);
+            }
         }
     }
 );
@@ -120,6 +134,45 @@ impl MountHost {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MountState::default());
         unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    fn schedule_bounds(&self, size: NSSize) {
+        let bounds = ContentBounds::sanitized(size.width as f32, size.height as f32);
+        if bounds.width > 0.0
+            && bounds.height > 0.0
+            && self.ivars().pending_bounds.replace(Some(bounds)).is_none()
+        {
+            // AppKit can continue laying out a collection across frames of a
+            // live resize. Publish in the default run-loop mode so structural
+            // breakpoint switches cannot replace it during mouse tracking.
+            // SAFETY: `publishContentBounds:` takes one optional object argument.
+            unsafe {
+                NSRunLoop::currentRunLoop().performSelector_target_argument_order_modes(
+                    sel!(publishContentBounds:),
+                    self.as_ref(),
+                    None,
+                    0,
+                    &NSArray::from_slice(&[NSDefaultRunLoopMode]),
+                );
+            }
+        }
+    }
+
+    fn provide_content_bounds(host: &Retained<Self>, ctx: &SetupContext, initial: ContentBounds) {
+        let signal = ctx.provide_context(&CONTENT_BOUNDS, initial);
+        let _ = host.ivars().content_bounds.set(signal);
+        let host = host.clone();
+        ctx.on_cleanup(move || {
+            host.ivars().pending_bounds.set(None);
+            // SAFETY: Cancels the same selector queued on the main run loop.
+            unsafe {
+                NSRunLoop::currentRunLoop().cancelPerformSelector_target_argument(
+                    sel!(publishContentBounds:),
+                    host.as_ref(),
+                    None,
+                );
+            }
+        });
     }
 
     fn set_content(&self, content: Option<(Retained<NSView>, EdgeInsets)>) {
@@ -188,6 +241,12 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             crate::appkit::appearance::color_scheme(&host.effectiveAppearance()),
         );
         let _ = host.ivars().scheme.set(scheme);
+        let initial_size = host.bounds().size;
+        MountHost::provide_content_bounds(
+            &host,
+            ctx,
+            ContentBounds::sanitized(initial_size.width as f32, initial_size.height as f32),
+        );
         let current_view = ctx.create_signal(None);
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,
@@ -207,6 +266,45 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             }));
         });
     })
+}
+
+/// Mounts a navigation screen or tab page in its own AppKit viewport so
+/// [`CONTENT_BOUNDS`] reflects the page's actual frame.
+pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
+    NativeView::from_parts(
+        |_| {
+            let mtm = MainThreadMarker::new().expect("must run on the main thread");
+            let host = MountHost::new(mtm, NSRect::ZERO);
+            host.setAutoresizesSubviews(false);
+            host
+        },
+        |host: Retained<MountHost>| host.into_super(),
+        |_, _| {},
+        Modifier::default(),
+        &super::VIEW_REGISTRY_KEY,
+    )
+    .bind_setup(move |host, ctx| {
+        let inherited = ctx
+            .use_context(&CONTENT_BOUNDS)
+            .map(|signal| signal.read())
+            .unwrap_or_default();
+        MountHost::provide_content_bounds(&host, ctx, inherited);
+        let current_view = ctx.create_signal(None);
+        ctx.set_static_context(
+            &super::VIEW_REGISTRY_KEY,
+            Rc::new(WindowViewRegistry {
+                current_view: current_view.clone(),
+            }) as Rc<dyn NativeViewRegistry<_>>,
+        );
+        ctx.boxed_child(content);
+        ctx.create_effect(move |_, _| {
+            host.set_content(current_view.read().map(|(view, modifier)| {
+                let padding = modifier.get_paddings().read().unwrap_or_default();
+                (view, padding)
+            }));
+        });
+    })
+    .setup_in_component(ctx);
 }
 
 impl NativeViewRegistry<Retained<NSView>> for WindowViewRegistry {
@@ -272,6 +370,15 @@ impl Component for Window {
             move || window.effectiveAppearance()
         });
 
+        let host = MountHost::new(mtm, rect);
+        host.setAutoresizesSubviews(false);
+        window.setContentView(Some(&host));
+        MountHost::provide_content_bounds(
+            &host,
+            ctx,
+            ContentBounds::sanitized(initial_width, initial_height),
+        );
+
         let current_view = ctx.create_signal(None);
         let registry = WindowViewRegistry {
             current_view: current_view.clone(),
@@ -285,19 +392,12 @@ impl Component for Window {
         ctx.boxed_child(child);
 
         {
-            let window = window.clone();
+            let host = host.clone();
             ctx.create_effect(move |_, _| {
-                let current_view = current_view.read();
-                let Some((current_view, modifier)) = current_view else {
-                    window.setContentView(None);
-                    return;
-                };
-
-                apply_content_view(
-                    &window,
-                    &current_view,
-                    modifier.get_paddings().read().unwrap_or_default(),
-                );
+                host.set_content(current_view.read().map(|(view, modifier)| {
+                    let padding = modifier.get_paddings().read().unwrap_or_default();
+                    (view, padding)
+                }));
             });
         }
 
@@ -334,39 +434,4 @@ fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
     });
     let _timer =
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.6, false, &block) };
-}
-
-fn apply_content_view(window: &NSWindow, view: &NSView, paddings: EdgeInsets) {
-    window.setContentView(Some(view));
-    let Some(content_layout_guide) = window
-        .contentLayoutGuide()
-        .and_then(|guide| guide.downcast::<NSLayoutGuide>().ok())
-    else {
-        return;
-    };
-
-    view.setTranslatesAutoresizingMaskIntoConstraints(false);
-
-    let leading = view
-        .leadingAnchor()
-        .constraintEqualToAnchor(&content_layout_guide.leadingAnchor());
-    leading.setConstant(paddings.left as f64);
-
-    let trailing = view
-        .trailingAnchor()
-        .constraintEqualToAnchor(&content_layout_guide.trailingAnchor());
-    trailing.setConstant(-(paddings.right as f64));
-
-    let top = view
-        .topAnchor()
-        .constraintEqualToAnchor(&content_layout_guide.topAnchor());
-    top.setConstant(paddings.top as f64);
-
-    let bottom = view
-        .bottomAnchor()
-        .constraintEqualToAnchor(&content_layout_guide.bottomAnchor());
-    bottom.setConstant(-(paddings.bottom as f64));
-
-    let constraints = NSArray::from_retained_slice(&[leading, trailing, top, bottom]);
-    NSLayoutConstraint::activateConstraints(&constraints);
 }

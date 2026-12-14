@@ -61,7 +61,7 @@ Goal: Delete the platform-specific sizing and alignment branches in `demos/jmap-
 
 Goal: Delete `demos/jmap-client/src/viewport.rs` and bring adaptive multi-pane layout to all five backends.
 
-### 2.1 Shared `CONTENT_BOUNDS` reactive context signal
+### 2.1 Shared `CONTENT_BOUNDS` reactive context signal *(Done)*
 
 - **Evidence:** [Adaptive list and detail layout](../demos/jmap-client/gaps.md#adaptive-list-and-detail-layout) and [AppKit online window resize](../demos/jmap-client/gaps.md#demo-implementation-and-validation-notes).
 - **Proposed API:**

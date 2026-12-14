@@ -13,7 +13,7 @@ impl NavigationPlatform for super::platform::Gtk {
                     ctx,
                     navigation,
                     |ctx, content| {
-                        ctx.boxed_child(content);
+                        super::window::mount_page(ctx, content);
                     },
                     {
                         let stack = stack.clone();

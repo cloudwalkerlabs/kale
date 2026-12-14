@@ -12,7 +12,6 @@ mod fixtures;
 mod jmap;
 mod mail;
 mod panes;
-mod viewport;
 
 include!(concat!(env!("OUT_DIR"), "/resources.rs"));
 
@@ -62,7 +61,7 @@ fn setup_view(ctx: &mut SetupContext) {
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
     app.mail.dialogs.mount(ctx, app.mail.clone());
-    let wide = ctx.create_signal(false);
+    let bounds = ctx.use_context(&CONTENT_BOUNDS);
     ctx.child(
         column(0)
             .surface_style(
@@ -72,16 +71,14 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
                 }
                 .into_signal(),
             )
-            .with_child({
-                let wide = wide.clone();
-                move |_| {
-                    viewport::probe(move |width| wide.update_if_changes(width >= WIDE_WIDTH as f32))
-                }
-            })
             .with_child(move |layout| {
                 let fill = fill(&layout);
                 Show::new(
-                    move || wide.read(),
+                    move || {
+                        bounds
+                            .as_ref()
+                            .is_some_and(|bounds| bounds.read().width >= WIDE_WIDTH as f32)
+                    },
                     {
                         let app = app.clone();
                         let fill = fill.clone();

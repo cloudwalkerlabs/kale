@@ -174,10 +174,15 @@ before adding new structural hosts.
 
 **Wave 2 — Live content bounds and adaptive layout**
 
-- [ ] **Shared `CONTENT_BOUNDS` context signal.** Expose live, safe-area-adjusted
-  content bounds from `Window`, `NavigationStack`, and `TabView` hosts on all
-  five backends and `MockPlatform`, published outside native layout passes
-  (preserving AppKit live-resize safety). Delete the app-local viewport probes.
+- [x] **Shared `CONTENT_BOUNDS` context signal.** Exposed `ContentBounds` and
+  `CONTENT_BOUNDS` from `Window`, `NavigationStack`, and `TabView` hosts across
+  AppKit (`MountHost` + `NSDefaultRunLoopMode`), UIKit (`RootView` + safe-area
+  bounds), Android (`ReactiveWindowLayout` + `View.post`), GTK
+  (`ReactiveViewportHost` + `glib::idle_add_local_once`), WinUI (`Border` +
+  `SizeChanged` + `DispatcherQueue::TryEnqueue`), and `MockPlatform`
+  (`TestHarness::set_content_bounds`). Deleted `demos/jmap-client/src/viewport.rs`
+  and its macOS `objc2` dependencies so desktop, tablet, and mobile backends
+  share the same adaptive layout branch.
 - [ ] **`ListState` scroll restoration across layout remounts.** Preserve the
   first visible item and offset when a `List` remounts across a compact/wide
   breakpoint.

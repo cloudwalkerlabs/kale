@@ -13,7 +13,7 @@ impl TabPlatform for super::platform::Gtk {
                     ctx,
                     tabs,
                     |ctx, content| {
-                        ctx.boxed_child(content);
+                        super::window::mount_page(ctx, content);
                     },
                     |title, view| {
                         notebook.append_page(&view, Some(&gtk4::Label::new(Some(&title))));

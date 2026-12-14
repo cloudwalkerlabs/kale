@@ -158,6 +158,12 @@ impl App {
     pub fn start(&self, ctx: &SetupContext) {
         if self.directory.read().is_none() {
             self.directory.update(Some(config::directory(ctx)));
+            #[cfg(debug_assertions)]
+            if std::env::var_os("REACTIVE_JMAP_SAMPLE").is_some() {
+                self.mail.open_sample();
+                self.screen.update_if_changes(Screen::Mail);
+                return;
+            }
             self.restore();
         }
     }

@@ -1,15 +1,20 @@
 use crate::Prop;
 use crate::widgets::{
-    AppLifecycle, COLOR_SCHEME, ColorScheme, CommonWindow, Modifier, NativeViewRegistry,
+    AppLifecycle, COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds, Modifier,
+    NativeView, NativeViewRegistry,
 };
 use naui_winui3::IWindowNative;
+use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Border;
 use naui_winui3::Microsoft::UI::Xaml::Media::Brush;
 use naui_winui3::Microsoft::UI::Xaml::{
-    Application, ApplicationTheme, ElementTheme, FrameworkElement, Window as XamlWindow,
+    Application, ApplicationTheme, ElementTheme, FrameworkElement, SizeChangedEventHandler,
+    Window as XamlWindow,
 };
-use reactive_core::{Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal};
+use reactive_core::{
+    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -145,11 +150,106 @@ fn page_background_brush() -> Option<Brush> {
     value.cast::<Brush>().ok()
 }
 
+struct BoundsWatch {
+    signal: StoredSignal<ContentBounds>,
+    pending: Cell<Option<ContentBounds>>,
+}
+
 thread_local! {
     static THEME_WATCHES: RefCell<HashMap<usize, StoredSignal<ColorScheme>>> = RefCell::new(HashMap::new());
     static NEXT_THEME_WATCH: Cell<usize> = const { Cell::new(0) };
+    static BOUNDS_WATCHES: RefCell<HashMap<usize, Rc<BoundsWatch>>> = RefCell::new(HashMap::new());
+    static NEXT_BOUNDS_WATCH: Cell<usize> = const { Cell::new(0) };
     static CLOSE_HANDLERS: RefCell<HashMap<usize, Rc<dyn Fn() -> bool>>> = RefCell::new(HashMap::new());
     static NEXT_CLOSE_HANDLER: Cell<usize> = const { Cell::new(0) };
+}
+
+fn watch_content_bounds(ctx: &SetupContext, view: &Border, initial: ContentBounds) {
+    let element = view
+        .cast::<FrameworkElement>()
+        .expect("border is a framework element");
+    let signal = ctx.provide_context(&CONTENT_BOUNDS, initial);
+    let id = NEXT_BOUNDS_WATCH.with(|next| next.replace(next.get() + 1));
+    BOUNDS_WATCHES.with(|watches| {
+        watches.borrow_mut().insert(
+            id,
+            Rc::new(BoundsWatch {
+                signal,
+                pending: Cell::new(None),
+            }),
+        );
+    });
+    let token = element.SizeChanged(&SizeChangedEventHandler::new(move |_, args| {
+        let Some(args) = args.as_ref() else {
+            return Ok(());
+        };
+        let Ok(size) = args.NewSize() else {
+            return Ok(());
+        };
+        let bounds = ContentBounds::sanitized(size.Width, size.Height);
+        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return Ok(());
+        }
+        let should_schedule = BOUNDS_WATCHES.with(|watches| {
+            watches
+                .borrow()
+                .get(&id)
+                .is_some_and(|watch| watch.pending.replace(Some(bounds)).is_none())
+        });
+        if should_schedule && let Ok(dispatcher) = DispatcherQueue::GetForCurrentThread() {
+            let handler = DispatcherQueueHandler::new(move || {
+                let pending = BOUNDS_WATCHES.with(|watches| {
+                    watches
+                        .borrow()
+                        .get(&id)
+                        .and_then(|watch| watch.pending.take().map(|b| (watch.signal.clone(), b)))
+                });
+                if let Some((signal, bounds)) = pending {
+                    signal.update_if_changes(bounds);
+                }
+                Ok(())
+            });
+            if dispatcher.TryEnqueue(&handler).is_err() {
+                BOUNDS_WATCHES.with(|watches| {
+                    if let Some(watch) = watches.borrow().get(&id) {
+                        watch.pending.set(None);
+                    }
+                });
+            }
+        }
+        Ok(())
+    }));
+    ctx.on_cleanup(move || {
+        if let Ok(token) = token {
+            super::ignore_error(element.RemoveSizeChanged(token));
+        }
+        BOUNDS_WATCHES.with(|watches| watches.borrow_mut().remove(&id));
+    });
+}
+
+/// Mounts a navigation screen or tab page in its own WinUI `Border` host so
+/// [`CONTENT_BOUNDS`] reflects the page's actual size.
+pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
+    NativeView::from_parts(
+        |_| Border::new().expect("failed to create WinUI page Border"),
+        |border: Border| super::to_element(&border),
+        |_, _| {},
+        Modifier::default(),
+        &super::VIEW_REGISTRY_KEY,
+    )
+    .bind_setup(move |border, ctx| {
+        let inherited = ctx
+            .use_context(&CONTENT_BOUNDS)
+            .map(|signal| signal.read())
+            .unwrap_or_default();
+        watch_content_bounds(ctx, &border, inherited);
+        ctx.set_static_context(
+            &super::VIEW_REGISTRY_KEY,
+            Rc::new(WindowViewRegistry(border)) as Rc<dyn NativeViewRegistry<_>>,
+        );
+        ctx.boxed_child(content);
+    })
+    .setup_in_component(ctx);
 }
 
 fn color_scheme(view: &FrameworkElement) -> ColorScheme {
@@ -289,6 +389,7 @@ impl Component for Window {
         ctx.provide_context(&crate::widgets::LOCALE, locale);
         ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         watch_color_scheme(ctx, &root);
+        watch_content_bounds(ctx, &root, ContentBounds::sanitized(width, height));
 
         ctx.create_effect({
             let window = window.clone();

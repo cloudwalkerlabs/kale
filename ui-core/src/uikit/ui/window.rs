@@ -3,14 +3,17 @@
 //! The initial size is ignored: the window always fills the scene.
 
 use crate::widgets::{
-    COLOR_SCHEME, CONTENT_INSETS, ColorScheme, CommonModifiers, CommonWindow, EdgeInsets, Modifier,
-    NativeView, NativeViewRegistry, WINDOW_INSETS, WindowInsets,
+    COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, ColorScheme, CommonModifiers, CommonWindow,
+    ContentBounds, EdgeInsets, Modifier, NativeView, NativeViewRegistry, WINDOW_INSETS,
+    WindowInsets,
 };
 use objc2::rc::{Retained, Weak};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::runtime::AnyObject;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSLocale, NSNotification, NSNotificationCenter, NSObjectProtocol, NSString, NSValue,
+    NSArray, NSDefaultRunLoopMode, NSLocale, NSNotification, NSNotificationCenter,
+    NSObjectProtocol, NSRunLoop, NSString, NSValue,
 };
 use objc2_ui_kit::{
     UIApplication, UIColor, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
@@ -33,6 +36,8 @@ struct RootState {
     scheme: OnceCell<StoredSignal<ColorScheme>>,
     window_insets: OnceCell<StoredSignal<WindowInsets>>,
     content_insets: OnceCell<StoredSignal<WindowInsets>>,
+    content_bounds: OnceCell<StoredSignal<ContentBounds>>,
+    pending_bounds: Cell<Option<ContentBounds>>,
     keyboard_frame: Cell<Option<CGRect>>,
     edge_to_edge: bool,
 }
@@ -56,6 +61,16 @@ define_class!(
             }
             self.update_insets();
             self.layout_content();
+            self.schedule_content_bounds();
+        }
+
+        #[unsafe(method(publishContentBounds:))]
+        fn publish_content_bounds(&self, _: Option<&AnyObject>) {
+            if let Some(bounds) = self.ivars().pending_bounds.take()
+                && let Some(signal) = self.ivars().content_bounds.get()
+            {
+                signal.update_if_changes(bounds);
+            }
         }
 
         #[unsafe(method(traitCollectionDidChange:))]
@@ -107,6 +122,59 @@ impl RootView {
             .content_insets
             .set(ctx.provide_context(&CONTENT_INSETS, WindowInsets::default()));
         self.update_insets();
+    }
+
+    fn current_content_bounds(&self) -> ContentBounds {
+        let bounds = self.bounds();
+        let safe = self.safeAreaInsets();
+        let safe_inset = |value| {
+            if self.ivars().edge_to_edge {
+                0.0
+            } else {
+                value
+            }
+        };
+        let width = (bounds.size.width - safe_inset(safe.left) - safe_inset(safe.right)).max(0.0);
+        let height = (bounds.size.height - safe_inset(safe.top) - safe_inset(safe.bottom)).max(0.0);
+        ContentBounds::sanitized(width as f32, height as f32)
+    }
+
+    fn schedule_content_bounds(&self) {
+        let bounds = self.current_content_bounds();
+        if bounds.width > 0.0
+            && bounds.height > 0.0
+            && self.ivars().pending_bounds.replace(Some(bounds)).is_none()
+        {
+            // Publish outside layoutSubviews so subscribers switching layout
+            // branches never mutate UIKit's view hierarchy mid-layout.
+            // SAFETY: `publishContentBounds:` takes one optional object argument.
+            unsafe {
+                NSRunLoop::currentRunLoop().performSelector_target_argument_order_modes(
+                    sel!(publishContentBounds:),
+                    self.as_ref(),
+                    None,
+                    0,
+                    &NSArray::from_slice(&[NSDefaultRunLoopMode]),
+                );
+            }
+        }
+    }
+
+    fn provide_content_bounds(host: &Retained<Self>, ctx: &SetupContext, initial: ContentBounds) {
+        let signal = ctx.provide_context(&CONTENT_BOUNDS, initial);
+        let _ = host.ivars().content_bounds.set(signal);
+        let host = host.clone();
+        ctx.on_cleanup(move || {
+            host.ivars().pending_bounds.set(None);
+            // SAFETY: Cancels the same selector queued on the main run loop.
+            unsafe {
+                NSRunLoop::currentRunLoop().cancelPerformSelector_target_argument(
+                    sel!(publishContentBounds:),
+                    host.as_ref(),
+                    None,
+                );
+            }
+        });
     }
 
     fn provide_window_insets(&self, ctx: &SetupContext) {
@@ -285,6 +353,7 @@ pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> Mou
         });
         host.provide_scheme(ctx);
         host.provide_window_insets(ctx);
+        RootView::provide_content_bounds(&host, ctx, host.current_content_bounds());
         let current_view = install_registry(ctx);
         setup(ctx);
         bind_root_view(ctx, host, current_view);
@@ -305,6 +374,11 @@ pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: Bo
     )
     .bind_setup(move |host, ctx| {
         host.provide_content_insets(ctx);
+        let inherited = ctx
+            .use_context(&CONTENT_BOUNDS)
+            .map(|signal| signal.read())
+            .unwrap_or_default();
+        RootView::provide_content_bounds(&host, ctx, inherited);
         if let Some(keyboard) = ctx.use_context(&KEYBOARD_FRAME) {
             let host = host.clone();
             ctx.create_effect(move |_, _| {
@@ -382,6 +456,12 @@ impl Component for Window {
 
         root_view.provide_scheme(ctx);
         root_view.provide_window_insets(ctx);
+        let initial_size = window.bounds().size;
+        RootView::provide_content_bounds(
+            &root_view,
+            ctx,
+            ContentBounds::sanitized(initial_size.width as f32, initial_size.height as f32),
+        );
         let current_view = install_registry(ctx);
         ctx.boxed_child(child);
         bind_root_view(ctx, root_view, current_view);

@@ -40,7 +40,7 @@ impl TabPlatform for super::platform::AppKit {
                     ctx,
                     tabs,
                     |ctx, content| {
-                        ctx.boxed_child(content);
+                        super::window::mount_page(ctx, content);
                     },
                     |title, view| {
                         view.setTranslatesAutoresizingMaskIntoConstraints(true);

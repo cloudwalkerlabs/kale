@@ -1,8 +1,8 @@
 use super::{ContentFrame, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{
-    CONTENT_INSETS, CommonWindow, EdgeInsets, Modifier, NativeView, NativeViewRegistry,
-    WINDOW_INSETS, WindowInsets,
+    CONTENT_BOUNDS, CONTENT_INSETS, CommonWindow, ContentBounds, EdgeInsets, Modifier, NativeView,
+    NativeViewRegistry, WINDOW_INSETS, WindowInsets,
 };
 use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
@@ -19,6 +19,7 @@ const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveWindowLayout";
 struct InsetsBinding {
     window_insets: Option<StoredSignal<WindowInsets>>,
     content_insets: StoredSignal<WindowInsets>,
+    content_bounds: StoredSignal<ContentBounds>,
     edge_to_edge: bool,
     pixels_per_dp: f32,
 }
@@ -62,11 +63,30 @@ extern "system" fn native_insets(
         .update_if_changes(insets.after_padding(padding));
 }
 
+extern "system" fn native_bounds(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    content_width: jint,
+    content_height: jint,
+) {
+    // Posted to the main looper after layout completes while the binding is connected.
+    let binding = unsafe { &*(handle as *const InsetsBinding) };
+    let bounds = ContentBounds::sanitized(
+        content_width as f32 / binding.pixels_per_dp,
+        content_height as f32 / binding.pixels_per_dp,
+    );
+    binding.content_bounds.update_if_changes(bounds);
+}
+
 pub(crate) fn register_natives(env: &mut JNIEnv) {
     crate::android::app::register(
         env,
         CLASS,
-        &[("nativeInsets", "(JIIIIIIII)V", native_insets as *mut c_void)],
+        &[
+            ("nativeInsets", "(JIIIIIIII)V", native_insets as *mut c_void),
+            ("nativeBounds", "(JII)V", native_bounds as *mut c_void),
+        ],
     );
 }
 
@@ -142,9 +162,17 @@ pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: Bo
 }
 
 fn connect_insets(ctx: &SetupContext, frame: &ContentFrame, edge_to_edge: bool, window: bool) {
+    let initial_bounds = if window {
+        ContentBounds::ZERO
+    } else {
+        ctx.use_context(&CONTENT_BOUNDS)
+            .map(|signal| signal.read())
+            .unwrap_or_default()
+    };
     let binding = Box::new(InsetsBinding {
         window_insets: window.then(|| ctx.provide_context(&WINDOW_INSETS, WindowInsets::default())),
         content_insets: ctx.provide_context(&CONTENT_INSETS, WindowInsets::default()),
+        content_bounds: ctx.provide_context(&CONTENT_BOUNDS, initial_bounds),
         edge_to_edge,
         pixels_per_dp: super::flex::display_density(ctx),
     });
