@@ -110,6 +110,9 @@ public final class ReactiveWindowLayout extends FrameLayout {
         if (connected && !windowHost) {
             getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
         }
+        if (connected) {
+            scheduleBounds();
+        }
         ViewCompat.requestApplyInsets(this);
     }
 

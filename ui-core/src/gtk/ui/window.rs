@@ -46,6 +46,13 @@ mod viewport_imp {
     }
 
     impl WidgetImpl for ReactiveViewportHost {
+        fn request_mode(&self) -> gtk4::SizeRequestMode {
+            self.obj()
+                .first_child()
+                .map(|child| child.request_mode())
+                .unwrap_or(gtk4::SizeRequestMode::ConstantSize)
+        }
+
         fn measure(&self, orientation: Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             self.obj()
                 .first_child()

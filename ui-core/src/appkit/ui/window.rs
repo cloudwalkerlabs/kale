@@ -85,6 +85,8 @@ struct WindowViewRegistry {
 #[derive(Default)]
 struct MountState {
     content: RefCell<Option<(Retained<NSView>, EdgeInsets)>>,
+    constraints: RefCell<Option<[Retained<NSLayoutConstraint>; 4]>>,
+    constrain_content: bool,
     scheme: OnceCell<StoredSignal<ColorScheme>>,
     content_bounds: OnceCell<StoredSignal<ContentBounds>>,
     pending_bounds: Cell<Option<ContentBounds>>,
@@ -132,7 +134,18 @@ define_class!(
 
 impl MountHost {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(MountState::default());
+        Self::with_constraints(mtm, frame, false)
+    }
+
+    fn with_constraints(
+        mtm: MainThreadMarker,
+        frame: NSRect,
+        constrain_content: bool,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(MountState {
+            constrain_content,
+            ..MountState::default()
+        });
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
 
@@ -177,18 +190,58 @@ impl MountHost {
 
     fn set_content(&self, content: Option<(Retained<NSView>, EdgeInsets)>) {
         let previous = self.ivars().content.replace(content.clone());
-        if previous.as_ref().map(|(view, _)| view) != content.as_ref().map(|(view, _)| view) {
+        let same_view =
+            previous.as_ref().map(|(view, _)| view) == content.as_ref().map(|(view, _)| view);
+        if !same_view {
+            if let Some(old_constraints) = self.ivars().constraints.take() {
+                let array = NSArray::from_retained_slice(&old_constraints);
+                NSLayoutConstraint::deactivateConstraints(&array);
+            }
             if let Some((view, _)) = previous {
                 view.removeFromSuperview();
             }
-            if let Some((view, _)) = &content {
+            if let Some((view, padding)) = &content {
                 self.addSubview(view);
+                if self.ivars().constrain_content {
+                    // Pin with Auto Layout so the content's intrinsicContentSize
+                    // continues to enforce the NSWindow's minimum size.
+                    view.setTranslatesAutoresizingMaskIntoConstraints(false);
+                    let leading = view
+                        .leadingAnchor()
+                        .constraintEqualToAnchor(&self.leadingAnchor());
+                    leading.setConstant(padding.left as f64);
+                    let trailing = view
+                        .trailingAnchor()
+                        .constraintEqualToAnchor(&self.trailingAnchor());
+                    trailing.setConstant(-(padding.right as f64));
+                    let top = view.topAnchor().constraintEqualToAnchor(&self.topAnchor());
+                    top.setConstant(padding.top as f64);
+                    let bottom = view
+                        .bottomAnchor()
+                        .constraintEqualToAnchor(&self.bottomAnchor());
+                    bottom.setConstant(-(padding.bottom as f64));
+                    let constraints = [leading, trailing, top, bottom];
+                    let array = NSArray::from_retained_slice(&constraints);
+                    NSLayoutConstraint::activateConstraints(&array);
+                    self.ivars().constraints.replace(Some(constraints));
+                }
             }
+        } else if self.ivars().constrain_content
+            && let Some((_, padding)) = &content
+            && let Some(constraints) = self.ivars().constraints.borrow().as_ref()
+        {
+            constraints[0].setConstant(padding.left as f64);
+            constraints[1].setConstant(-(padding.right as f64));
+            constraints[2].setConstant(padding.top as f64);
+            constraints[3].setConstant(-(padding.bottom as f64));
         }
         self.layout_content();
     }
 
     fn layout_content(&self) {
+        if self.ivars().constrain_content {
+            return;
+        }
         let Some((view, padding)) = self.ivars().content.borrow().clone() else {
             return;
         };
@@ -370,7 +423,7 @@ impl Component for Window {
             move || window.effectiveAppearance()
         });
 
-        let host = MountHost::new(mtm, rect);
+        let host = MountHost::with_constraints(mtm, rect, true);
         host.setAutoresizesSubviews(false);
         window.setContentView(Some(&host));
         MountHost::provide_content_bounds(
