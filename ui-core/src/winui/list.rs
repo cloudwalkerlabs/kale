@@ -1004,7 +1004,15 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 .on_flush(current_offset, viewport, max_offset, new_request);
 
         match action {
-            ReconcileAction::Settled => {}
+            ReconcileAction::Settled => {
+                if self
+                    .scroll
+                    .as_ref()
+                    .is_some_and(|scroll| scroll.restoring())
+                {
+                    self.report_scroll(false);
+                }
+            }
             ReconcileAction::MeasureDestination => {
                 let ranges = self
                     .coord
@@ -1035,6 +1043,14 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 self.coord
                     .borrow_mut()
                     .on_scroll_result(started, current_offset, viewport);
+                if !started
+                    && self
+                        .scroll
+                        .as_ref()
+                        .is_some_and(|scroll| scroll.restoring())
+                {
+                    self.report_scroll(false);
+                }
             }
         }
     }
@@ -1064,7 +1080,14 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             return;
         }
         let (offset, viewport, scrollable) = self.scroll_metrics();
-        let (range, item_offset) = self.coord.borrow().model.visible_rows(offset, viewport);
+        let coord = self.coord.borrow();
+        if scroll.restoring()
+            && (coord.model.has_active_request() || coord.programmatic_move.is_some())
+        {
+            return;
+        }
+        let (range, item_offset) = coord.model.visible_rows(offset, viewport);
+        drop(coord);
         let back = offset > 0.5;
         let forward = scrollable > 0.5 && offset < scrollable - 0.5;
         scroll.report(range, item_offset, is_scrolling, back, forward);

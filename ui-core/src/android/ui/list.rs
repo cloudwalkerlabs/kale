@@ -16,7 +16,7 @@ use super::{RecyclerView, TICK_WAKER, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::android::app::{register, tick_now};
 use crate::android::java::{check, env};
-use crate::widgets::list_state::ListScroll;
+use crate::widgets::list_state::{ListScroll, ScrollRequest};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, ListUpdate,
     Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
@@ -182,21 +182,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Com
     fn scrolled(&self, count: usize, metrics: ScrollMetrics) {
         let Some(scroll) = &self.scroll else { return };
         if let Some(request) = scroll.take_request(count) {
-            let align = match request.align {
-                widgets::ScrollAlign::Start => 0,
-                widgets::ScrollAlign::Center => 1,
-                widgets::ScrollAlign::End => 2,
-            };
-            self.adapter.call_void(
-                "scrollTo",
-                "(IIZF)V",
-                &[
-                    JValue::Int(request.index as i32),
-                    JValue::Int(align),
-                    JValue::Bool(request.animated.into()),
-                    JValue::Float(request.offset),
-                ],
-            );
+            self.scroll_to(request);
             return;
         }
         let range = if metrics.first < 0 || metrics.last < metrics.first {
@@ -210,6 +196,26 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Com
             metrics.scrolling,
             metrics.back,
             metrics.forward,
+        );
+    }
+}
+
+impl<I: 'static, Comp> Adapter<I, Comp> {
+    fn scroll_to(&self, request: ScrollRequest) {
+        let align = match request.align {
+            widgets::ScrollAlign::Start => 0,
+            widgets::ScrollAlign::Center => 1,
+            widgets::ScrollAlign::End => 2,
+        };
+        self.adapter.call_void(
+            "scrollTo",
+            "(IIZF)V",
+            &[
+                JValue::Int(request.index as i32),
+                JValue::Int(align),
+                JValue::Bool(request.animated.into()),
+                JValue::Float(request.offset),
+            ],
         );
     }
 }
@@ -260,6 +266,13 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
                 ListUpdate::Move { from, to } => call("notifyItemMoved", from, to),
                 ListUpdate::Change { index, count } => call("notifyContentChanged", index, count),
             }
+        }
+        if let Some(request) = self
+            .scroll
+            .as_ref()
+            .and_then(|scroll| scroll.take_initial_restore(count))
+        {
+            self.scroll_to(request);
         }
         true
     }

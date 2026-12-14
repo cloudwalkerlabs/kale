@@ -730,6 +730,9 @@ fn update_scroll(
         }
     }
 
+    if !state.active() || (state.restoring() && pending.borrow().is_some()) {
+        return;
+    }
     let (leading, extent) = axis(view.visibleRect());
     let trailing = leading + extent;
     let (content_start, content_size) = axis(view.bounds());

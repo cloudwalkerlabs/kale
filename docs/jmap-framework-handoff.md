@@ -83,12 +83,10 @@ Goal: Delete `demos/jmap-client/src/viewport.rs` and bring adaptive multi-pane l
   - Headless `TestHarness` test resizes across the 960 logical-pixel breakpoint and asserts folder, selected message, and loaded body survive without refetching.
   - Native verification on AppKit, GTK, WinUI, UIKit (iPad simulator / rotation), and Android (rotation / split-screen).
 
-### 2.2 `ListState` scroll restoration across layout remounts
+### 2.2 `ListState` scroll restoration across layout remounts *(Implemented)*
 
 - **Evidence:** [Adaptive list and detail layout](../demos/jmap-client/gaps.md#adaptive-list-and-detail-layout) (selected message survived AppKit resize, but the first visible inbox row shifted).
-- **Proposed change:**
-  - Audit `ListState` attachment/detachment lifecycle in [`ui-core/src/widgets/list_state.rs`](../ui-core/src/widgets/list_state.rs) and all five `List` backends when a `List` unmounts in one branch of a `Show`/`Switch` and mounts in another sharing the same `ListState`.
-  - Restore the previously recorded `(first_visible_index, offset)` (or keyed item anchor when combined with app-level ID lookup) once the new native list has laid out its initial items, without flashing row 0 or firing a spurious animated scroll.
+- **Implementation:** Keep one [`ListState`](../ui-core/src/widgets/list_state.rs) above the layout branches, as JMAP Mail does. The state holds the last settled first-visible index and offset while the replacement list is waiting for items or correcting its initial scroll. Android and GTK can apply the saved anchor before initial layout. The Apple backends and WinUI resolve the anchor against the new list's geometry. Restoration is nonanimated, and an explicit `scroll_to` takes priority.
 - **Acceptance:** Scroll to a marker row mid-inbox, open a message, resize across the compact/wide threshold in both directions, and verify the same marker row remains at the top of the list on all five backends.
 
 ---

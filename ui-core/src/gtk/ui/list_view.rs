@@ -463,11 +463,18 @@ impl GtkListScroll {
     }
 
     fn on_map(self: &Rc<Self>) {
-        if self.pin_to_start.get()
-            && !self.has_higher_priority_scroll()
-            && let Some(view) = self.view.upgrade()
-            && view.model().is_some_and(|model| model.n_items() > 0)
+        let Some(view) = self.view.upgrade() else {
+            return;
+        };
+        let count = view.model().map_or(0, |model| model.n_items() as usize);
+        if let Some(request) = self
+            .state
+            .as_ref()
+            .and_then(|state| state.take_initial_restore(count))
         {
+            self.pin_to_start.set(false);
+            self.scroll_to_index(&view, request);
+        } else if count > 0 && self.pin_to_start.get() && !self.has_higher_priority_scroll() {
             self.pin_to_start.set(false);
             view.scroll_to(0, gtk4::ListScrollFlags::NONE, None);
         }
@@ -657,6 +664,9 @@ impl GtkListScroll {
         let Some(state) = &self.state else {
             return;
         };
+        if state.restoring() && self.align_after_layout.get().is_some() {
+            return;
+        }
         // Adjustment or row positions may have changed during the scroll.
         let leading = self.adjustment.value();
         let mut visible = VisibleRows::default();

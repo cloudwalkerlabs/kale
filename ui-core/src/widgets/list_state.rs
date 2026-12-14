@@ -27,8 +27,9 @@ impl ScrollAlign {
     }
 }
 
-/// App-owned scroll state for a single List or LazyList. Keep it outside the
-/// list's component to restore the last position when the list is recreated.
+/// App-owned scroll state for a single List or LazyList. Keep it above
+/// conditional layouts to restore the first visible index and its offset
+/// across remounts. A queued `scroll_to` takes precedence over restoration.
 /// LazyList indices refer to the flattened list, including headers and footers.
 #[derive(Clone)]
 pub struct ListState(Rc<State>);
@@ -114,7 +115,7 @@ impl ListState {
             return None;
         }
         let binding = Rc::new(ListScroll {
-            restore: Cell::new(self.0.position.get()),
+            restore: Cell::new(self.0.position.get().map(|_| Restore::Pending)),
             state: self,
             active: Cell::new(true),
         });
@@ -133,8 +134,14 @@ impl ListState {
 /// One binding to a native view. Late callbacks become inert after cleanup.
 pub(crate) struct ListScroll {
     state: ListState,
-    restore: Cell<Option<(usize, f32)>>,
+    restore: Cell<Option<Restore>>,
     active: Cell<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restore {
+    Pending,
+    Applying,
 }
 
 impl ListScroll {
@@ -156,22 +163,45 @@ impl ListScroll {
 
     #[cfg(any(test, feature = "gtk"))]
     pub fn has_pending_request(&self) -> bool {
-        self.active() && (self.state.0.request.get().is_some() || self.restore.get().is_some())
+        self.active() && (self.state.0.request.get().is_some() || self.restoring())
+    }
+
+    pub fn restoring(&self) -> bool {
+        self.restore.get().is_some()
+    }
+
+    /// Starts a saved-position jump on backends that can set their anchor
+    /// before initial layout. Explicit scrolls use the normal request path.
+    #[cfg(any(feature = "android", feature = "gtk"))]
+    pub fn take_initial_restore(&self, count: usize) -> Option<ScrollRequest> {
+        if self.state.0.request.get().is_some() {
+            return None;
+        }
+        self.take_restore(count)
+    }
+
+    fn take_restore(&self, count: usize) -> Option<ScrollRequest> {
+        if !self.active() || count == 0 || self.restore.get() != Some(Restore::Pending) {
+            return None;
+        }
+        let (index, offset) = self.state.0.position.get()?;
+        self.restore.set(Some(Restore::Applying));
+        Some(ScrollRequest {
+            index: index.min(count - 1),
+            align: ScrollAlign::Start,
+            animated: false,
+            offset: if index < count { offset } else { 0.0 },
+        })
     }
 
     pub fn take_request(&self, count: usize) -> Option<ScrollRequest> {
         if !self.active() || count == 0 {
             return None;
         }
-        let restore = self.restore.take();
-        let mut request = self.state.0.request.take().or_else(|| {
-            restore.map(|(index, offset)| ScrollRequest {
-                index,
-                align: ScrollAlign::Start,
-                animated: false,
-                offset,
-            })
-        })?;
+        let Some(mut request) = self.state.0.request.take() else {
+            return self.take_restore(count);
+        };
+        self.restore.set(None);
         request.index = request.index.min(count - 1);
         Some(request)
     }
@@ -184,9 +214,13 @@ impl ListScroll {
         back: bool,
         forward: bool,
     ) {
-        if !self.active() {
+        if !self.active()
+            || self.restore.get() == Some(Restore::Pending)
+            || (self.restoring() && range.is_empty())
+        {
             return;
         }
+        self.restore.set(None);
         let state = &self.state.0;
         if !range.is_empty() {
             state.position.set(Some((range.start, offset)));
@@ -304,8 +338,45 @@ mod tests {
         let new_list = state.clone().bind(&ctx).unwrap();
         assert!(new_list.has_pending_request());
         let restore = new_list.take_request(12).unwrap();
-        assert!(!new_list.has_pending_request());
+        assert!(new_list.has_pending_request());
         assert_eq!((restore.index, restore.offset), (4, 12.0));
         assert!(!restore.animated);
+        new_list.report(4..8, 12.0, false, true, true);
+        assert!(!new_list.has_pending_request());
+    }
+
+    #[test]
+    fn repeated_remounts_keep_the_last_position_until_a_restore_settles() {
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let state = ListState::new(&ctx);
+        let mount =
+            || scope.setup_child(ctx.component_id(), |ctx| state.clone().bind(ctx).unwrap());
+        let (first_id, first) = mount();
+        first.report(4..8, 12.0, false, true, true);
+        scope.dispose_component(first_id);
+
+        let (second_id, second) = mount();
+        second.report(0..3, 0.0, false, false, true);
+        assert_eq!(state.visible_range().read(), 4..8);
+        assert!(second.take_request(0).is_none());
+        assert_eq!(second.take_request(12).unwrap().index, 4);
+        second.report(0..0, 0.0, false, false, false);
+        assert_eq!(state.scroll_offset().read(), 12.0);
+        scope.dispose_component(second_id);
+
+        let (third_id, third) = mount();
+        let restore = third.take_request(12).unwrap();
+        assert_eq!((restore.index, restore.offset), (4, 12.0));
+        third.report(4..9, 12.0, false, true, true);
+        assert_eq!(state.visible_range().read(), 4..9);
+        scope.dispose_component(third_id);
+
+        let (_, fourth) = mount();
+        state.scroll_to(0, ScrollAlign::Start, false);
+        assert_eq!(fourth.take_request(12).unwrap().index, 0);
+        assert!(fourth.take_request(12).is_none());
+        fourth.report(0..4, 0.0, false, false, true);
+        assert_eq!(state.visible_range().read(), 0..4);
     }
 }

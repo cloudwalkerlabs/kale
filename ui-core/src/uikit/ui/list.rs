@@ -512,8 +512,17 @@ fn update_scroll(
                 });
         animated.set(moves);
         view.scrollToItemAtIndexPath_atScrollPosition_animated(&path, align, request.animated);
-        if request.offset > 0.0 {
-            // The jump may have measured self-sizing rows at the destination.
+        if state.restoring() {
+            // The jump can use estimated frames. Resolve the saved position
+            // against the destination's self-sized frame after layout.
+            view.layoutIfNeeded();
+            if !state.active() {
+                return;
+            }
+            let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) else {
+                return;
+            };
+            let (start, _) = axis(attrs.frame());
             let (_, extent) = axis(view.bounds());
             let (before, after) = insets();
             let (minimum, maximum) = limits(extent, before, after);
@@ -523,8 +532,9 @@ fn update_scroll(
             } else {
                 &mut point.y
             };
-            *value = (*value + f64::from(request.offset)).clamp(minimum, maximum);
+            *value = (start - before + f64::from(request.offset)).clamp(minimum, maximum);
             view.setContentOffset(point);
+            view.layoutIfNeeded();
         }
     }
 
