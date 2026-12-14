@@ -512,22 +512,41 @@ fn update_scroll(
                 });
         animated.set(moves);
         view.scrollToItemAtIndexPath_atScrollPosition_animated(&path, align, request.animated);
-        if request.offset > 0.0 {
-            // The jump may have measured self-sizing rows at the destination.
-            let (_, extent) = axis(view.bounds());
-            let (before, after) = insets();
-            let (minimum, maximum) = limits(extent, before, after);
-            let mut point = view.contentOffset();
-            let value = if horizontal {
-                &mut point.x
-            } else {
-                &mut point.y
-            };
-            *value = (*value + f64::from(request.offset)).clamp(minimum, maximum);
-            view.setContentOffset(point);
+        if state.restoring() {
+            // Each correction can bring more self-sizing cells into view.
+            // Recheck the anchor against their measured frames before reporting.
+            view.layoutIfNeeded();
+            for _ in 0..3 {
+                if !state.active() {
+                    return;
+                }
+                let Some(attrs) = view.layoutAttributesForItemAtIndexPath(&path) else {
+                    break;
+                };
+                let (start, _) = axis(attrs.frame());
+                let (_, extent) = axis(view.bounds());
+                let (before, after) = insets();
+                let (minimum, maximum) = limits(extent, before, after);
+                let target = (start - before + f64::from(request.offset)).clamp(minimum, maximum);
+                let mut point = view.contentOffset();
+                let value = if horizontal {
+                    &mut point.x
+                } else {
+                    &mut point.y
+                };
+                if (*value - target).abs() <= 0.25 {
+                    break;
+                }
+                *value = target;
+                view.setContentOffset(point);
+                view.layoutIfNeeded();
+            }
         }
     }
 
+    if !state.active() {
+        return;
+    }
     let (origin, extent) = axis(view.bounds());
     let (before, after) = insets();
     let (minimum, maximum) = limits(extent, before, after);
@@ -546,6 +565,7 @@ fn update_scroll(
     }
     let (range, offset) = rows.finish();
     state.report(
+        view.numberOfItemsInSection(0) as usize,
         range,
         offset,
         animated.get() || view.isDragging() || view.isDecelerating(),

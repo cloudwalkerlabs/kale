@@ -183,9 +183,10 @@ before adding new structural hosts.
   (`TestHarness::set_content_bounds`). Deleted `demos/jmap-client/src/viewport.rs`
   and its macOS `objc2` dependencies so desktop, tablet, and mobile backends
   share the same adaptive layout branch.
-- [ ] **`ListState` scroll restoration across layout remounts.** Preserve the
-  first visible item and offset when a `List` remounts across a compact/wide
-  breakpoint.
+- [x] **`ListState` scroll restoration across layout remounts.** Preserve the
+  last settled first-visible index and offset across compact/wide remounts.
+  Wait for the replacement list's native scroll to settle before publishing
+  its position. Explicit scroll requests take precedence.
 
 **Wave 3 — Command semantics, theme roles, and reader/chrome ergonomics**
 
