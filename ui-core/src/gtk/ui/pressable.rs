@@ -1,5 +1,5 @@
 use crate::widgets::scroll_view::host_content;
-use crate::widgets::{self, NativePressable};
+use crate::widgets::{self, NativePressable, NativeView};
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
 
@@ -10,13 +10,25 @@ impl widgets::Pressable for Pressable {
         content: impl FnOnce(&mut SetupContext) -> C + 'static,
         on_press: impl Fn() + 'static,
     ) -> Self {
-        let view = <super::button::Button as widgets::Button>::new("", on_press).into_native_view();
-        NativePressable::from_view(view.bind_setup(move |button, ctx| {
-            button.add_css_class("flat");
-            host_content::<super::platform::Gtk, C>(ctx, content, |child| {
-                button.set_child(Some(&child));
-            });
-        }))
+        NativePressable::from_view(NativeView::from_parts(
+            move |ctx| {
+                let button = gtk4::Button::new();
+                button.add_css_class("flat");
+                button.connect_clicked(move |button| {
+                    if button.is_sensitive() {
+                        on_press();
+                    }
+                });
+                host_content::<super::platform::Gtk, C>(ctx, content, |child| {
+                    button.set_child(Some(&child));
+                });
+                button
+            },
+            |button| button.upcast(),
+            |_, _| {},
+            Default::default(),
+            &super::VIEW_REGISTRY_KEY,
+        ))
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
