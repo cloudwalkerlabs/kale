@@ -32,10 +32,155 @@ thread_local! {
     static OVERFLOW_ACTIONS: RefCell<HashMap<usize, NavBarAction>> = RefCell::new(HashMap::new());
 }
 
+/// Pure cached intrinsic metrics and committed visibility state for
+/// [`NavBarPanel`]. Separating this from WinUI handles lets `ArrangeOverride`
+/// allocate strictly from cached metrics (never calling native `Measure` inside
+/// arrange) and keeps native `Visibility` stable across repeated measure passes.
+#[derive(Clone, Debug)]
+struct NavBarCache {
+    has_back: bool,
+    back_sz: WinSize,
+    back_dirty: bool,
+    leading_sz: Vec<WinSize>,
+    leading_dirty: Vec<bool>,
+    trailing_sz: Vec<WinSize>,
+    trailing_dirty: Vec<bool>,
+    overflow_sz: WinSize,
+    overflow_dirty: bool,
+    title_sz: WinSize,
+    title_dirty: bool,
+
+    // Last committed native visibility (None until first commit).
+    vis_back: Option<bool>,
+    vis_leading: Vec<Option<bool>>,
+    vis_trailing: Vec<Option<bool>>,
+    vis_overflow: Option<bool>,
+    vis_title: Option<bool>,
+}
+
+impl NavBarCache {
+    fn new(has_back: bool, leading_len: usize, trailing_len: usize) -> Self {
+        let default_btn = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        Self {
+            has_back,
+            back_sz: default_btn,
+            back_dirty: has_back,
+            leading_sz: vec![default_btn; leading_len],
+            leading_dirty: vec![true; leading_len],
+            trailing_sz: vec![default_btn; trailing_len],
+            trailing_dirty: vec![true; trailing_len],
+            overflow_sz: default_btn,
+            overflow_dirty: true,
+            title_sz: WinSize::default(),
+            title_dirty: true,
+            vis_back: None,
+            vis_leading: vec![None; leading_len],
+            vis_trailing: vec![None; trailing_len],
+            vis_overflow: None,
+            vis_title: None,
+        }
+    }
+
+    fn preferred_width(&self) -> f32 {
+        let back_w = if self.has_back {
+            self.back_sz.Width
+        } else {
+            0.0
+        };
+        let lead_w: f32 = self.leading_sz.iter().map(|s| s.Width).sum();
+        let trail_w: f32 = self.trailing_sz.iter().map(|s| s.Width).sum();
+        let lead_gaps = (self.leading_sz.len() + usize::from(self.has_back)).saturating_sub(1)
+            as f32
+            * BAR_ITEM_GAP;
+        let trail_gaps = self.trailing_sz.len().saturating_sub(1) as f32 * BAR_ITEM_GAP;
+        BAR_INSET_X * 2.0
+            + back_w
+            + lead_w
+            + lead_gaps
+            + self.title_sz.Width
+            + trail_w
+            + trail_gaps
+            + BAR_GROUP_GAP * 2.0
+    }
+
+    /// Pure width-budget & RTL layout strictly from cached intrinsic metrics.
+    /// Never invokes native measurement.
+    fn plan(&self, bar_width: f32, rtl: bool) -> NavBarLayoutResult {
+        let leading_w: Vec<f32> = self.leading_sz.iter().map(|s| s.Width).collect();
+        let trailing_w: Vec<f32> = self.trailing_sz.iter().map(|s| s.Width).collect();
+        layout_nav_bar(NavBarLayoutInput {
+            bar_width,
+            inset_x: BAR_INSET_X,
+            item_gap: BAR_ITEM_GAP,
+            group_gap: BAR_GROUP_GAP,
+            min_title_width: MIN_TITLE_WIDTH,
+            back_width: self.has_back.then_some(self.back_sz.Width),
+            leading_widths: &leading_w,
+            trailing_widths: &trailing_w,
+            overflow_width: self.overflow_sz.Width,
+            title_intrinsic_width: self.title_sz.Width,
+            center_title: false,
+            rtl,
+        })
+    }
+
+    /// Computes only the visibility transitions that actually changed compared
+    /// to the last committed visibility, updating the committed cache in place.
+    fn diff_visibility(slot: &mut Option<bool>, next: bool) -> Option<bool> {
+        if *slot == Some(next) {
+            None
+        } else {
+            *slot = Some(next);
+            Some(next)
+        }
+    }
+}
+
+#[derive(Clone)]
+struct NavBarInvalidator {
+    panel: Rc<RefCell<Option<Panel>>>,
+    cache: Rc<RefCell<NavBarCache>>,
+}
+
+impl NavBarInvalidator {
+    fn invalidate_panel(&self) {
+        if let Some(panel) = self.panel.borrow().as_ref() {
+            super::ignore_error(panel.InvalidateMeasure());
+        }
+    }
+
+    fn invalidate_back(&self) {
+        self.cache.borrow_mut().back_dirty = true;
+        self.invalidate_panel();
+    }
+
+    fn invalidate_leading(&self, idx: usize) {
+        if let Some(flag) = self.cache.borrow_mut().leading_dirty.get_mut(idx) {
+            *flag = true;
+        }
+        self.invalidate_panel();
+    }
+
+    fn invalidate_trailing(&self, idx: usize) {
+        if let Some(flag) = self.cache.borrow_mut().trailing_dirty.get_mut(idx) {
+            *flag = true;
+        }
+        self.invalidate_panel();
+    }
+
+    fn invalidate_title(&self) {
+        self.cache.borrow_mut().title_dirty = true;
+        self.invalidate_panel();
+    }
+}
+
 fn make_bar_button(
     route_ctx: &SetupContext,
     action: NavBarAction,
-    panel_slot: Rc<RefCell<Option<Panel>>>,
+    on_content_change: impl Fn() + Clone + 'static,
 ) -> Button {
     let button = Button::new().expect("failed to create WinUI nav bar button");
     super::button::apply_style(&button, "SubtleButtonStyle");
@@ -68,9 +213,7 @@ fn make_bar_button(
                 .map(|s| s.read())
                 .unwrap_or(ColorScheme::Light);
             super::image::apply_vector_icon(&img, asset, Some(Color::Label), scheme);
-            if let Some(panel) = panel_slot.borrow().as_ref() {
-                super::ignore_error(panel.InvalidateMeasure());
-            }
+            on_content_change();
         });
     } else {
         let button_for_title = button.clone();
@@ -79,9 +222,7 @@ fn make_bar_button(
             if let Ok(value) = PropertyValue::CreateString(&super::hstring(title.read())) {
                 super::ignore_error(button_for_title.SetContent(&value));
             }
-            if let Some(panel) = panel_slot.borrow().as_ref() {
-                super::ignore_error(panel.InvalidateMeasure());
-            }
+            on_content_change();
         });
     }
 
@@ -131,7 +272,6 @@ fn make_overflow_button(
     if let Ok(tip) = PropertyValue::CreateString(&label) {
         super::ignore_error(ToolTipService::SetToolTip(&button, &tip));
     }
-    super::ignore_error(button.SetVisibility(Visibility::Collapsed));
 
     let active_ids: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
     {
@@ -215,16 +355,6 @@ fn make_back_button(route_ctx: &SetupContext, on_back: impl Fn() + 'static) -> B
     button
 }
 
-struct CachedWinNavPlan {
-    width: f32,
-    back_sz: Option<WinSize>,
-    leading_sz: Vec<WinSize>,
-    trailing_sz: Vec<WinSize>,
-    overflow_sz: WinSize,
-    title_sz: WinSize,
-    placed: NavBarLayoutResult,
-}
-
 struct NavBarPanel {
     back: Option<(Button, NavBarAction)>,
     leading: Vec<(Button, NavBarAction)>,
@@ -233,16 +363,14 @@ struct NavBarPanel {
     overflow_actions: Rc<RefCell<Vec<NavBarAction>>>,
     title: TextBlock,
     rtl: Rc<Cell<bool>>,
-    cached: RefCell<Option<CachedWinNavPlan>>,
+    cache: Rc<RefCell<NavBarCache>>,
 }
 
 impl NavBarPanel {
-    fn measure_btn(btn: &Button) -> WinSize {
-        let el = super::to_element(btn);
-        super::ignore_error(el.SetVisibility(Visibility::Visible));
+    fn measure_element_unconstrained(el: &super::NativeViewHandle, bar_h: f32) -> WinSize {
         super::ignore_error(el.Measure(WinSize {
             Width: f32::INFINITY,
-            Height: BAR_HEIGHT,
+            Height: bar_h,
         }));
         el.DesiredSize().unwrap_or(WinSize {
             Width: 36.0,
@@ -250,116 +378,170 @@ impl NavBarPanel {
         })
     }
 
-    fn compute_plan(&self, bar_width: f32) -> CachedWinNavPlan {
-        let back_sz = self.back.as_ref().map(|(b, _)| Self::measure_btn(b));
-        let leading_sz: Vec<WinSize> = self
-            .leading
-            .iter()
-            .map(|(b, _)| Self::measure_btn(b))
-            .collect();
-        let trailing_sz: Vec<WinSize> = self
-            .trailing
-            .iter()
-            .map(|(b, _)| Self::measure_btn(b))
-            .collect();
-        let overflow_sz = Self::measure_btn(&self.overflow_btn);
-
-        let title_el = super::to_element(&self.title);
-        super::ignore_error(title_el.SetVisibility(Visibility::Visible));
-        super::ignore_error(title_el.Measure(WinSize {
-            Width: f32::INFINITY,
-            Height: BAR_HEIGHT,
-        }));
-        let title_sz = title_el.DesiredSize().unwrap_or_default();
-
-        let leading_w: Vec<f32> = leading_sz.iter().map(|s| s.Width).collect();
-        let trailing_w: Vec<f32> = trailing_sz.iter().map(|s| s.Width).collect();
-
-        let placed = layout_nav_bar(NavBarLayoutInput {
-            bar_width,
-            inset_x: BAR_INSET_X,
-            item_gap: BAR_ITEM_GAP,
-            group_gap: BAR_GROUP_GAP,
-            min_title_width: MIN_TITLE_WIDTH,
-            back_width: back_sz.map(|s| s.Width),
-            leading_widths: &leading_w,
-            trailing_widths: &trailing_w,
-            overflow_width: overflow_sz.Width,
-            title_intrinsic_width: title_sz.Width,
-            center_title: false,
-            rtl: self.rtl.get(),
-        });
-
-        CachedWinNavPlan {
-            width: bar_width,
-            back_sz,
-            leading_sz,
-            trailing_sz,
-            overflow_sz,
-            title_sz,
-            placed,
-        }
-    }
-
-    fn sync_visibility_and_overflow(&self, plan: &CachedWinNavPlan) {
-        if let Some((b, _)) = &self.back {
-            let vis = if plan.placed.back.is_some() {
-                Visibility::Visible
-            } else {
-                Visibility::Collapsed
-            };
-            super::ignore_error(b.SetVisibility(vis));
-        }
-        for ((b, _), span) in self.leading.iter().zip(&plan.placed.leading) {
-            let vis = if span.is_some() {
-                Visibility::Visible
-            } else {
-                Visibility::Collapsed
-            };
-            super::ignore_error(b.SetVisibility(vis));
-        }
-        for ((b, _), span) in self.trailing.iter().zip(&plan.placed.trailing) {
-            let vis = if span.is_some() {
-                Visibility::Visible
-            } else {
-                Visibility::Collapsed
-            };
-            super::ignore_error(b.SetVisibility(vis));
-        }
-        super::ignore_error(
-            self.overflow_btn
-                .SetVisibility(if plan.placed.overflow.is_some() {
-                    Visibility::Visible
-                } else {
-                    Visibility::Collapsed
-                }),
-        );
-        let title_vis = if plan.placed.title.width > 0.5 {
+    fn set_vis(el: &super::NativeViewHandle, visible: bool) {
+        let vis = if visible {
             Visibility::Visible
         } else {
             Visibility::Collapsed
         };
-        super::ignore_error(self.title.SetVisibility(title_vis));
-        if plan.placed.title.width > 0.5 {
-            super::ignore_error(super::to_element(&self.title).Measure(WinSize {
-                Width: plan.placed.title.width,
-                Height: BAR_HEIGHT,
-            }));
+        super::ignore_error(el.SetVisibility(vis));
+    }
+
+    /// Refreshes intrinsic measurements ONLY for dirty controls (never toggling
+    /// visibility of already-cached collapsed controls on repeat measure passes).
+    fn refresh_dirty_metrics(&self, bar_h: f32) {
+        let mut cache = self.cache.borrow_mut();
+
+        if let Some((b, _)) = &self.back
+            && cache.back_dirty
+        {
+            let el = super::to_element(b);
+            let was_collapsed = cache.vis_back == Some(false);
+            if was_collapsed {
+                Self::set_vis(&el, true);
+                cache.vis_back = Some(true);
+            }
+            cache.back_sz = Self::measure_element_unconstrained(&el, bar_h);
+            cache.back_dirty = false;
         }
 
+        for (i, (b, _)) in self.leading.iter().enumerate() {
+            if cache.leading_dirty[i] {
+                let el = super::to_element(b);
+                if cache.vis_leading[i] == Some(false) {
+                    Self::set_vis(&el, true);
+                    cache.vis_leading[i] = Some(true);
+                }
+                cache.leading_sz[i] = Self::measure_element_unconstrained(&el, bar_h);
+                cache.leading_dirty[i] = false;
+            }
+        }
+
+        for (i, (b, _)) in self.trailing.iter().enumerate() {
+            if cache.trailing_dirty[i] {
+                let el = super::to_element(b);
+                if cache.vis_trailing[i] == Some(false) {
+                    Self::set_vis(&el, true);
+                    cache.vis_trailing[i] = Some(true);
+                }
+                cache.trailing_sz[i] = Self::measure_element_unconstrained(&el, bar_h);
+                cache.trailing_dirty[i] = false;
+            }
+        }
+
+        if cache.overflow_dirty {
+            let el = super::to_element(&self.overflow_btn);
+            if cache.vis_overflow == Some(false) {
+                Self::set_vis(&el, true);
+                cache.vis_overflow = Some(true);
+            }
+            cache.overflow_sz = Self::measure_element_unconstrained(&el, bar_h);
+            cache.overflow_dirty = false;
+        }
+
+        if cache.title_dirty {
+            let el = super::to_element(&self.title);
+            if cache.vis_title == Some(false) {
+                Self::set_vis(&el, true);
+                cache.vis_title = Some(true);
+            }
+            cache.title_sz = Self::measure_element_unconstrained(&el, bar_h);
+            cache.title_dirty = false;
+        }
+    }
+
+    fn update_overflow_actions(&self, placed: &NavBarLayoutResult) {
         let mut overflow_list = Vec::new();
-        if plan.placed.overflow_back
+        if placed.overflow_back
             && let Some((_, back_action)) = &self.back
         {
             overflow_list.push(back_action.clone());
         }
-        for &idx in &plan.placed.overflow_leading {
+        for &idx in &placed.overflow_leading {
             overflow_list.push(self.leading[idx].1.clone());
         }
-        for &idx in &plan.placed.overflow_trailing {
+        for &idx in &placed.overflow_trailing {
             overflow_list.push(self.trailing[idx].1.clone());
         }
         *self.overflow_actions.borrow_mut() = overflow_list;
+    }
+
+    fn commit_visibility_and_measure_visible(&self, placed: &NavBarLayoutResult, bar_h: f32) {
+        let mut cache = self.cache.borrow_mut();
+
+        if let Some((b, _)) = &self.back {
+            let el = super::to_element(b);
+            if let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_back, placed.back.is_some())
+            {
+                Self::set_vis(&el, vis);
+            }
+            if let Some(span) = placed.back {
+                super::ignore_error(el.Measure(WinSize {
+                    Width: span.width,
+                    Height: bar_h,
+                }));
+            }
+        }
+
+        for (i, ((b, _), span)) in self.leading.iter().zip(&placed.leading).enumerate() {
+            let el = super::to_element(b);
+            if let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_leading[i], span.is_some())
+            {
+                Self::set_vis(&el, vis);
+            }
+            if let Some(span) = span {
+                super::ignore_error(el.Measure(WinSize {
+                    Width: span.width,
+                    Height: bar_h,
+                }));
+            }
+        }
+
+        for (i, ((b, _), span)) in self.trailing.iter().zip(&placed.trailing).enumerate() {
+            let el = super::to_element(b);
+            if let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_trailing[i], span.is_some())
+            {
+                Self::set_vis(&el, vis);
+            }
+            if let Some(span) = span {
+                super::ignore_error(el.Measure(WinSize {
+                    Width: span.width,
+                    Height: bar_h,
+                }));
+            }
+        }
+
+        {
+            let el = super::to_element(&self.overflow_btn);
+            if let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_overflow, placed.overflow.is_some())
+            {
+                Self::set_vis(&el, vis);
+            }
+            if let Some(span) = placed.overflow {
+                super::ignore_error(el.Measure(WinSize {
+                    Width: span.width,
+                    Height: bar_h,
+                }));
+            }
+        }
+
+        {
+            let el = super::to_element(&self.title);
+            let show_title = placed.title.width > 0.5;
+            if let Some(vis) = NavBarCache::diff_visibility(&mut cache.vis_title, show_title) {
+                Self::set_vis(&el, vis);
+            }
+            if show_title {
+                super::ignore_error(el.Measure(WinSize {
+                    Width: placed.title.width,
+                    Height: bar_h,
+                }));
+            }
+        }
     }
 
     fn arrange_element(el: &super::NativeViewHandle, x: f32, width: f32, height: f32, bar_h: f32) {
@@ -372,6 +554,15 @@ impl NavBarPanel {
             Height: h,
         }));
     }
+
+    fn arrange_hidden(el: &super::NativeViewHandle) {
+        super::ignore_error(el.Arrange(Rect {
+            X: 0.0,
+            Y: 0.0,
+            Width: 0.0,
+            Height: 0.0,
+        }));
+    }
 }
 
 impl PanelLayout for NavBarPanel {
@@ -381,101 +572,98 @@ impl PanelLayout for NavBarPanel {
         } else {
             BAR_HEIGHT
         };
-        let bar_w = if available.Width.is_finite() {
-            available.Width.max(0.0)
-        } else {
-            // Unconstrained measure: sum preferred widths.
-            let back_w = self
-                .back
-                .as_ref()
-                .map(|(b, _)| Self::measure_btn(b).Width)
-                .unwrap_or(0.0);
-            let lead_w: f32 = self
-                .leading
-                .iter()
-                .map(|(b, _)| Self::measure_btn(b).Width)
-                .sum();
-            let trail_w: f32 = self
-                .trailing
-                .iter()
-                .map(|(b, _)| Self::measure_btn(b).Width)
-                .sum();
-            let title_el = super::to_element(&self.title);
-            super::ignore_error(title_el.Measure(WinSize {
-                Width: f32::INFINITY,
-                Height: bar_h,
-            }));
-            let title_w = title_el.DesiredSize().map(|s| s.Width).unwrap_or(0.0);
-            BAR_INSET_X * 2.0 + back_w + lead_w + title_w + trail_w + BAR_GROUP_GAP * 2.0
+        self.refresh_dirty_metrics(bar_h);
+
+        let (bar_w, placed) = {
+            let cache = self.cache.borrow();
+            let bar_w = if available.Width.is_finite() {
+                available.Width.max(0.0)
+            } else {
+                cache.preferred_width()
+            };
+            (bar_w, cache.plan(bar_w, self.rtl.get()))
         };
 
-        let plan = self.compute_plan(bar_w);
-        self.sync_visibility_and_overflow(&plan);
-        *self.cached.borrow_mut() = Some(plan);
+        self.commit_visibility_and_measure_visible(&placed, bar_h);
+        self.update_overflow_actions(&placed);
+
         WinSize {
             Width: bar_w,
             Height: bar_h,
         }
     }
 
+    /// Pure arrange pass: allocates strictly from cached metrics without
+    /// calling native `Measure` or mutating `Visibility` inside `ArrangeOverride`.
     fn arrange(&self, final_size: WinSize) -> WinSize {
         let bar_h = final_size.Height.max(0.0);
         let bar_w = final_size.Width.max(0.0);
-        let needs_recompute = self
-            .cached
-            .borrow()
-            .as_ref()
-            .is_none_or(|c| (c.width - bar_w).abs() > 0.5);
-        if needs_recompute {
-            let plan = self.compute_plan(bar_w);
-            self.sync_visibility_and_overflow(&plan);
-            *self.cached.borrow_mut() = Some(plan);
-        }
-        let cached = self.cached.borrow();
-        let Some(plan) = cached.as_ref() else {
-            return final_size;
-        };
 
-        if let Some((b, _)) = &self.back
-            && let (Some(span), Some(sz)) = (plan.placed.back, plan.back_sz)
-        {
-            Self::arrange_element(&super::to_element(b), span.x, span.width, sz.Height, bar_h);
-        }
-        for ((b, _), (span, sz)) in self
-            .leading
-            .iter()
-            .zip(plan.placed.leading.iter().zip(plan.leading_sz.iter()))
-        {
-            if let Some(span) = span {
-                Self::arrange_element(&super::to_element(b), span.x, span.width, sz.Height, bar_h);
+        let (placed, back_h, lead_h, trail_h, ov_h, title_h) = {
+            let cache = self.cache.borrow();
+            let placed = cache.plan(bar_w, self.rtl.get());
+            (
+                placed,
+                cache.back_sz.Height,
+                cache
+                    .leading_sz
+                    .iter()
+                    .map(|s| s.Height)
+                    .collect::<Vec<_>>(),
+                cache
+                    .trailing_sz
+                    .iter()
+                    .map(|s| s.Height)
+                    .collect::<Vec<_>>(),
+                cache.overflow_sz.Height,
+                cache.title_sz.Height,
+            )
+        };
+        self.update_overflow_actions(&placed);
+
+        if let Some((b, _)) = &self.back {
+            let el = super::to_element(b);
+            if let Some(span) = placed.back {
+                Self::arrange_element(&el, span.x, span.width, back_h, bar_h);
+            } else {
+                Self::arrange_hidden(&el);
             }
         }
-        for ((b, _), (span, sz)) in self
+        for ((b, _), (span, &h)) in self.leading.iter().zip(placed.leading.iter().zip(&lead_h)) {
+            let el = super::to_element(b);
+            if let Some(span) = span {
+                Self::arrange_element(&el, span.x, span.width, h, bar_h);
+            } else {
+                Self::arrange_hidden(&el);
+            }
+        }
+        for ((b, _), (span, &h)) in self
             .trailing
             .iter()
-            .zip(plan.placed.trailing.iter().zip(plan.trailing_sz.iter()))
+            .zip(placed.trailing.iter().zip(&trail_h))
         {
+            let el = super::to_element(b);
             if let Some(span) = span {
-                Self::arrange_element(&super::to_element(b), span.x, span.width, sz.Height, bar_h);
+                Self::arrange_element(&el, span.x, span.width, h, bar_h);
+            } else {
+                Self::arrange_hidden(&el);
             }
         }
-        if let Some(span) = plan.placed.overflow {
-            Self::arrange_element(
-                &super::to_element(&self.overflow_btn),
-                span.x,
-                span.width,
-                plan.overflow_sz.Height,
-                bar_h,
-            );
+        {
+            let el = super::to_element(&self.overflow_btn);
+            if let Some(span) = placed.overflow {
+                Self::arrange_element(&el, span.x, span.width, ov_h, bar_h);
+            } else {
+                Self::arrange_hidden(&el);
+            }
         }
-        if plan.placed.title.width > 0.5 {
-            Self::arrange_element(
-                &super::to_element(&self.title),
-                plan.placed.title.x,
-                plan.placed.title.width,
-                plan.title_sz.Height,
-                bar_h,
-            );
+        {
+            let el = super::to_element(&self.title);
+            if placed.title.width > 0.5 {
+                Self::arrange_element(&el, placed.title.x, placed.title.width, title_h, bar_h);
+            } else {
+                Self::arrange_hidden(&el);
+            }
         }
         final_size
     }
@@ -534,6 +722,15 @@ impl NavigationPlatform for super::WinUI {
 
                                 let panel_slot: Rc<RefCell<Option<Panel>>> =
                                     Rc::new(RefCell::new(None));
+                                let cache = Rc::new(RefCell::new(NavBarCache::new(
+                                    depth > 0,
+                                    options.leading.len(),
+                                    options.trailing.len(),
+                                )));
+                                let invalidator = NavBarInvalidator {
+                                    panel: panel_slot.clone(),
+                                    cache: cache.clone(),
+                                };
 
                                 let back = if depth > 0 {
                                     let state = state.clone();
@@ -550,22 +747,22 @@ impl NavigationPlatform for super::WinUI {
                                 };
 
                                 let mut leading = Vec::new();
-                                for action in options.leading {
-                                    let btn = make_bar_button(
-                                        route_ctx,
-                                        action.clone(),
-                                        panel_slot.clone(),
-                                    );
+                                for (idx, action) in options.leading.into_iter().enumerate() {
+                                    let inv = invalidator.clone();
+                                    let btn =
+                                        make_bar_button(route_ctx, action.clone(), move || {
+                                            inv.invalidate_leading(idx);
+                                        });
                                     leading.push((btn, action));
                                 }
 
                                 let mut trailing = Vec::new();
-                                for action in options.trailing {
-                                    let btn = make_bar_button(
-                                        route_ctx,
-                                        action.clone(),
-                                        panel_slot.clone(),
-                                    );
+                                for (idx, action) in options.trailing.into_iter().enumerate() {
+                                    let inv = invalidator.clone();
+                                    let btn =
+                                        make_bar_button(route_ctx, action.clone(), move || {
+                                            inv.invalidate_trailing(idx);
+                                        });
                                     trailing.push((btn, action));
                                 }
 
@@ -586,15 +783,13 @@ impl NavigationPlatform for super::WinUI {
                                 );
                                 {
                                     let title_block = title_block.clone();
-                                    let panel_slot = panel_slot.clone();
+                                    let inv = invalidator.clone();
                                     let title = options.title.clone();
                                     route_ctx.create_effect(move |_, _| {
                                         super::ignore_error(
                                             title_block.SetText(&super::hstring(title.read())),
                                         );
-                                        if let Some(panel) = panel_slot.borrow().as_ref() {
-                                            super::ignore_error(panel.InvalidateMeasure());
-                                        }
+                                        inv.invalidate_title();
                                     });
                                 }
 
@@ -602,7 +797,7 @@ impl NavigationPlatform for super::WinUI {
                                 if let Some(direction) = route_ctx.use_context(&LAYOUT_DIRECTION) {
                                     let rtl_flag = rtl.clone();
                                     let back_for_dir = back.as_ref().map(|(b, _)| b.clone());
-                                    let panel_slot = panel_slot.clone();
+                                    let inv = invalidator.clone();
                                     route_ctx.create_effect(move |_, _| {
                                         let is_rtl = direction.read() == LayoutDirection::Rtl;
                                         rtl_flag.set(is_rtl);
@@ -612,9 +807,9 @@ impl NavigationPlatform for super::WinUI {
                                             )
                                         {
                                             super::ignore_error(back_btn.SetContent(&val));
-                                        }
-                                        if let Some(panel) = panel_slot.borrow().as_ref() {
-                                            super::ignore_error(panel.InvalidateMeasure());
+                                            inv.invalidate_back();
+                                        } else {
+                                            inv.invalidate_panel();
                                         }
                                     });
                                 }
@@ -627,7 +822,7 @@ impl NavigationPlatform for super::WinUI {
                                     overflow_actions,
                                     title: title_block.clone(),
                                     rtl,
-                                    cached: RefCell::new(None),
+                                    cache,
                                 });
                                 let bar_panel = create_panel(route_ctx, bar_layout);
                                 *panel_slot.borrow_mut() = Some(bar_panel.clone());
@@ -704,5 +899,109 @@ impl NavigationPlatform for super::WinUI {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NavBarCache;
+    use windows::Foundation::Size as WinSize;
+
+    #[test]
+    fn repeated_measure_at_stable_width_emits_zero_visibility_toggles() {
+        let mut cache = NavBarCache::new(false, 1, 1);
+        cache.leading_sz[0] = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        cache.trailing_sz[0] = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        cache.overflow_sz = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        cache.title_sz = WinSize {
+            Width: 80.0,
+            Height: 24.0,
+        };
+        cache.leading_dirty[0] = false;
+        cache.trailing_dirty[0] = false;
+        cache.overflow_dirty = false;
+        cache.title_dirty = false;
+
+        // First commit at 400 DIP (no overflow): sets initial committed visibility.
+        let plan1 = cache.plan(400.0, false);
+        assert!(plan1.overflow.is_none());
+        assert_eq!(
+            NavBarCache::diff_visibility(&mut cache.vis_overflow, plan1.overflow.is_some()),
+            Some(false)
+        );
+        assert_eq!(
+            NavBarCache::diff_visibility(&mut cache.vis_leading[0], plan1.leading[0].is_some()),
+            Some(true)
+        );
+        assert_eq!(
+            NavBarCache::diff_visibility(&mut cache.vis_trailing[0], plan1.trailing[0].is_some()),
+            Some(true)
+        );
+
+        // Second pass at the same 400 DIP width: overflow stays hidden with zero toggles.
+        let plan2 = cache.plan(400.0, false);
+        assert_eq!(
+            NavBarCache::diff_visibility(&mut cache.vis_overflow, plan2.overflow.is_some()),
+            None
+        );
+        assert_eq!(
+            NavBarCache::diff_visibility(&mut cache.vis_leading[0], plan2.leading[0].is_some()),
+            None
+        );
+        assert_eq!(
+            NavBarCache::diff_visibility(&mut cache.vis_trailing[0], plan2.trailing[0].is_some()),
+            None
+        );
+    }
+
+    #[test]
+    fn arrange_at_narrower_width_than_measure_allocates_from_cached_metrics_without_remeasure() {
+        let mut cache = NavBarCache::new(true, 2, 4);
+        cache.back_sz = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        for s in &mut cache.leading_sz {
+            *s = WinSize {
+                Width: 48.0,
+                Height: 36.0,
+            };
+        }
+        for s in &mut cache.trailing_sz {
+            *s = WinSize {
+                Width: 48.0,
+                Height: 36.0,
+            };
+        }
+        cache.overflow_sz = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        cache.title_sz = WinSize {
+            Width: 100.0,
+            Height: 24.0,
+        };
+
+        // Measure at 600 DIP: everything fits without overflow.
+        let wide_plan = cache.plan(600.0, false);
+        assert!(wide_plan.overflow.is_none());
+        assert!(wide_plan.overflow_trailing.is_empty());
+
+        // Arrange at 240 DIP using only cached metrics (no Measure calls):
+        // excess actions move into overflow and no visible items overlap.
+        let narrow_plan = cache.plan(240.0, false);
+        assert!(narrow_plan.overflow.is_some());
+        assert!(!narrow_plan.overflow_trailing.is_empty());
+        let ov = narrow_plan.overflow.unwrap();
+        assert!(ov.width >= 35.9 && ov.x + ov.width <= 240.01);
     }
 }
