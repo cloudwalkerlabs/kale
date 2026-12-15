@@ -88,6 +88,13 @@ struct NavBarCache {
     vis_trailing: Vec<Option<bool>>,
     vis_overflow: Option<bool>,
     vis_title: Option<bool>,
+
+    // Tracks `(measure_available_width, arranged_final_width)` when `arrange`
+    // received a different width than `measure`, so follow-up `measure` passes
+    // under the same constraint converge on the arranged width instead of
+    // oscillating visibility.
+    last_measure_avail_w: Option<f32>,
+    reconcile_override: Option<(f32, f32)>,
 }
 
 impl NavBarCache {
@@ -113,7 +120,52 @@ impl NavBarCache {
             vis_trailing: vec![None; trailing_len],
             vis_overflow: None,
             vis_title: None,
+            last_measure_avail_w: None,
+            reconcile_override: None,
         }
+    }
+
+    fn same_constraint(a: f32, b: f32) -> bool {
+        (!a.is_finite() && !b.is_finite())
+            || (a.is_finite() && b.is_finite() && (a - b).abs() <= 0.5)
+    }
+
+    /// Chooses the effective bar width to plan against during `MeasureOverride`.
+    /// When a prior `ArrangeOverride` saw a different width under the same
+    /// measure constraint, keeps planning at that arranged width so the
+    /// follow-up measure converges with zero visibility oscillation.
+    fn resolve_measure_width(&mut self, available_width: f32) -> f32 {
+        self.last_measure_avail_w = Some(available_width);
+        if let Some((orig_avail, arranged_w)) = self.reconcile_override {
+            if Self::same_constraint(available_width, orig_avail) {
+                return arranged_w;
+            }
+            self.reconcile_override = None;
+        }
+        if available_width.is_finite() {
+            available_width.max(0.0)
+        } else {
+            self.preferred_width()
+        }
+    }
+
+    /// Records the final arranged width and returns `true` when native
+    /// visibility disagrees with `placed` and needs a post-arrange sync.
+    fn record_arrange(&mut self, final_width: f32, placed: &NavBarLayoutResult) -> bool {
+        let needs_sync = self.needs_visibility_reconcile(placed);
+        if needs_sync {
+            let orig_avail = self.last_measure_avail_w.unwrap_or(final_width);
+            self.reconcile_override = Some((orig_avail, final_width));
+        } else if let Some((_, arranged_w)) = self.reconcile_override
+            && (arranged_w - final_width).abs() > 0.5
+        {
+            self.reconcile_override = None;
+        }
+        needs_sync
+    }
+
+    fn pending_reconcile_width(&self) -> Option<f32> {
+        self.reconcile_override.map(|(_, arranged_w)| arranged_w)
     }
 
     fn preferred_width(&self) -> f32 {
@@ -429,7 +481,6 @@ struct NavBarPanel {
     rtl: Rc<Cell<bool>>,
     cache: Rc<RefCell<NavBarCache>>,
     panel: Rc<RefCell<Option<Panel>>>,
-    arranged_width: Cell<Option<f32>>,
     sync_scheduled: Cell<bool>,
     sync_cb_id: Cell<Option<usize>>,
 }
@@ -639,7 +690,7 @@ impl NavBarPanel {
     /// visible controls (such as the overflow button) render and accept clicks.
     fn sync_visibility_after_arrange(&self) {
         self.sync_scheduled.set(false);
-        let Some(bar_w) = self.arranged_width.get() else {
+        let Some(bar_w) = self.cache.borrow().pending_reconcile_width() else {
             return;
         };
         let placed = self.cache.borrow().plan(bar_w, self.rtl.get());
@@ -715,29 +766,22 @@ impl PanelLayout for NavBarPanel {
         self.refresh_dirty_metrics(bar_h);
 
         let (bar_w, placed) = {
-            let cache = self.cache.borrow();
-            let bar_w = if available.Width.is_finite() {
-                available.Width.max(0.0)
-            } else if let Some(arranged_w) = self.arranged_width.get() {
-                arranged_w
-            } else {
-                cache.preferred_width()
-            };
-            (bar_w, cache.plan(bar_w, self.rtl.get()))
+            let mut cache = self.cache.borrow_mut();
+            let bar_w = cache.resolve_measure_width(available.Width);
+            let placed = cache.plan(bar_w, self.rtl.get());
+            (bar_w, placed)
         };
 
         self.commit_visibility_and_measure_visible(&placed, bar_h);
         self.update_overflow_actions(&placed);
-        if self
-            .arranged_width
-            .get()
-            .is_some_and(|w| (w - bar_w).abs() <= 0.5)
-        {
-            self.arranged_width.set(None);
-        }
 
+        let desired_w = if available.Width.is_finite() {
+            bar_w.min(available.Width.max(0.0))
+        } else {
+            bar_w
+        };
         WinSize {
-            Width: bar_w,
+            Width: desired_w,
             Height: bar_h,
         }
     }
@@ -749,9 +793,9 @@ impl PanelLayout for NavBarPanel {
         let bar_w = final_size.Width.max(0.0);
 
         let (placed, needs_sync, back_h, lead_h, trail_h, ov_h, title_h) = {
-            let cache = self.cache.borrow();
+            let mut cache = self.cache.borrow_mut();
             let placed = cache.plan(bar_w, self.rtl.get());
-            let needs_sync = cache.needs_visibility_reconcile(&placed);
+            let needs_sync = cache.record_arrange(bar_w, &placed);
             (
                 placed,
                 needs_sync,
@@ -772,7 +816,6 @@ impl PanelLayout for NavBarPanel {
         };
         self.update_overflow_actions(&placed);
         if needs_sync {
-            self.arranged_width.set(Some(bar_w));
             self.schedule_visibility_sync();
         }
 
@@ -979,7 +1022,6 @@ impl NavigationPlatform for super::WinUI {
                                     rtl,
                                     cache,
                                     panel: panel_slot.clone(),
-                                    arranged_width: Cell::new(None),
                                     sync_scheduled: Cell::new(false),
                                     sync_cb_id: Cell::new(None),
                                 });
@@ -1156,47 +1198,94 @@ mod tests {
             Height: 24.0,
         };
 
-        // Measure at 600 DIP: everything fits without overflow; commit initial visibility.
-        let wide_plan = cache.plan(600.0, false);
-        assert!(wide_plan.overflow.is_none());
-        assert!(wide_plan.overflow_trailing.is_empty());
         let commit_all = |cache: &mut NavBarCache, plan: &crate::widgets::NavBarLayoutResult| {
-            NavBarCache::diff_visibility(&mut cache.vis_back, plan.back.is_some());
+            let mut toggles = 0usize;
+            if NavBarCache::diff_visibility(&mut cache.vis_back, plan.back.is_some()).is_some() {
+                toggles += 1;
+            }
             for (slot, span) in cache.vis_leading.iter_mut().zip(&plan.leading) {
-                NavBarCache::diff_visibility(slot, span.is_some());
+                if NavBarCache::diff_visibility(slot, span.is_some()).is_some() {
+                    toggles += 1;
+                }
             }
             for (slot, span) in cache.vis_trailing.iter_mut().zip(&plan.trailing) {
-                NavBarCache::diff_visibility(slot, span.is_some());
+                if NavBarCache::diff_visibility(slot, span.is_some()).is_some() {
+                    toggles += 1;
+                }
             }
-            NavBarCache::diff_visibility(&mut cache.vis_overflow, plan.overflow.is_some());
-            NavBarCache::diff_visibility(&mut cache.vis_title, plan.title.width > 0.5);
+            if NavBarCache::diff_visibility(&mut cache.vis_overflow, plan.overflow.is_some())
+                .is_some()
+            {
+                toggles += 1;
+            }
+            if NavBarCache::diff_visibility(&mut cache.vis_title, plan.title.width > 0.5).is_some()
+            {
+                toggles += 1;
+            }
+            toggles
         };
-        commit_all(&mut cache, &wide_plan);
-        assert_eq!(cache.vis_overflow, Some(false));
-        assert!(!cache.needs_visibility_reconcile(&wide_plan));
 
-        // Arrange at 240 DIP using only cached metrics (no Measure calls):
-        // excess actions move into overflow, and arrange detects the visibility mismatch
-        // so the post-arrange dispatcher sync makes the overflow button Visible & clickable.
+        // Pass 1: Measure at finite 600 DIP, then arrange at finite 240 DIP.
+        let measure_w1 = cache.resolve_measure_width(600.0);
+        assert_eq!(measure_w1, 600.0);
+        let wide_plan = cache.plan(measure_w1, false);
+        assert!(wide_plan.overflow.is_none());
+        assert!(wide_plan.overflow_trailing.is_empty());
+        assert!(commit_all(&mut cache, &wide_plan) > 0);
+        assert_eq!(cache.vis_overflow, Some(false));
+
         let narrow_plan = cache.plan(240.0, false);
         assert!(narrow_plan.overflow.is_some());
         assert!(!narrow_plan.overflow_trailing.is_empty());
-        assert!(cache.needs_visibility_reconcile(&narrow_plan));
         let ov = narrow_plan.overflow.unwrap();
         assert!(ov.width >= 35.9 && ov.x + ov.width <= 240.01);
+        assert!(cache.record_arrange(240.0, &narrow_plan));
+        assert_eq!(cache.pending_reconcile_width(), Some(240.0));
 
-        // Post-arrange sync commits visibility -> overflow is now Visible and converged.
-        commit_all(&mut cache, &narrow_plan);
+        // Post-arrange dispatcher callback commits 240 DIP visibility and requests
+        // a follow-up measure.
+        let sync_w = cache.pending_reconcile_width().unwrap();
+        let sync_plan = cache.plan(sync_w, false);
+        assert!(commit_all(&mut cache, &sync_plan) > 0);
         assert_eq!(cache.vis_overflow, Some(true));
-        assert!(!cache.needs_visibility_reconcile(&narrow_plan));
 
-        // Reverse transition (240 -> 600 DIP): arrange detects collapsed actions need
-        // restoring; post-arrange sync makes them Visible and collapses overflow again.
+        // Repeated passes with BOTH finite widths held constant (measure=600, arrange=240)
+        // must converge immediately with zero visibility toggles and zero further syncs.
+        for _ in 0..4 {
+            let mw = cache.resolve_measure_width(600.0);
+            assert_eq!(mw, 240.0);
+            let mp = cache.plan(mw, false);
+            assert_eq!(commit_all(&mut cache, &mp), 0);
+            assert_eq!(cache.vis_overflow, Some(true));
+
+            let ap = cache.plan(240.0, false);
+            assert!(!cache.record_arrange(240.0, &ap));
+        }
+
+        // Reverse mismatch with both finite widths held constant (measure=240, arrange=600):
+        // converges after one post-arrange sync with zero oscillation on subsequent passes.
+        let mw_narrow = cache.resolve_measure_width(240.0);
+        assert_eq!(mw_narrow, 240.0);
+        let mp_narrow = cache.plan(mw_narrow, false);
+        assert_eq!(commit_all(&mut cache, &mp_narrow), 0);
+
         let restored_plan = cache.plan(600.0, false);
-        assert!(cache.needs_visibility_reconcile(&restored_plan));
-        commit_all(&mut cache, &restored_plan);
+        assert!(cache.record_arrange(600.0, &restored_plan));
+        let sync_w2 = cache.pending_reconcile_width().unwrap();
+        let sync_plan2 = cache.plan(sync_w2, false);
+        assert!(commit_all(&mut cache, &sync_plan2) > 0);
         assert_eq!(cache.vis_overflow, Some(false));
         assert!(cache.vis_trailing.iter().all(|v| *v == Some(true)));
-        assert!(!cache.needs_visibility_reconcile(&restored_plan));
+
+        for _ in 0..4 {
+            let mw = cache.resolve_measure_width(240.0);
+            assert_eq!(mw, 600.0);
+            let mp = cache.plan(mw, false);
+            assert_eq!(commit_all(&mut cache, &mp), 0);
+            assert_eq!(cache.vis_overflow, Some(false));
+
+            let ap = cache.plan(600.0, false);
+            assert!(!cache.record_arrange(600.0, &ap));
+        }
     }
 }
