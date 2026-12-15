@@ -502,6 +502,11 @@ fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
         }
         crate::appkit::stop_app();
     });
+    let delay_secs = std::env::var("REACTIVE_APPKIT_SCREENSHOT_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|ms| ms as f64 / 1000.0)
+        .unwrap_or(0.6);
     let _timer =
-        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.6, false, &block) };
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(delay_secs, false, &block) };
 }

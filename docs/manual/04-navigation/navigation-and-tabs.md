@@ -104,6 +104,32 @@ fn app_navigation(ctx: &mut SetupContext) {
 - `nav.top() -> impl Signal<Value = Rc<R>>` — Reactive current top route.
 - `nav.can_pop() -> impl Signal<Value = bool>` — `true` when stack depth > 1.
 
+### Native Navigation Bar & Toolbar Actions
+
+For screens that need a reactive title or native leading/trailing toolbar commands, configure `.route_options(...)` with `NavRouteOptions` and `NavBarAction`:
+
+```rust
+NavigationStack::new(nav.clone(), |route| /* ... */)
+    .route_options(move |route| match route {
+        Route::Home => NavRouteOptions::new(move || active_folder.read())
+            .leading(
+                NavBarAction::new("Folders", move || show_folders.update(true))
+                    .icon(icons::MENU.into_signal())
+                    .accessibility_label("Folders"),
+            )
+            .trailing(
+                NavBarAction::new("Refresh", move || refresh())
+                    .icon(icons::REFRESH.into_signal())
+                    .enabled(move || !loading.read()),
+            ),
+        Route::Detail(_) => NavRouteOptions::new("Details"),
+    })
+```
+
+- Every signal on `NavRouteOptions` and `NavBarAction` (`title`, `icon`, `accessibility_label`, `enabled`) is scoped to that route and disposed automatically when the route is popped.
+- Pushed routes (`depth > 0`) automatically include a native Back button wired to `NavStack::pop()`.
+- Backend mapping: `UINavigationItem` / `UIBarButtonItem` (UIKit), `android.widget.Toolbar` (Android), native header bar with `NSButton`s (AppKit), `gtk4::HeaderBar` (GTK 4), and Fluent 2 header bar with `SubtleButtonStyle` buttons (WinUI 3).
+
 ---
 
 ## `TabView`
