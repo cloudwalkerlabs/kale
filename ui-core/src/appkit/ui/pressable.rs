@@ -66,36 +66,37 @@ impl widgets::Pressable for Pressable {
         content: impl FnOnce(&mut SetupContext) -> C + 'static,
         on_press: impl Fn() + 'static,
     ) -> Self {
-        NativePressable::from_view(NativeView::from_parts(
-            move |ctx| {
-                let mtm = MainThreadMarker::new().expect("must be on main thread");
-                let button = PressableButton::alloc(mtm).set_ivars(OnceCell::new());
-                let button: Retained<PressableButton> = unsafe { msg_send![super(button), init] };
-                button.setBordered(false);
-                button.setTitle(&NSString::new());
-                let target = ActionTarget::new(move |_| on_press(), mtm);
-                unsafe {
-                    button.setTarget(Some(target.as_object()));
-                    button.setAction(Some(sel!(performAction:)));
-                }
-                ActionTarget::attach_to(target, &button);
-                host_content::<super::platform::AppKit, C>(ctx, content, |child| {
-                    button.addSubview(&child);
-                    let _ = button.ivars().set(child);
-                });
-                button
-            },
-            |view| view.into_super().into_super().into_super(),
-            |_, _| {},
-            Default::default(),
-            &super::VIEW_REGISTRY_KEY,
-        ))
+        NativePressable::with_handler(on_press, |on_press| {
+            NativeView::from_parts(
+                move |ctx| {
+                    let mtm = MainThreadMarker::new().expect("must be on main thread");
+                    let button = PressableButton::alloc(mtm).set_ivars(OnceCell::new());
+                    let button: Retained<PressableButton> =
+                        unsafe { msg_send![super(button), init] };
+                    button.setBordered(false);
+                    button.setTitle(&NSString::new());
+                    let target = ActionTarget::new(move |_| on_press(), mtm);
+                    unsafe {
+                        button.setTarget(Some(target.as_object()));
+                        button.setAction(Some(sel!(performAction:)));
+                    }
+                    ActionTarget::attach_to(target, &button);
+                    host_content::<super::platform::AppKit, C>(ctx, content, |child| {
+                        button.addSubview(&child);
+                        let _ = button.ivars().set(child);
+                    });
+                    button
+                },
+                |view| view.into_super().into_super().into_super(),
+                |_, _| {},
+                Default::default(),
+                &super::VIEW_REGISTRY_KEY,
+            )
+        })
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
-        self.bind_state("enabled", enabled, |button, enabled| {
-            button.setEnabled(enabled)
-        })
+        self.bind_enabled(enabled, |button, enabled| button.setEnabled(enabled))
     }
 
     fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {

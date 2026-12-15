@@ -24,6 +24,8 @@ define_class!(
     pub struct PressableButton;
 
     impl PressableButton {
+        // A custom UIButton initialized without a system button type can
+        // return no traits, even when its native enabled/selected flags change.
         #[unsafe(method(accessibilityTraits))]
         fn accessibility_traits(&self) -> UIAccessibilityTraits {
             let mut traits: UIAccessibilityTraits = unsafe {
@@ -81,38 +83,39 @@ impl widgets::Pressable for Pressable {
         content: impl FnOnce(&mut SetupContext) -> C + 'static,
         on_press: impl Fn() + 'static,
     ) -> Self {
-        NativePressable::from_view(NativeView::from_parts(
-            move |ctx| {
-                let mtm = MainThreadMarker::new().expect("must be on main thread");
-                let button = PressableButton::alloc(mtm).set_ivars(OnceCell::new());
-                let button: Retained<PressableButton> = unsafe { msg_send![super(button), init] };
-                let target = ActionTarget::new(move |_| on_press(), mtm);
-                unsafe {
-                    button.addTarget_action_forControlEvents(
-                        Some(target.as_object()),
-                        sel!(performAction:),
-                        UIControlEvents::PrimaryActionTriggered,
-                    );
-                }
-                ActionTarget::attach_to(target, &button);
-                host_content::<super::platform::UIKit, C>(ctx, content, |child| {
-                    child.setUserInteractionEnabled(false);
-                    button.addSubview(&child);
-                    let _ = button.ivars().set(child);
-                });
-                button
-            },
-            |view| view.into_super().into_super().into_super(),
-            |_, _| {},
-            Default::default(),
-            &super::VIEW_REGISTRY_KEY,
-        ))
+        NativePressable::with_handler(on_press, |on_press| {
+            NativeView::from_parts(
+                move |ctx| {
+                    let mtm = MainThreadMarker::new().expect("must be on main thread");
+                    let button = PressableButton::alloc(mtm).set_ivars(OnceCell::new());
+                    let button: Retained<PressableButton> =
+                        unsafe { msg_send![super(button), init] };
+                    let target = ActionTarget::new(move |_| on_press(), mtm);
+                    unsafe {
+                        button.addTarget_action_forControlEvents(
+                            Some(target.as_object()),
+                            sel!(performAction:),
+                            UIControlEvents::PrimaryActionTriggered,
+                        );
+                    }
+                    ActionTarget::attach_to(target, &button);
+                    host_content::<super::platform::UIKit, C>(ctx, content, |child| {
+                        child.setUserInteractionEnabled(false);
+                        button.addSubview(&child);
+                        let _ = button.ivars().set(child);
+                    });
+                    button
+                },
+                |view| view.into_super().into_super().into_super(),
+                |_, _| {},
+                Default::default(),
+                &super::VIEW_REGISTRY_KEY,
+            )
+        })
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
-        self.bind_state("enabled", enabled, |button, enabled| {
-            button.setEnabled(enabled)
-        })
+        self.bind_enabled(enabled, |button, enabled| button.setEnabled(enabled))
     }
 
     fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
