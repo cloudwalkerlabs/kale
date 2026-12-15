@@ -16,10 +16,46 @@ use reactive_core::{Component, SetupContext, Signal};
 use std::cell::Cell;
 use std::rc::Rc;
 
+struct FontState {
+    size: Cell<Option<f64>>,
+    weight: Cell<FontWeight>,
+}
+
+impl FontState {
+    fn new() -> Self {
+        Self {
+            size: Cell::new(None),
+            weight: Cell::new(FontWeight::Regular),
+        }
+    }
+
+    fn current_font(&self) -> Retained<UIFont> {
+        use objc2_ui_kit::{
+            UIFontWeightBold, UIFontWeightMedium, UIFontWeightRegular, UIFontWeightSemibold,
+        };
+        let size = self.size.get().unwrap_or_else(UIFont::systemFontSize);
+        let weight = unsafe {
+            match self.weight.get() {
+                FontWeight::Regular => UIFontWeightRegular,
+                FontWeight::Medium => UIFontWeightMedium,
+                FontWeight::Semibold => UIFontWeightSemibold,
+                FontWeight::Bold => UIFontWeightBold,
+            }
+        };
+        UIFont::systemFontOfSize_weight(size, weight)
+    }
+}
+
 #[derive(Clone)]
-pub enum NativeLabel {
+enum NativeLabelKind {
     Plain(Retained<UILabel>),
     Selectable(Retained<UITextView>),
+}
+
+#[derive(Clone)]
+pub struct NativeLabel {
+    kind: NativeLabelKind,
+    font: Rc<FontState>,
 }
 
 impl NativeLabel {
@@ -27,7 +63,10 @@ impl NativeLabel {
         let label = UILabel::new(mtm);
         // Wrap onto as many lines as the width given by the parent needs.
         label.setNumberOfLines(0);
-        Self::Plain(label)
+        Self {
+            kind: NativeLabelKind::Plain(label),
+            font: Rc::new(FontState::new()),
+        }
     }
 
     fn new_selectable(mtm: MainThreadMarker) -> Self {
@@ -46,34 +85,33 @@ impl NativeLabel {
         container.setLineFragmentPadding(0.0);
         container.setMaximumNumberOfLines(0);
         container.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-        Self::Selectable(view)
+        let font = Rc::new(FontState::new());
+        view.setFont(Some(&font.current_font()));
+        Self {
+            kind: NativeLabelKind::Selectable(view),
+            font,
+        }
     }
 
     fn as_ui_view(&self) -> &UIView {
-        match self {
-            Self::Plain(label) => label,
-            Self::Selectable(view) => view,
+        match &self.kind {
+            NativeLabelKind::Plain(view) => view,
+            NativeLabelKind::Selectable(view) => view,
         }
     }
 
     fn into_ui_view(self) -> Retained<UIView> {
-        match self {
-            Self::Plain(label) => label.into_super(),
-            Self::Selectable(view) => view.into_super().into_super(),
+        match self.kind {
+            NativeLabelKind::Plain(view) => view.into_super(),
+            NativeLabelKind::Selectable(view) => view.into_super().into_super(),
         }
     }
 
-    fn font(&self) -> Option<Retained<UIFont>> {
-        match self {
-            Self::Plain(label) => label.font(),
-            Self::Selectable(view) => view.font(),
-        }
-    }
-
-    fn set_font(&self, font: &UIFont) {
-        match self {
-            Self::Plain(label) => unsafe { label.setFont(Some(font)) },
-            Self::Selectable(view) => view.setFont(Some(font)),
+    fn apply_font(&self) {
+        let font = self.font.current_font();
+        match &self.kind {
+            NativeLabelKind::Plain(view) => unsafe { view.setFont(Some(&font)) },
+            NativeLabelKind::Selectable(view) => view.setFont(Some(&font)),
         }
         invalidate_layout(self.as_ui_view());
     }
@@ -99,32 +137,40 @@ impl Component for Label {
 
 pub static PROP_TEXT: Prop<Label, NativeLabel, String> = Prop::new(|view, text| {
     let text = NSString::from_str(&text);
-    match view {
-        NativeLabel::Plain(label) => label.setText(Some(&text)),
-        NativeLabel::Selectable(tv) => tv.setText(Some(&text)),
+    match &view.kind {
+        NativeLabelKind::Plain(label) => label.setText(Some(&text)),
+        NativeLabelKind::Selectable(tv) => {
+            // UIKit resets `font` and `textColor` to defaults when assigning
+            // `text` to a `UITextView` whose `isSelectable` is false.
+            let was_selectable = tv.isSelectable();
+            if !was_selectable {
+                tv.setSelectable(true);
+            }
+            tv.setText(Some(&text));
+            if !was_selectable {
+                tv.setSelectable(false);
+            }
+        }
     }
     invalidate_layout(view.as_ui_view());
 });
 
 pub static PROP_FONT_SIZE: Prop<Label, NativeLabel, f64> = Prop::new(|view, size| {
-    let font = view.font().map_or_else(
-        || UIFont::systemFontOfSize(size),
-        |font| unsafe { UIFont::fontWithDescriptor_size(&font.fontDescriptor(), size) },
-    );
-    view.set_font(&font);
+    view.font.size.set(Some(size));
+    view.apply_font();
 });
 
 pub static PROP_ALIGNMENT: Prop<Label, NativeLabel, NSTextAlignment> =
-    Prop::new(|view, alignment| match view {
-        NativeLabel::Plain(label) => label.setTextAlignment(alignment),
-        NativeLabel::Selectable(tv) => tv.setTextAlignment(alignment),
+    Prop::new(|view, alignment| match &view.kind {
+        NativeLabelKind::Plain(label) => label.setTextAlignment(alignment),
+        NativeLabelKind::Selectable(tv) => tv.setTextAlignment(alignment),
     });
 
 static PROP_COLOR: Prop<Label, NativeLabel, Color> = Prop::new(|view, color| {
     let color = native_color(color);
-    match view {
-        NativeLabel::Plain(label) => unsafe { label.setTextColor(Some(&color)) },
-        NativeLabel::Selectable(tv) => tv.setTextColor(Some(&color)),
+    match &view.kind {
+        NativeLabelKind::Plain(label) => unsafe { label.setTextColor(Some(&color)) },
+        NativeLabelKind::Selectable(tv) => tv.setTextColor(Some(&color)),
     }
 });
 
@@ -134,14 +180,14 @@ static PROP_MAX_LINES: Prop<Label, NativeLabel, Option<usize>> = Prop::new(|view
     } else {
         NSLineBreakMode::ByWordWrapping
     };
-    match view {
-        NativeLabel::Plain(label) => {
+    match &view.kind {
+        NativeLabelKind::Plain(label) => {
             label.setNumberOfLines(
                 lines.map_or(0, |lines| lines.clamp(1, isize::MAX as usize) as isize),
             );
             label.setLineBreakMode(line_break);
         }
-        NativeLabel::Selectable(tv) => {
+        NativeLabelKind::Selectable(tv) => {
             let container = tv.textContainer();
             container.setMaximumNumberOfLines(lines.unwrap_or(0));
             container.setLineBreakMode(line_break);
@@ -151,25 +197,12 @@ static PROP_MAX_LINES: Prop<Label, NativeLabel, Option<usize>> = Prop::new(|view
 });
 
 static PROP_WEIGHT: Prop<Label, NativeLabel, FontWeight> = Prop::new(|view, weight| {
-    use objc2_ui_kit::{
-        UIFontWeightBold, UIFontWeightMedium, UIFontWeightRegular, UIFontWeightSemibold,
-    };
-    let size = view
-        .font()
-        .map_or_else(UIFont::systemFontSize, |font| unsafe { font.pointSize() });
-    let weight = unsafe {
-        match weight {
-            FontWeight::Regular => UIFontWeightRegular,
-            FontWeight::Medium => UIFontWeightMedium,
-            FontWeight::Semibold => UIFontWeightSemibold,
-            FontWeight::Bold => UIFontWeightBold,
-        }
-    };
-    view.set_font(&UIFont::systemFontOfSize_weight(size, weight));
+    view.font.weight.set(weight);
+    view.apply_font();
 });
 
 static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, selectable| {
-    if let NativeLabel::Selectable(tv) = view {
+    if let NativeLabelKind::Selectable(tv) = &view.kind {
         if !selectable {
             #[allow(deprecated)] // `selectedRanges` needs iOS 26.
             tv.setSelectedRange(NSRange::new(0, 0));

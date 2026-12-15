@@ -138,6 +138,13 @@ static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectabl
         "(Z)V",
         &[JValue::Bool(u8::from(selectable))],
     );
+    // Prevent an enclosing ScrollView from jumping to the TextView's edge when
+    // a tall selectable label gains touch focus to start a text selection.
+    view.call_void(
+        "setRevealOnFocusHint",
+        "(Z)V",
+        &[JValue::Bool(u8::from(!selectable))],
+    );
 });
 
 impl widgets::Label for Label {
