@@ -14,7 +14,7 @@ use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHa
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     Control, Panel, ScrollBarVisibility, ScrollMode, ScrollViewer, ScrollViewerViewChangedEventArgs,
 };
-use naui_winui3::Microsoft::UI::Xaml::Input::{FocusManager, KeyEventHandler, KeyRoutedEventArgs};
+use naui_winui3::Microsoft::UI::Xaml::Input::{KeyEventHandler, KeyRoutedEventArgs};
 use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
 use naui_winui3::Microsoft::UI::Xaml::{DependencyObject, FocusState, FrameworkElement};
 use reactive_core::{
@@ -1093,26 +1093,15 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
     }
 
     fn find_focused_row_index(&self) -> Option<usize> {
-        let sv = self.scroll_viewer.borrow();
-        let sv = sv.as_ref()?;
-        let xaml_root = sv.XamlRoot().ok()?;
-        let focused = FocusManager::GetFocusedElementWithRoot(&xaml_root).ok()?;
-        let mut current = focused.cast::<DependencyObject>().ok()?;
         let active = self.active_rows.borrow();
-        loop {
-            for (&idx, slot) in active.iter() {
-                if let Some(view) = &slot.view
-                    && let Ok(row_obj) = view.cast::<DependencyObject>()
-                    && row_obj == current
-                {
-                    return Some(idx);
-                }
+        for (&idx, slot) in active.iter() {
+            if let Some(view) = &slot.view
+                && has_focused_descendant(view)
+            {
+                return Some(idx);
             }
-            let Ok(parent) = VisualTreeHelper::GetParent(&current) else {
-                return None;
-            };
-            current = parent;
         }
+        None
     }
 
     fn scroll_row_into_view(&self, index: usize) {
@@ -1369,6 +1358,39 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
     static FLUSH_CALLBACKS: RefCell<Vec<Option<Box<dyn Fn()>>>> =
         const { RefCell::new(Vec::new()) };
+    static KEY_CALLBACKS: RefCell<Vec<Option<Box<dyn Fn(VirtualKey) -> bool>>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn insert_key_callback(cb: impl Fn(VirtualKey) -> bool + 'static) -> usize {
+    KEY_CALLBACKS.with(|slots| {
+        let mut slots = slots.borrow_mut();
+        if let Some((idx, slot)) = slots.iter_mut().enumerate().find(|(_, s)| s.is_none()) {
+            *slot = Some(Box::new(cb));
+            idx
+        } else {
+            slots.push(Some(Box::new(cb)));
+            slots.len() - 1
+        }
+    })
+}
+
+fn call_key_callback(id: usize, key: VirtualKey) -> bool {
+    KEY_CALLBACKS.with(|slots| {
+        slots
+            .borrow()
+            .get(id)
+            .and_then(|cb| cb.as_ref())
+            .is_some_and(|cb| cb(key))
+    })
+}
+
+fn remove_key_callback(id: usize) {
+    KEY_CALLBACKS.with(|slots| {
+        if let Some(slot) = slots.borrow_mut().get_mut(id) {
+            slot.take();
+        }
+    });
 }
 
 fn insert_scroll_callback(cb: impl Fn(bool) + 'static) -> usize {
@@ -1427,6 +1449,29 @@ fn remove_flush_callback(id: usize) {
             slot.take();
         }
     });
+}
+
+fn has_focused_descendant(root: &super::NativeViewHandle) -> bool {
+    root.cast::<DependencyObject>()
+        .ok()
+        .is_some_and(|obj| has_focused_descendant_in(&obj))
+}
+
+fn has_focused_descendant_in(obj: &DependencyObject) -> bool {
+    if let Ok(control) = obj.cast::<Control>()
+        && control.FocusState().unwrap_or(FocusState::Unfocused) != FocusState::Unfocused
+    {
+        return true;
+    }
+    let count = VisualTreeHelper::GetChildrenCount(obj).unwrap_or(0);
+    for i in 0..count {
+        if let Ok(child) = VisualTreeHelper::GetChild(obj, i)
+            && has_focused_descendant_in(&child)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn find_focusable_control(root: &super::NativeViewHandle) -> Option<Control> {
@@ -1551,19 +1596,22 @@ fn setup_list<L, I, Comp>(
         ))
         .ok();
 
+    let key_cb_id = insert_key_callback({
+        let panel_state = Rc::clone(&panel_state);
+        move |key| panel_state.handle_key_down(key)
+    });
     let preview_key_down_token = scroll_viewer
-        .PreviewKeyDown(&KeyEventHandler::new({
-            let panel_state = Rc::clone(&panel_state);
+        .PreviewKeyDown(&KeyEventHandler::new(
             move |_: Ref<IInspectable>, args: Ref<KeyRoutedEventArgs>| {
                 if let Some(args) = args.as_ref()
                     && let Ok(key) = args.Key()
-                    && panel_state.handle_key_down(key)
+                    && call_key_callback(key_cb_id, key)
                 {
                     let _ = args.SetHandled(true);
                 }
                 Ok(())
-            }
-        }))
+            },
+        ))
         .ok();
 
     let sv_cleanup = scroll_viewer.clone();
@@ -1577,6 +1625,7 @@ fn setup_list<L, I, Comp>(
         }
         remove_scroll_callback(cb_id);
         remove_flush_callback(flush_id);
+        remove_key_callback(key_cb_id);
         state_cleanup.dispose();
     });
 

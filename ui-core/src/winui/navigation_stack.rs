@@ -9,8 +9,8 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{
 };
 use naui_winui3::Microsoft::UI::Xaml::Media::Stretch;
 use naui_winui3::Microsoft::UI::Xaml::{
-    GridLength, GridUnitType, HorizontalAlignment, RoutedEventHandler, TextTrimming, Thickness,
-    VerticalAlignment, Visibility,
+    GridLength, GridUnitType, HorizontalAlignment, TextTrimming, Thickness, VerticalAlignment,
+    Visibility,
 };
 use reactive_core::{SetupContext, Signal};
 use windows::Foundation::PropertyValue;
@@ -30,11 +30,7 @@ fn make_bar_button(route_ctx: &SetupContext, action: NavBarAction) -> Button {
 
     {
         let action = action.clone();
-        let handler = RoutedEventHandler::new(move |_, _| {
-            action.invoke();
-            Ok(())
-        });
-        super::ignore_error(button.Click(&handler));
+        super::button::attach_click(route_ctx, &button, move || action.invoke());
     }
 
     let scheme_signal = route_ctx.use_context(&COLOR_SCHEME);
@@ -87,7 +83,7 @@ fn make_bar_button(route_ctx: &SetupContext, action: NavBarAction) -> Button {
     button
 }
 
-fn make_back_button(on_back: impl Fn() + 'static) -> Button {
+fn make_back_button(route_ctx: &SetupContext, on_back: impl Fn() + 'static) -> Button {
     let button = Button::new().expect("failed to create WinUI back button");
     super::button::apply_style(&button, "SubtleButtonStyle");
     super::ignore_error(button.SetMinWidth(36.0));
@@ -106,11 +102,7 @@ fn make_back_button(on_back: impl Fn() + 'static) -> Button {
     if let Ok(tip) = PropertyValue::CreateString(&back_label) {
         super::ignore_error(ToolTipService::SetToolTip(&button, &tip));
     }
-    let handler = RoutedEventHandler::new(move |_, _| {
-        on_back();
-        Ok(())
-    });
-    super::ignore_error(button.Click(&handler));
+    super::button::attach_click(route_ctx, &button, on_back);
     button
 }
 
@@ -199,7 +191,7 @@ impl NavigationPlatform for super::WinUI {
                                 if let Ok(leading_children) = leading_panel.Children() {
                                     if depth > 0 {
                                         let state = state.clone();
-                                        let back = make_back_button(move || {
+                                        let back = make_back_button(route_ctx, move || {
                                             state.pop();
                                         });
                                         super::ignore_error(
