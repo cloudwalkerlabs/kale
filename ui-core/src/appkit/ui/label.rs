@@ -71,6 +71,13 @@ static PROP_WEIGHT: Prop<Label, Retained<NSTextField>, FontWeight> = Prop::new(|
     invalidate_layout(view);
 });
 
+static PROP_SELECTABLE: Prop<Label, Retained<NSTextField>, bool> = Prop::new(|view, selectable| {
+    if !selectable {
+        view.abortEditing();
+    }
+    view.setSelectable(selectable);
+});
+
 impl crate::widgets::Label for Label {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
@@ -147,6 +154,12 @@ impl crate::widgets::Label for Label {
                     HorizontalAlignment::Right => NSTextAlignment::Right,
                 }
             });
+        })
+    }
+
+    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_keyed("selectable", move |view, ctx| {
+            PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
         })
     }
 }

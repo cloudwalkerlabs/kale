@@ -110,14 +110,20 @@ Goal: Replace visual-only workarounds with real native semantics for custom cont
 - JMAP Mail uses the selection pair on message rows. A checkmark identifies the active message visually and `Pressable::selected` exposes the state to assistive technology.
 - See the [theming manual](./manual/03-ui/modifiers-and-styling.md#4-reusable-components-projecting-theme-tokens) for usage and the [theme provider handoff](./theme-provider-handoff.md) for the separate stock Toggle and Slider accent work.
 
-### 3.3 Selectable read-only text and native toolbar commands
+### 3.3a Selectable read-only text *(Implemented)*
+
+- **Evidence:** [Native commands, row selection, and reader text](../demos/jmap-client/gaps.md#native-commands-row-selection-and-reader-text).
+- [`Label`](../ui-core/src/widgets/label.rs) accepts a boolean signal via `.selectable(...)` (defaulting to `false` to preserve lightweight label behavior).
+- AppKit binds `NSTextField::setSelectable` (aborting active editing when toggled off). UIKit keeps plain labels on `UILabel` and uses a non-editable, non-scrolling, transparent `UITextView` with zero container inset and zero line fragment padding when `.selectable(...)` is configured. Android binds `TextView::setTextIsSelectable`. GTK binds `gtk4::Label::set_selectable`. WinUI binds `TextBlock::SetIsTextSelectionEnabled`. `MockPlatform` records the reactive `selectable` flag on `MockNode`.
+- JMAP Mail enables `.selectable(true)` on the message reader's subject, sender/recipient metadata, and body prose. `TextInput::read_only` remains documented in the [widgets manual](./manual/03-ui/widgets-overview.md#label) as the escape hatch when full caret/editor semantics are wanted.
+
+### 3.3b Native toolbar commands and desktop keyboard list navigation
 
 - **Evidence:** [Native commands, row selection, and reader text](../demos/jmap-client/gaps.md#native-commands-row-selection-and-reader-text).
 - **Proposed API:**
-  - **Selectable text:** Add `.selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self` to `Label` (default `false` to preserve lightweight label behavior), backed by native text selection (`NSTextField::setSelectable`, `TextView::setTextIsSelectable`, `gtk4::Label::set_selectable`, `TextBlock::SetIsTextSelectionEnabled`, and a selectable read-only `UITextView` or equivalent on UIKit). Keep `TextInput::read_only` documented as the escape hatch when full caret/editor semantics are wanted.
   - **Native toolbar/command slots:** Extend `NavigationStack` route metadata (`NavRoute` / screen options in [`ui-core/src/widgets/navigation_stack.rs`](../ui-core/src/widgets/navigation_stack.rs)) with optional leading and trailing native bar actions (title/icon/accessibility label/enabled/callback) that map to `UINavigationItem`, Android toolbar/action bar, AppKit/GTK/WinUI header bar actions.
   - **Desktop keyboard list navigation:** Document and verify arrow-key movement and Enter/Space activation in recycled desktop lists (`NSCollectionView`, `gtk4::ListView`, WinUI `List`).
-- **Acceptance:** Users can select and copy message body text on all five backends; Folders and Refresh live in native screen chrome on compact navigation; arrow keys and activation work in a recycled desktop list.
+- **Acceptance:** Folders and Refresh live in native screen chrome on compact navigation; arrow keys and activation work in a recycled desktop list.
 
 ---
 

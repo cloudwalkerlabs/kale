@@ -198,10 +198,14 @@ before adding new structural hosts.
   selection, inverse surface, and accent foreground roles to `ThemeColors`.
   JMAP Mail uses the selection pair and a checkmark on its active message row.
   See the [theming manual](./manual/03-ui/modifiers-and-styling.md#4-reusable-components-projecting-theme-tokens).
-- [ ] **Selectable read-only text and native toolbar commands.** Add opt-in
-  text selection on `Label` (or documented reader text mode) and screen-level
-  leading/trailing native toolbar actions on `NavigationStack`, plus desktop
-  keyboard list navigation checks.
+- [x] **Selectable read-only text.** Added opt-in `.selectable(...)` on `Label`
+  across AppKit (`NSTextField`), UIKit (non-editable non-scrolling `UITextView`
+  while keeping plain labels on `UILabel`), Android (`TextView`), GTK
+  (`gtk4::Label`), WinUI (`TextBlock`), and `MockPlatform`, and enabled it on
+  JMAP Mail reader prose and headers.
+- [ ] **Native toolbar commands and desktop keyboard list navigation.** Add
+  screen-level leading/trailing native toolbar actions on `NavigationStack`,
+  plus desktop keyboard list navigation checks.
 
 **Wave 4 — Native drawer, Android Material bottom sheet, and adaptive recipes**
 

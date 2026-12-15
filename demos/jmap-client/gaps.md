@@ -112,10 +112,11 @@ at large system text sizes.
 The inbox uses an in-content `Flex` with Folders and Refresh buttons and keys its
 `Pressable` rows by message ID. The shared `NavigationStack` exposes titles and
 `List` exposes scroll state, while the app owns row activation and selection.
-The body is an inert `Label`. Add native toolbar and command placement, keyed
-selection semantics, and selectable read-only text or a supported native reader
-recipe. Build on the existing `ContextMenu`, `TextInput::read_only`, and
-accessibility metadata. [Mail panes](src/panes.rs) ·
+The reader's subject, header metadata, and body now opt into native text
+selection via `Label::selectable(true)` across all five backends. Add native
+toolbar and command placement and verify desktop keyboard list navigation. Build
+on the existing `ContextMenu`, `TextInput::read_only`, and accessibility
+metadata. [Mail panes](src/panes.rs) ·
 [NavigationStack API](../../ui-core/src/widgets/navigation_stack.rs) ·
 [List API](../../ui-core/src/widgets/list.rs) · [Label API](../../ui-core/src/widgets/label.rs)
 

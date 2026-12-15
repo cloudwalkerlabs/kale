@@ -132,6 +132,14 @@ static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight|
     let _ = env.delete_local_ref(typeface);
 });
 
+static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectable| {
+    view.call_void(
+        "setTextIsSelectable",
+        "(Z)V",
+        &[JValue::Bool(u8::from(selectable))],
+    );
+});
+
 impl widgets::Label for Label {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
@@ -195,6 +203,12 @@ impl widgets::Label for Label {
                     .map_or(LayoutDirection::Ltr, |dir| dir.read());
                 alignment.read().resolve(dir)
             });
+        })
+    }
+
+    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_keyed("selectable", move |view, ctx| {
+            PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
         })
     }
 }

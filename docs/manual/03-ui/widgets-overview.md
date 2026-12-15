@@ -35,9 +35,12 @@ Label::new(move || format!("Hello, {}", name.read()))
     .color(Color::Label.into_signal())              // Semantic or Rgba color
     .alignment(TextAlignment::Leading.into_signal()) // Leading | Center | Trailing
     .max_lines(Some(2).into_signal())               // None = unlimited
+    .selectable(true)                               // Signal<Value = bool>, default false
 ```
 
-Every builder method takes a `Signal`, so font size, color, weight, alignment, and line limit can all react to state or `COLOR_SCHEME`. Inside a [`ThemeProvider`](./modifiers-and-styling.md#reactive-theme-provider-theme--themeprovider), unset `color`, `font_size`, and `font_weight` automatically inherit `theme.colors.text_primary`, `theme.typography.body.font_size`, and `theme.typography.body.font_weight`.
+Every builder method takes a `Signal`, so font size, color, weight, alignment, line limit, and selection can all react to state or `COLOR_SCHEME`. Inside a [`ThemeProvider`](./modifiers-and-styling.md#reactive-theme-provider-theme--themeprovider), unset `color`, `font_size`, and `font_weight` automatically inherit `theme.colors.text_primary`, `theme.typography.body.font_size`, and `theme.typography.body.font_weight`.
+
+`selectable(...)` defaults to `false` to preserve lightweight label behavior (including `UILabel` on iOS). When enabled, each backend exposes native text selection and copy (`NSTextField::setSelectable` on AppKit, a non-editable non-scrolling `UITextView` on UIKit, `TextView::setTextIsSelectable` on Android, `gtk4::Label::set_selectable` on GTK, and `TextBlock::SetIsTextSelectionEnabled` on WinUI). Use `TextInput::read_only(true)` when you want full caret/editor semantics instead of read-only prose selection.
 
 ---
 
