@@ -111,7 +111,27 @@ fn resolve_tint_hex_and_alpha(color: Color, scheme: ColorScheme) -> (String, f64
             ColorScheme::Dark => (0.18, 0.18, 0.18, 1.0),
             ColorScheme::Light => (0.94, 0.94, 0.94, 1.0),
         },
-        Color::Accent => (0.0, 0.47, 0.84, 1.0),
+        Color::Accent | Color::Selection | Color::OnAccent | Color::OnSelection => {
+            use naui_winui3::Microsoft::UI::Xaml::Media::SolidColorBrush;
+            let resolved = super::label::color_brush(color)
+                .and_then(|brush| brush.cast::<SolidColorBrush>())
+                .and_then(|brush| brush.Color());
+            match resolved {
+                Ok(color) => {
+                    let channel = |value| f32::from(value) / 255.0;
+                    (
+                        channel(color.R),
+                        channel(color.G),
+                        channel(color.B),
+                        channel(color.A),
+                    )
+                }
+                Err(_) if matches!(color, Color::Accent | Color::Selection) => {
+                    (0.0, 0.40, 0.75, 1.0)
+                }
+                Err(_) => (1.0, 1.0, 1.0, 1.0),
+            }
+        }
         Color::Destructive => (0.77, 0.17, 0.11, 1.0),
         Color::Separator => match scheme {
             ColorScheme::Dark => (1.0, 1.0, 1.0, 0.15),

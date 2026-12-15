@@ -15,6 +15,16 @@ pub struct ThemeColors {
     pub text_secondary: Color,
     /// Brand or primary-action accent color.
     pub accent: Color,
+    /// Foreground for custom content on `accent`.
+    pub on_accent: Color,
+    /// Fill for selected rows and active navigation entries.
+    pub selection: Color,
+    /// Foreground on `selection`.
+    pub on_selection: Color,
+    /// Contrasting surface for banners, sidebars, and similar regions.
+    pub inverse_surface: Color,
+    /// Foreground on `inverse_surface`.
+    pub on_inverse_surface: Color,
     /// Border, divider, or card outline color.
     pub outline: Color,
 }
@@ -27,6 +37,11 @@ impl Default for ThemeColors {
             text_primary: Color::Label,
             text_secondary: Color::SecondaryLabel,
             accent: Color::Accent,
+            on_accent: Color::OnAccent,
+            selection: Color::Selection,
+            on_selection: Color::OnSelection,
+            inverse_surface: Color::Label,
+            on_inverse_surface: Color::Background,
             outline: Color::Separator,
         }
     }
@@ -133,18 +148,7 @@ pub(crate) fn contrasting_foreground(background: Color) -> Color {
     const DARK_INK: Color = Color::rgba(0.06, 0.08, 0.12, 1.0);
     const WHITE: Color = Color::rgba(1.0, 1.0, 1.0, 1.0);
 
-    fn linear(c: f32) -> f32 {
-        let c = c.clamp(0.0, 1.0);
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    }
-
-    fn relative_luminance(r: f32, g: f32, b: f32) -> f32 {
-        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-    }
+    use super::color::relative_luminance;
 
     fn contrast_ratio(l1: f32, l2: f32) -> f32 {
         let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
@@ -239,6 +243,7 @@ mod tests {
                 text_secondary: Color::rgba(0.36, 0.42, 0.50, 1.0),
                 accent: Color::rgba(0.11, 0.42, 0.88, 1.0),
                 outline: Color::rgba(0.84, 0.87, 0.92, 1.0),
+                ..ThemeColors::default()
             },
             corner_radius: 14.0,
             ..Theme::default()
@@ -254,6 +259,7 @@ mod tests {
                 text_secondary: Color::rgba(0.64, 0.70, 0.78, 1.0),
                 accent: Color::rgba(0.38, 0.67, 1.0, 1.0),
                 outline: Color::rgba(0.24, 0.29, 0.37, 1.0),
+                ..ThemeColors::default()
             },
             corner_radius: 14.0,
             ..Theme::default()

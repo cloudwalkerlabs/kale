@@ -194,9 +194,10 @@ before adding new structural hosts.
   the five native backends and `MockPlatform`, and adopted them in JMAP Mail
   commands, folder entries, and message rows. WinUI exposes selection through
   UI Automation item status.
-- [ ] **Theme color roles for selection and inverse surfaces.** Extend
-  `ThemeColors` with selection/on-selection, inverse surface/foreground, and
-  on-accent pairs verified in light, dark, and high-contrast modes.
+- [x] **Theme color roles for selection and inverse surfaces.** Added paired
+  selection, inverse surface, and accent foreground roles to `ThemeColors`.
+  JMAP Mail uses the selection pair and a checkmark on its active message row.
+  See the [theming manual](./manual/03-ui/modifiers-and-styling.md#4-reusable-components-projecting-theme-tokens).
 - [ ] **Selectable read-only text and native toolbar commands.** Add opt-in
   text selection on `Label` (or documented reader text mode) and screen-level
   leading/trailing native toolbar actions on `NavigationStack`, plus desktop

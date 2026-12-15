@@ -104,17 +104,11 @@ Goal: Replace visual-only workarounds with real native semantics for custom cont
 - WinUI keeps the normal system button colors in High Contrast, including the foreground that would otherwise use system GrayText when disabled. Use the enabled signal to make disabled custom content visually distinct. Native disabled semantics still apply.
 - **Verification:** Activate an enabled command with the pointer or keyboard and confirm a disabled command ignores the same input. Change selection and confirm the old row clears its accessibility state. Scroll a long mailbox to exercise row reuse and check the reported state with the platform accessibility tooling. WinUI localized selection status and spoken screen-reader checks are follow-ups.
 
-### 3.2 Theme semantic color roles for selection and inverse surfaces
+### 3.2 Theme semantic color roles for selection and inverse surfaces *(Implemented)*
 
-- **Evidence:** [Color roles](../demos/jmap-client/gaps.md#layout-issues-still-handled-in-the-app).
-- **Proposed API:**
-  - Extend `ThemeColors` ([`ui-core/src/widgets/theme.rs`](../ui-core/src/widgets/theme.rs)) with explicit pairs for:
-    - `selection` and `on_selection` (selected list rows, active navigation items)
-    - `inverse_surface` and `on_inverse_surface` (dark sidebars, snackbars/banners, high-contrast toolbars)
-    - `on_accent` (foreground text/icons on accent-filled surfaces)
-  - Provide platform-aware defaults in `ThemeColors::default()` (and consider adding `Color::Selection` / `Color::OnSelection` if native system accent-selection tinting is needed).
-  - Coordinate with the existing `Toggle` / `Slider` accent follow-up from [theme-provider-handoff.md](./theme-provider-handoff.md).
-- **Acceptance:** Verify contrast in light, dark, and high-contrast modes across all five backends; confirm selected rows are clearly distinct on light AppKit and remain identifiable without relying on color alone (paired with 3.1).
+- [`ThemeColors`](../ui-core/src/widgets/theme.rs) pairs `selection` with `on_selection`, `inverse_surface` with `on_inverse_surface`, and `accent` with `on_accent`. Defaults resolve through native palette colors. Custom components apply the pairs to their surfaces, text, and image tints.
+- JMAP Mail uses the selection pair on message rows. A checkmark identifies the active message visually and `Pressable::selected` exposes the state to assistive technology.
+- See the [theming manual](./manual/03-ui/modifiers-and-styling.md#4-reusable-components-projecting-theme-tokens) for usage and the [theme provider handoff](./theme-provider-handoff.md) for the separate stock Toggle and Slider accent work.
 
 ### 3.3 Selectable read-only text and native toolbar commands
 

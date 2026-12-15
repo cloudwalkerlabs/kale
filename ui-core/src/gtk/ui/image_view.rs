@@ -8,7 +8,7 @@ use glib::translate::ToGlibPtr;
 use gtk4::accessible::AccessibleExtManual;
 use gtk4::gdk::{self, Texture};
 use gtk4::graphene;
-use gtk4::prelude::{AccessibleExt, PaintableExt, SnapshotExt};
+use gtk4::prelude::{AccessibleExt, PaintableExt, SnapshotExt, WidgetExt};
 use gtk4::subclass::prelude::PaintableImpl;
 use reactive_core::{Signal, SignalExt};
 use std::cell::RefCell;
@@ -199,7 +199,11 @@ impl VectorPaintable {
     }
 }
 
-fn resolve_rgba(color: Color, scheme: ColorScheme) -> gdk::RGBA {
+// GTK still exposes named CSS color lookup through StyleContext.
+#[allow(deprecated)]
+fn resolve_rgba(picture: &gtk4::Picture, color: Color, scheme: ColorScheme) -> gdk::RGBA {
+    use gtk4::prelude::StyleContextExt;
+
     match color {
         Color::Rgba { r, g, b, a } => gdk::RGBA::new(r, g, b, a),
         Color::Label => match scheme {
@@ -218,7 +222,14 @@ fn resolve_rgba(color: Color, scheme: ColorScheme) -> gdk::RGBA {
             ColorScheme::Dark => gdk::RGBA::new(0.17, 0.17, 0.18, 1.0),
             ColorScheme::Light => gdk::RGBA::new(0.93, 0.93, 0.94, 1.0),
         },
-        Color::Accent => gdk::RGBA::new(0.21, 0.52, 0.89, 1.0),
+        Color::Accent | Color::Selection => picture
+            .style_context()
+            .lookup_color("theme_selected_bg_color")
+            .unwrap_or_else(|| gdk::RGBA::new(0.21, 0.52, 0.89, 1.0)),
+        Color::OnAccent | Color::OnSelection => picture
+            .style_context()
+            .lookup_color("theme_selected_fg_color")
+            .unwrap_or(gdk::RGBA::WHITE),
         Color::Destructive => gdk::RGBA::new(0.88, 0.11, 0.14, 1.0),
         Color::Separator => match scheme {
             ColorScheme::Dark => gdk::RGBA::new(1.0, 1.0, 1.0, 0.15),
@@ -305,7 +316,7 @@ impl Image for ImageView {
                     .as_ref()
                     .map(Signal::read)
                     .unwrap_or(ColorScheme::Light);
-                let rgba = color.read().map(|c| resolve_rgba(c, scheme));
+                let rgba = color.read().map(|c| resolve_rgba(&picture, c, scheme));
                 if let Some(paintable) = picture
                     .paintable()
                     .and_then(|p| p.downcast::<VectorPaintable>().ok())

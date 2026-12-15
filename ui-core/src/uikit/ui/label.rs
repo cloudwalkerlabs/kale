@@ -155,7 +155,8 @@ pub(super) fn native_color(color: Color) -> Retained<objc2_ui_kit::UIColor> {
             Color::SecondaryLabel => msg_send![class, secondaryLabelColor],
             Color::Background => msg_send![class, systemBackgroundColor],
             Color::SecondaryBackground => msg_send![class, secondarySystemBackgroundColor],
-            Color::Accent => msg_send![class, systemBlueColor],
+            Color::Accent | Color::Selection => msg_send![class, systemBlueColor],
+            Color::OnAccent | Color::OnSelection => on_accent_color(),
             Color::Destructive => msg_send![class, systemRedColor],
             Color::Separator => msg_send![class, separatorColor],
             Color::Rgba { r, g, b, a } => UIColor::colorWithRed_green_blue_alpha(
@@ -166,4 +167,28 @@ pub(super) fn native_color(color: Color) -> Retained<objc2_ui_kit::UIColor> {
             ),
         }
     }
+}
+
+fn on_accent_color() -> Retained<objc2_ui_kit::UIColor> {
+    use block2::RcBlock;
+    use objc2_ui_kit::{UIColor, UITraitCollection};
+    use std::ptr::{NonNull, null_mut};
+
+    let black = UIColor::blackColor();
+    let white = UIColor::whiteColor();
+    let provider = RcBlock::new(move |traits: NonNull<UITraitCollection>| {
+        let accent =
+            UIColor::systemBlueColor().resolvedColorWithTraitCollection(unsafe { traits.as_ref() });
+        let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
+        let rgb = unsafe { accent.getRed_green_blue_alpha(&mut r, &mut g, &mut b, null_mut()) };
+        let foreground =
+            if rgb && crate::widgets::prefers_black_foreground(r as f32, g as f32, b as f32) {
+                &black
+            } else {
+                &white
+            };
+        NonNull::from(&**foreground)
+    });
+    // UIKit copies the provider, which retains both of its possible return colors.
+    unsafe { UIColor::colorWithDynamicProvider(&provider) }
 }

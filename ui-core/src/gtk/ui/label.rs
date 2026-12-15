@@ -153,7 +153,8 @@ pub(super) fn css_color(color: Color) -> String {
         Color::SecondaryLabel => "alpha(@theme_fg_color, 0.65)".to_string(),
         Color::Background => "@theme_bg_color".to_string(),
         Color::SecondaryBackground => "@theme_base_color".to_string(),
-        Color::Accent => "@theme_selected_bg_color".to_string(),
+        Color::Accent | Color::Selection => "@theme_selected_bg_color".to_string(),
+        Color::OnAccent | Color::OnSelection => "@theme_selected_fg_color".to_string(),
         Color::Destructive => "@error_color".to_string(),
         Color::Separator => "alpha(@theme_fg_color, 0.25)".to_string(),
         value @ Color::Rgba { .. } => {

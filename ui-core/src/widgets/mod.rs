@@ -2,6 +2,8 @@ mod accessibility;
 mod alert;
 mod button;
 mod color;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+pub(crate) use color::prefers_black_foreground;
 mod common_modifiers;
 mod context_menu;
 mod divider;

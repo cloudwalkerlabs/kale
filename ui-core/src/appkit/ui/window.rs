@@ -1,7 +1,7 @@
 use crate::apple_view_props;
 use crate::widgets::{
-    COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonModifiers, CommonWindow, ContentBounds,
-    EdgeInsets, Modifier, NativeView, NativeViewRegistry,
+    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, Modifier, NativeView,
+    NativeViewRegistry,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -87,7 +87,7 @@ struct MountState {
     content: RefCell<Option<(Retained<NSView>, EdgeInsets)>>,
     constraints: RefCell<Option<[Retained<NSLayoutConstraint>; 4]>>,
     constrain_content: bool,
-    scheme: OnceCell<StoredSignal<ColorScheme>>,
+    appearance: OnceCell<StoredSignal<Retained<objc2_app_kit::NSAppearance>>>,
     content_bounds: OnceCell<StoredSignal<ContentBounds>>,
     pending_bounds: Cell<Option<ContentBounds>>,
 }
@@ -109,8 +109,8 @@ define_class!(
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
         fn appearance_changed(&self) {
             unsafe { let _: () = msg_send![super(self), viewDidChangeEffectiveAppearance]; }
-            if let Some(scheme) = self.ivars().scheme.get() {
-                scheme.update_if_changes(crate::appkit::appearance::color_scheme(&self.effectiveAppearance()));
+            if let Some(appearance) = self.ivars().appearance.get() {
+                appearance.update_if_changes(self.effectiveAppearance());
             }
         }
 
@@ -289,11 +289,8 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
     parent.addSubview(&host);
     MountedView::new(mtm, |ctx| {
         provide_locale(ctx, mtm);
-        let scheme = ctx.provide_context(
-            &COLOR_SCHEME,
-            crate::appkit::appearance::color_scheme(&host.effectiveAppearance()),
-        );
-        let _ = host.ivars().scheme.set(scheme);
+        let appearance = crate::appkit::appearance::provide(ctx, host.effectiveAppearance());
+        let _ = host.ivars().appearance.set(appearance);
         let initial_size = host.bounds().size;
         MountHost::provide_content_bounds(
             &host,

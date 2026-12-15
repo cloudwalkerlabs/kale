@@ -73,7 +73,9 @@ fn brand_light_theme() -> Theme {
             text_primary: Color::rgba(0.09, 0.12, 0.18, 1.0),
             text_secondary: Color::rgba(0.36, 0.42, 0.51, 1.0),
             accent: Color::rgba(0.11, 0.42, 0.88, 1.0),
+            on_accent: Color::rgba(1.0, 1.0, 1.0, 1.0),
             outline: Color::rgba(0.82, 0.86, 0.91, 1.0),
+            ..ThemeColors::default()
         },
         typography: ThemeTypography {
             body: TextStyle {
@@ -103,7 +105,9 @@ fn brand_dark_theme() -> Theme {
             text_primary: Color::rgba(0.94, 0.96, 0.99, 1.0),
             text_secondary: Color::rgba(0.65, 0.71, 0.80, 1.0),
             accent: Color::rgba(0.35, 0.65, 1.0, 1.0),
+            on_accent: Color::rgba(0.08, 0.10, 0.14, 1.0),
             outline: Color::rgba(0.24, 0.29, 0.38, 1.0),
+            ..ThemeColors::default()
         },
         typography: ThemeTypography {
             body: TextStyle {

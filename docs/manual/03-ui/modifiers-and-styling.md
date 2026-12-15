@@ -96,6 +96,9 @@ Flex::new(
 | `Color::Background` | Primary window/page background |
 | `Color::SecondaryBackground` | Grouped card/surface background |
 | `Color::Accent` | System accent / tint color |
+| `Color::OnAccent` | Foreground on the system accent fill |
+| `Color::Selection` | System selection fill for rows and navigation entries |
+| `Color::OnSelection` | Foreground on the system selection fill |
 | `Color::Destructive` | Error / destructive action color |
 | `Color::Separator` | Hairline borders and dividers |
 | `Color::rgba(r, g, b, a)` | Explicit linear/sRGB `0.0..=1.0` color |
@@ -132,6 +135,11 @@ To share a brand palette, typography scale, spacing scale, and card radius acros
 | `ThemeColors` | `text_primary` | `Color` (`Color::Label`) | Primary foreground text |
 | `ThemeColors` | `text_secondary` | `Color` (`Color::SecondaryLabel`) | Muted/secondary text & input placeholder |
 | `ThemeColors` | `accent` | `Color` (`Color::Accent`) | Brand or primary-action accent color |
+| `ThemeColors` | `on_accent` | `Color` (`Color::OnAccent`) | Foreground on custom accent-filled surfaces |
+| `ThemeColors` | `selection` | `Color` (`Color::Selection`) | Selected row or active navigation background |
+| `ThemeColors` | `on_selection` | `Color` (`Color::OnSelection`) | Foreground on a selected surface |
+| `ThemeColors` | `inverse_surface` | `Color` (`Color::Label`) | Contrasting surface for a banner, snackbar, or sidebar |
+| `ThemeColors` | `on_inverse_surface` | `Color` (`Color::Background`) | Foreground on an inverse surface |
 | `ThemeColors` | `outline` | `Color` (`Color::Separator`) | Border, divider, or card outline |
 | `ThemeTypography` | `body` | `TextStyle` (`14.0`, `FontWeight::Regular`) | Default body copy style |
 | `ThemeTypography` | `heading` | `TextStyle` (`20.0`, `FontWeight::Bold`) | Screen / section heading style |
@@ -243,6 +251,24 @@ fn themed_card<C: Component + 'static>(
     }
 }
 ```
+
+For a custom row, bind `selection` to the surface and `on_selection` to the text and icon tint when the row is active. Bind the same signal to `Pressable::selected` and include a checkmark or another visible indicator for users who distinguish selection by shape. An inverse surface swaps the platform's primary text and background roles by default. Accent-filled custom content uses `accent` and `on_accent`. Supply both members of any pair you customize so the foreground stays readable in each palette.
+
+```rust
+let theme = use_theme(ctx).expect("banner theme");
+let surface = theme.clone();
+let banner = Flex::new(FlexProps::default().into_signal())
+    .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
+    .surface_style(move || SurfaceStyle {
+        background: Some(surface.read().colors.inverse_surface),
+        ..Default::default()
+    })
+    .with_child(move |_| {
+        Label::new("Changes saved").color(move || theme.read().colors.on_inverse_surface)
+    });
+```
+
+When upgrading a full `ThemeColors` struct literal, provide the new roles or use `..ThemeColors::default()` for uncustomized fields.
 
 ### 5. Nested Overrides
 
