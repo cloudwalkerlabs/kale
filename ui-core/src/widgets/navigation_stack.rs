@@ -279,3 +279,356 @@ pub(crate) fn bind_routes<P, R, Page>(
         drop(disposed);
     });
 }
+
+#[cfg(any(test, feature = "appkit", feature = "android"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NavBarSpan {
+    pub x: f32,
+    pub width: f32,
+}
+
+#[cfg(any(test, feature = "appkit", feature = "android"))]
+pub(crate) struct NavBarLayoutInput<'a> {
+    pub bar_width: f32,
+    pub inset_x: f32,
+    pub item_gap: f32,
+    pub group_gap: f32,
+    pub min_title_width: f32,
+    pub back_width: Option<f32>,
+    pub leading_widths: &'a [f32],
+    pub trailing_widths: &'a [f32],
+    pub overflow_width: f32,
+    pub title_intrinsic_width: f32,
+    pub center_title: bool,
+    pub rtl: bool,
+}
+
+#[cfg(any(test, feature = "appkit", feature = "android"))]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NavBarLayoutResult {
+    pub back: Option<NavBarSpan>,
+    pub leading: Vec<Option<NavBarSpan>>,
+    pub trailing: Vec<Option<NavBarSpan>>,
+    pub overflow: Option<NavBarSpan>,
+    pub title: NavBarSpan,
+    pub overflow_leading: Vec<usize>,
+    pub overflow_trailing: Vec<usize>,
+}
+
+#[cfg(any(test, feature = "appkit", feature = "android"))]
+pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult {
+    let bar_width = input.bar_width.max(0.0);
+    let inset_x = input.inset_x.max(0.0);
+    let item_gap = input.item_gap.max(0.0);
+    let group_gap = input.group_gap.max(0.0);
+    let avail = (bar_width - 2.0 * inset_x).max(0.0);
+
+    let group_width = |items: &[f32]| -> f32 {
+        if items.is_empty() {
+            0.0
+        } else {
+            items.iter().copied().sum::<f32>() + item_gap * (items.len() - 1) as f32
+        }
+    };
+
+    let back_w = input.back_width.unwrap_or(0.0).max(0.0);
+    let has_back = input.back_width.is_some();
+
+    let leading_total = |count: usize| -> f32 {
+        let items_w = group_width(&input.leading_widths[..count]);
+        match (has_back, count > 0) {
+            (true, true) => back_w + item_gap + items_w,
+            (true, false) => back_w,
+            (false, true) => items_w,
+            (false, false) => 0.0,
+        }
+    };
+
+    let trailing_total = |count: usize, with_overflow: bool| -> f32 {
+        let items_w = group_width(&input.trailing_widths[..count]);
+        let ov_w = if with_overflow {
+            input.overflow_width.max(0.0)
+        } else {
+            0.0
+        };
+        match (count > 0, with_overflow) {
+            (true, true) => items_w + item_gap + ov_w,
+            (true, false) => items_w,
+            (false, true) => ov_w,
+            (false, false) => 0.0,
+        }
+    };
+
+    let title_reserve = if input.title_intrinsic_width > 0.0 {
+        input
+            .title_intrinsic_width
+            .min(input.min_title_width.max(0.0))
+    } else {
+        0.0
+    };
+
+    let needed_with = |lead_n: usize, trail_n: usize, with_overflow: bool| -> f32 {
+        let lw = leading_total(lead_n);
+        let tw = trailing_total(trail_n, with_overflow);
+        let mut total = lw + tw;
+        if title_reserve > 0.0 {
+            total += title_reserve;
+            if lw > 0.0 {
+                total += group_gap;
+            }
+            if tw > 0.0 {
+                total += group_gap;
+            }
+        } else if lw > 0.0 && tw > 0.0 {
+            total += group_gap;
+        }
+        total
+    };
+
+    let all_fit = needed_with(
+        input.leading_widths.len(),
+        input.trailing_widths.len(),
+        false,
+    ) <= avail + 0.01;
+
+    let (vis_lead, vis_trail, has_overflow) = if all_fit {
+        (
+            input.leading_widths.len(),
+            input.trailing_widths.len(),
+            false,
+        )
+    } else {
+        let mut lead_n = 0usize;
+        let mut trail_n = 0usize;
+        // Allocate within the shared width budget while reserving the overflow trigger.
+        while lead_n < input.leading_widths.len()
+            && needed_with(lead_n + 1, trail_n, true) <= avail + 0.01
+        {
+            lead_n += 1;
+        }
+        while trail_n < input.trailing_widths.len()
+            && needed_with(lead_n, trail_n + 1, true) <= avail + 0.01
+        {
+            trail_n += 1;
+        }
+        (lead_n, trail_n, true)
+    };
+
+    let mirror = |span: NavBarSpan| -> NavBarSpan {
+        if input.rtl {
+            NavBarSpan {
+                x: (bar_width - (span.x + span.width)).max(0.0),
+                width: span.width,
+            }
+        } else {
+            span
+        }
+    };
+
+    let mut start_x = inset_x;
+    let back = if has_back {
+        let w = back_w.min(avail);
+        let span = mirror(NavBarSpan {
+            x: start_x,
+            width: w,
+        });
+        start_x += w;
+        Some(span)
+    } else {
+        None
+    };
+
+    let mut leading = vec![None; input.leading_widths.len()];
+    for (i, &w) in input.leading_widths.iter().take(vis_lead).enumerate() {
+        if has_back || i > 0 {
+            start_x += item_gap;
+        }
+        leading[i] = Some(mirror(NavBarSpan {
+            x: start_x,
+            width: w,
+        }));
+        start_x += w;
+    }
+
+    let mut end_x = (bar_width - inset_x).max(start_x);
+    let overflow = if has_overflow {
+        let w = input
+            .overflow_width
+            .max(0.0)
+            .min((end_x - start_x).max(0.0));
+        end_x -= w;
+        Some(mirror(NavBarSpan { x: end_x, width: w }))
+    } else {
+        None
+    };
+
+    let mut trailing = vec![None; input.trailing_widths.len()];
+    // Place visible trailing items right-to-left so index 0 is leftmost in LTR.
+    for i in (0..vis_trail).rev() {
+        if has_overflow || i + 1 < vis_trail {
+            end_x = (end_x - item_gap).max(start_x);
+        }
+        let w = input.trailing_widths[i].min((end_x - start_x).max(0.0));
+        end_x -= w;
+        trailing[i] = Some(mirror(NavBarSpan { x: end_x, width: w }));
+    }
+
+    let title_left = if start_x > inset_x {
+        (start_x + group_gap).min(end_x)
+    } else {
+        start_x
+    };
+    let title_right = if end_x < bar_width - inset_x {
+        (end_x - group_gap).max(title_left)
+    } else {
+        end_x
+    };
+    let title_avail = (title_right - title_left).max(0.0);
+    let title_w = input.title_intrinsic_width.max(0.0).min(title_avail);
+    let title_x = if input.center_title {
+        ((bar_width - title_w) * 0.5).clamp(title_left, (title_right - title_w).max(title_left))
+    } else {
+        title_left
+    };
+    let title = mirror(NavBarSpan {
+        x: title_x,
+        width: title_w,
+    });
+
+    let overflow_leading = (vis_lead..input.leading_widths.len()).collect();
+    let overflow_trailing = (vis_trail..input.trailing_widths.len()).collect();
+
+    NavBarLayoutResult {
+        back,
+        leading,
+        trailing,
+        overflow,
+        title,
+        overflow_leading,
+        overflow_trailing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NavBarLayoutInput, NavBarSpan, layout_nav_bar};
+
+    fn assert_no_overlap(spans: &[NavBarSpan]) {
+        let mut sorted = spans.to_vec();
+        sorted.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for pair in sorted.windows(2) {
+            assert!(
+                pair[0].x + pair[0].width <= pair[1].x + 0.01,
+                "overlapping spans: {:?} and {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn narrow_bar_uses_shared_width_budget_and_overflows_without_overlap() {
+        // Two 180pt groups on a 320pt bar cannot both fit without overlapping.
+        let result = layout_nav_bar(NavBarLayoutInput {
+            bar_width: 320.0,
+            inset_x: 12.0,
+            item_gap: 6.0,
+            group_gap: 8.0,
+            min_title_width: 48.0,
+            back_width: None,
+            leading_widths: &[90.0, 84.0],
+            trailing_widths: &[90.0, 84.0],
+            overflow_width: 32.0,
+            title_intrinsic_width: 80.0,
+            center_title: true,
+            rtl: false,
+        });
+
+        assert!(result.overflow.is_some());
+        assert!(
+            !result.overflow_leading.is_empty() || !result.overflow_trailing.is_empty(),
+            "excess actions must move into overflow"
+        );
+
+        let mut spans = Vec::new();
+        if let Some(s) = result.back {
+            spans.push(s);
+        }
+        spans.extend(result.leading.iter().flatten().copied());
+        spans.extend(result.trailing.iter().flatten().copied());
+        if let Some(s) = result.overflow {
+            spans.push(s);
+        }
+        if result.title.width > 0.0 {
+            spans.push(result.title);
+        }
+        assert_no_overlap(&spans);
+        for span in &spans {
+            assert!(span.x >= 0.0 && span.x + span.width <= 320.01);
+        }
+    }
+
+    #[test]
+    fn label_growth_after_mount_moves_excess_to_overflow() {
+        let short = layout_nav_bar(NavBarLayoutInput {
+            bar_width: 320.0,
+            inset_x: 12.0,
+            item_gap: 6.0,
+            group_gap: 8.0,
+            min_title_width: 48.0,
+            back_width: None,
+            leading_widths: &[48.0],
+            trailing_widths: &[48.0],
+            overflow_width: 32.0,
+            title_intrinsic_width: 60.0,
+            center_title: true,
+            rtl: false,
+        });
+        assert!(short.overflow.is_none());
+        assert!(short.overflow_trailing.is_empty());
+
+        let grown = layout_nav_bar(NavBarLayoutInput {
+            bar_width: 320.0,
+            inset_x: 12.0,
+            item_gap: 6.0,
+            group_gap: 8.0,
+            min_title_width: 48.0,
+            back_width: None,
+            leading_widths: &[180.0],
+            trailing_widths: &[140.0],
+            overflow_width: 32.0,
+            title_intrinsic_width: 60.0,
+            center_title: true,
+            rtl: false,
+        });
+        assert!(grown.overflow.is_some());
+        assert_eq!(grown.overflow_trailing, vec![0]);
+    }
+
+    #[test]
+    fn rtl_mirrors_leading_to_physical_right_and_trailing_to_physical_left() {
+        let rtl = layout_nav_bar(NavBarLayoutInput {
+            bar_width: 400.0,
+            inset_x: 12.0,
+            item_gap: 6.0,
+            group_gap: 8.0,
+            min_title_width: 48.0,
+            back_width: Some(50.0),
+            leading_widths: &[40.0],
+            trailing_widths: &[44.0],
+            overflow_width: 32.0,
+            title_intrinsic_width: 80.0,
+            center_title: true,
+            rtl: true,
+        });
+
+        let back = rtl.back.expect("back button");
+        let lead = rtl.leading[0].expect("leading button");
+        let trail = rtl.trailing[0].expect("trailing button");
+        // In RTL, Back is furthest right, then leading, then title, then trailing on the left.
+        assert!(back.x > lead.x);
+        assert!(lead.x > rtl.title.x);
+        assert!(rtl.title.x > trail.x);
+        assert_no_overlap(&[trail, rtl.title, lead, back]);
+    }
+}

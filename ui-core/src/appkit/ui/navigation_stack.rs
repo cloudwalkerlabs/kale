@@ -1,28 +1,37 @@
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::{
-    COLOR_SCHEME, ColorScheme, NativeView, NavBarAction, NavigationPlatform, NavigationStack,
-    bind_routes,
+    COLOR_SCHEME, ColorScheme, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavBarAction,
+    NavBarLayoutInput, NavigationPlatform, NavigationStack, bind_routes, layout_nav_bar,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton, NSColor,
-    NSFont, NSFontWeightSemibold, NSLineBreakMode, NSStackView, NSTextAlignment, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSFont, NSFontWeightSemibold, NSLineBreakMode, NSMenu, NSMenuItem, NSTextAlignment,
+    NSTextField, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use reactive_core::{SetupContext, Signal};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 const BAR_HEIGHT: f64 = 44.0;
-const BAR_INSET_X: f64 = 12.0;
+const BAR_INSET_X: f32 = 12.0;
+const BAR_ITEM_GAP: f32 = 6.0;
+const BAR_GROUP_GAP: f32 = 8.0;
+const MIN_TITLE_WIDTH: f32 = 48.0;
 
 struct NavPageIvars {
     bar: Retained<NSView>,
-    leading: Retained<NSStackView>,
+    back: Option<Retained<NSButton>>,
+    leading: Vec<(Retained<NSButton>, NavBarAction)>,
+    trailing: Vec<(Retained<NSButton>, NavBarAction)>,
+    overflow_btn: Retained<NSButton>,
+    overflow_actions: Rc<RefCell<Vec<NavBarAction>>>,
     title: Retained<NSTextField>,
-    trailing: Retained<NSStackView>,
     separator: Retained<NSBox>,
     content: Retained<NSView>,
+    rtl: Cell<bool>,
 }
 
 define_class!(
@@ -52,32 +61,103 @@ define_class!(
             ivars
                 .bar
                 .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, bar_h)));
-            let leading_size = ivars.leading.fittingSize();
-            let trailing_size = ivars.trailing.fittingSize();
-            let leading_x = BAR_INSET_X;
-            let leading_y = ((bar_h - leading_size.height) * 0.5).max(0.0);
-            ivars.leading.setFrame(NSRect::new(
-                NSPoint::new(leading_x, leading_y),
-                leading_size,
-            ));
 
-            let trailing_x = (width - BAR_INSET_X - trailing_size.width).max(0.0);
-            let trailing_y = ((bar_h - trailing_size.height) * 0.5).max(0.0);
-            ivars.trailing.setFrame(NSRect::new(
-                NSPoint::new(trailing_x, trailing_y),
-                trailing_size,
-            ));
-
+            let back_size = ivars.back.as_ref().map(|b| b.fittingSize());
+            let leading_sizes: Vec<NSSize> =
+                ivars.leading.iter().map(|(b, _)| b.fittingSize()).collect();
+            let trailing_sizes: Vec<NSSize> = ivars
+                .trailing
+                .iter()
+                .map(|(b, _)| b.fittingSize())
+                .collect();
+            let leading_widths: Vec<f32> = leading_sizes.iter().map(|s| s.width as f32).collect();
+            let trailing_widths: Vec<f32> = trailing_sizes.iter().map(|s| s.width as f32).collect();
+            let overflow_size = ivars.overflow_btn.fittingSize();
             let title_size = ivars.title.fittingSize();
-            let left_bound = leading_x + leading_size.width + 8.0;
-            let right_bound = (trailing_x - 8.0).max(left_bound);
-            let avail_w = (right_bound - left_bound).max(0.0);
-            let title_w = title_size.width.min(avail_w);
-            let centered_x = ((width - title_w) * 0.5).clamp(left_bound, right_bound - title_w);
+
+            let placed = layout_nav_bar(NavBarLayoutInput {
+                bar_width: width as f32,
+                inset_x: BAR_INSET_X,
+                item_gap: BAR_ITEM_GAP,
+                group_gap: BAR_GROUP_GAP,
+                min_title_width: MIN_TITLE_WIDTH,
+                back_width: back_size.map(|s| s.width as f32),
+                leading_widths: &leading_widths,
+                trailing_widths: &trailing_widths,
+                overflow_width: overflow_size.width as f32,
+                title_intrinsic_width: title_size.width as f32,
+                center_title: true,
+                rtl: ivars.rtl.get(),
+            });
+
+            if let (Some(back_btn), Some(span), Some(sz)) = (&ivars.back, placed.back, back_size) {
+                let y = ((bar_h - sz.height) * 0.5).max(0.0);
+                back_btn.setHidden(false);
+                back_btn.setFrame(NSRect::new(
+                    NSPoint::new(span.x as f64, y),
+                    NSSize::new(span.width as f64, sz.height),
+                ));
+            }
+
+            for ((btn, _), (span, sz)) in ivars
+                .leading
+                .iter()
+                .zip(placed.leading.iter().zip(leading_sizes.iter()))
+            {
+                if let Some(span) = span {
+                    let y = ((bar_h - sz.height) * 0.5).max(0.0);
+                    btn.setHidden(false);
+                    btn.setFrame(NSRect::new(
+                        NSPoint::new(span.x as f64, y),
+                        NSSize::new(span.width as f64, sz.height),
+                    ));
+                } else {
+                    btn.setHidden(true);
+                }
+            }
+
+            for ((btn, _), (span, sz)) in ivars
+                .trailing
+                .iter()
+                .zip(placed.trailing.iter().zip(trailing_sizes.iter()))
+            {
+                if let Some(span) = span {
+                    let y = ((bar_h - sz.height) * 0.5).max(0.0);
+                    btn.setHidden(false);
+                    btn.setFrame(NSRect::new(
+                        NSPoint::new(span.x as f64, y),
+                        NSSize::new(span.width as f64, sz.height),
+                    ));
+                } else {
+                    btn.setHidden(true);
+                }
+            }
+
+            let mut overflow_list = Vec::new();
+            for &idx in &placed.overflow_leading {
+                overflow_list.push(ivars.leading[idx].1.clone());
+            }
+            for &idx in &placed.overflow_trailing {
+                overflow_list.push(ivars.trailing[idx].1.clone());
+            }
+            *ivars.overflow_actions.borrow_mut() = overflow_list;
+
+            if let Some(span) = placed.overflow {
+                let y = ((bar_h - overflow_size.height) * 0.5).max(0.0);
+                ivars.overflow_btn.setHidden(false);
+                ivars.overflow_btn.setFrame(NSRect::new(
+                    NSPoint::new(span.x as f64, y),
+                    NSSize::new(span.width as f64, overflow_size.height),
+                ));
+            } else {
+                ivars.overflow_btn.setHidden(true);
+            }
+
             let title_y = ((bar_h - title_size.height) * 0.5).max(0.0);
+            ivars.title.setHidden(placed.title.width <= 0.5);
             ivars.title.setFrame(NSRect::new(
-                NSPoint::new(centered_x, title_y),
-                NSSize::new(title_w, title_size.height),
+                NSPoint::new(placed.title.x as f64, title_y),
+                NSSize::new(placed.title.width as f64, title_size.height),
             ));
 
             ivars.separator.setFrame(NSRect::new(
@@ -95,6 +175,7 @@ define_class!(
 fn make_bar_button(
     route_ctx: &SetupContext,
     action: NavBarAction,
+    page_slot: Rc<RefCell<Option<Weak<NavPageView>>>>,
     mtm: MainThreadMarker,
 ) -> Retained<NSButton> {
     let button = NSButton::new(mtm);
@@ -118,6 +199,7 @@ fn make_bar_button(
     if let Some(icon) = action.icon.clone() {
         let button_for_icon = button.clone();
         let title_fallback = action.title.clone();
+        let page_slot = page_slot.clone();
         route_ctx.create_effect(move |_, _| {
             let asset = icon.read();
             let scheme = scheme_signal
@@ -134,13 +216,20 @@ fn make_bar_button(
                 button_for_icon.setTitle(&NSString::from_str(&title_fallback.read()));
             }
             button_for_icon.sizeToFit();
+            if let Some(page) = page_slot.borrow().as_ref().and_then(Weak::load) {
+                page.setNeedsLayout(true);
+            }
         });
     } else {
         let button_for_title = button.clone();
         let title = action.title.clone();
+        let page_slot = page_slot.clone();
         route_ctx.create_effect(move |_, _| {
             button_for_title.setTitle(&NSString::from_str(&title.read()));
             button_for_title.sizeToFit();
+            if let Some(page) = page_slot.borrow().as_ref().and_then(Weak::load) {
+                page.setNeedsLayout(true);
+            }
         });
     }
 
@@ -163,6 +252,64 @@ fn make_bar_button(
         });
     }
 
+    button
+}
+
+fn make_overflow_button(
+    overflow_actions: Rc<RefCell<Vec<NavBarAction>>>,
+    mtm: MainThreadMarker,
+) -> Retained<NSButton> {
+    let button = NSButton::new(mtm);
+    button.setBezelStyle(NSBezelStyle::AccessoryBarAction);
+    button.setBordered(false);
+    button.setTitle(&NSString::from_str("⋯"));
+    let ns_label = NSString::from_str("More actions");
+    button.setAccessibilityLabel(Some(&ns_label));
+    button.setToolTip(Some(&ns_label));
+    button.sizeToFit();
+    button.setHidden(true);
+
+    let weak_btn = Weak::new(&*button);
+    let target = ActionTarget::new(
+        move |_| {
+            let Some(btn) = weak_btn.load() else {
+                return;
+            };
+            let actions = overflow_actions.borrow().clone();
+            if actions.is_empty() {
+                return;
+            }
+            let menu = NSMenu::new(mtm);
+            menu.setAutoenablesItems(false);
+            for action in actions {
+                let title = action.resolved_accessibility_label();
+                let item = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &NSString::from_str(&title),
+                        Some(sel!(performAction:)),
+                        &NSString::new(),
+                    )
+                };
+                item.setEnabled(action.enabled.read());
+                let item_target = ActionTarget::new(move |_| action.invoke(), mtm);
+                unsafe {
+                    item.setTarget(Some(item_target.as_object()));
+                }
+                ActionTarget::attach_to(item_target, &item);
+                menu.addItem(&item);
+            }
+            let bounds = btn.bounds();
+            let loc = NSPoint::new(0.0, bounds.size.height);
+            menu.popUpMenuPositioningItem_atLocation_inView(None, loc, Some(&btn));
+        },
+        mtm,
+    );
+    unsafe {
+        button.setTarget(Some(target.as_object()));
+        button.setAction(Some(sel!(performAction:)));
+    }
+    ActionTarget::attach_to(target, &button);
     button
 }
 
@@ -211,33 +358,24 @@ impl NavigationPlatform for super::platform::AppKit {
                                 bar_box.setFillColor(&NSColor::windowBackgroundColor());
                                 let bar: Retained<NSView> = bar_box.into_super();
 
-                                let leading = NSStackView::new(mtm);
-                                leading
-                                    .setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-                                leading.setSpacing(6.0);
-                                if depth > 0 {
+                                let back = if depth > 0 {
                                     let state = state.clone();
-                                    let back = make_back_button(
+                                    let btn = make_back_button(
                                         move || {
                                             state.pop();
                                         },
                                         mtm,
                                     );
-                                    leading.addArrangedSubview(&back);
-                                }
-                                for action in options.leading {
-                                    let button = make_bar_button(route_ctx, action, mtm);
-                                    leading.addArrangedSubview(&button);
-                                }
+                                    bar.addSubview(&btn);
+                                    Some(btn)
+                                } else {
+                                    None
+                                };
 
-                                let trailing = NSStackView::new(mtm);
-                                trailing
-                                    .setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-                                trailing.setSpacing(6.0);
-                                for action in options.trailing {
-                                    let button = make_bar_button(route_ctx, action, mtm);
-                                    trailing.addArrangedSubview(&button);
-                                }
+                                let overflow_actions = Rc::new(RefCell::new(Vec::new()));
+                                let overflow_btn =
+                                    make_overflow_button(overflow_actions.clone(), mtm);
+                                bar.addSubview(&overflow_btn);
 
                                 let title_label =
                                     NSTextField::labelWithString(&NSString::new(), mtm);
@@ -252,33 +390,80 @@ impl NavigationPlatform for super::platform::AppKit {
                                 let separator = NSBox::new(mtm);
                                 separator.setBoxType(NSBoxType::Separator);
 
-                                bar.addSubview(&leading);
                                 bar.addSubview(&title_label);
-                                bar.addSubview(&trailing);
                                 bar.addSubview(&separator);
 
                                 view.setTranslatesAutoresizingMaskIntoConstraints(true);
+
+                                let page_slot: Rc<RefCell<Option<Weak<NavPageView>>>> =
+                                    Rc::new(RefCell::new(None));
+                                let mut leading_buttons = Vec::new();
+                                for action in options.leading {
+                                    let btn = make_bar_button(
+                                        route_ctx,
+                                        action.clone(),
+                                        page_slot.clone(),
+                                        mtm,
+                                    );
+                                    bar.addSubview(&btn);
+                                    leading_buttons.push((btn, action));
+                                }
+                                let mut trailing_buttons = Vec::new();
+                                for action in options.trailing {
+                                    let btn = make_bar_button(
+                                        route_ctx,
+                                        action.clone(),
+                                        page_slot.clone(),
+                                        mtm,
+                                    );
+                                    bar.addSubview(&btn);
+                                    trailing_buttons.push((btn, action));
+                                }
+
                                 let page = NavPageView::alloc(mtm).set_ivars(NavPageIvars {
                                     bar: bar.clone(),
-                                    leading,
+                                    back: back.clone(),
+                                    leading: leading_buttons,
+                                    trailing: trailing_buttons,
+                                    overflow_btn,
+                                    overflow_actions,
                                     title: title_label.clone(),
-                                    trailing,
                                     separator,
                                     content: view.clone(),
+                                    rtl: Cell::new(false),
                                 });
                                 let page: Retained<NavPageView> =
                                     unsafe { msg_send![super(page), init] };
+                                *page_slot.borrow_mut() = Some(Weak::new(&page));
                                 page.addSubview(&bar);
                                 page.addSubview(&view);
 
                                 {
                                     let title_label = title_label.clone();
-                                    let page_for_layout = page.clone();
+                                    let page_for_title = page.clone();
                                     let title = options.title.clone();
                                     route_ctx.create_effect(move |_, _| {
                                         title_label
                                             .setStringValue(&NSString::from_str(&title.read()));
-                                        page_for_layout.setNeedsLayout(true);
+                                        page_for_title.setNeedsLayout(true);
+                                    });
+                                }
+
+                                if let Some(direction) = route_ctx.use_context(&LAYOUT_DIRECTION) {
+                                    let page_for_dir = page.clone();
+                                    let back_for_dir = back.clone();
+                                    route_ctx.create_effect(move |_, _| {
+                                        let is_rtl = direction.read() == LayoutDirection::Rtl;
+                                        page_for_dir.ivars().rtl.set(is_rtl);
+                                        if let Some(back_btn) = &back_for_dir {
+                                            back_btn.setTitle(&NSString::from_str(if is_rtl {
+                                                "Back ›"
+                                            } else {
+                                                "‹ Back"
+                                            }));
+                                            back_btn.sizeToFit();
+                                        }
+                                        page_for_dir.setNeedsLayout(true);
                                     });
                                 }
 

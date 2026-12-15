@@ -95,6 +95,8 @@ pub(crate) use navigation_stack::bind_routes;
 pub use navigation_stack::{
     NavBarAction, NavRouteOptions, NavigationPlatform, NavigationStack, RouteContent,
 };
+#[cfg(any(feature = "appkit", feature = "android"))]
+pub(crate) use navigation_stack::{NavBarLayoutInput, layout_nav_bar};
 pub use picker::Picker;
 pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]

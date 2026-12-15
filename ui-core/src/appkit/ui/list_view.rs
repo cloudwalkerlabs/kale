@@ -355,11 +355,12 @@ impl ReactiveCollectionView {
         let Some(item) = self.itemAtIndexPath(&path) else {
             return false;
         };
-        let target = find_focusable_descendant(&item.view()).unwrap_or_else(|| item.view());
+        let Some(target) = find_focusable_descendant(&item.view()) else {
+            return false;
+        };
         if let Some(window) = self.window() {
             let responder: Retained<NSResponder> = target.into_super();
-            window.makeFirstResponder(Some(&responder));
-            return true;
+            return window.makeFirstResponder(Some(&responder));
         }
         false
     }
@@ -375,17 +376,11 @@ impl ReactiveCollectionView {
 
         // Hardware macOS key codes: Up=126, Down=125, Left=123, Right=124,
         // Home=115, End=119, Return=36, KeypadEnter=76, Space=49.
-        let target = match (horizontal, code) {
-            (false, 125) | (true, 124) => Some(match current {
-                Some(idx) => (idx + 1).min(count - 1),
-                None => 0,
-            }),
-            (false, 126) | (true, 123) => Some(match current {
-                Some(idx) => idx.saturating_sub(1),
-                None => count - 1,
-            }),
-            (_, 115) => Some(0),
-            (_, 119) => Some(count - 1),
+        let nav = match (horizontal, code) {
+            (false, 125) | (true, 124) => Some(FocusNav::Forward),
+            (false, 126) | (true, 123) => Some(FocusNav::Backward),
+            (_, 115) => Some(FocusNav::First),
+            (_, 119) => Some(FocusNav::Last),
             (_, 36) | (_, 76) | (_, 49) => {
                 if let Some(idx) = current {
                     let path = NSIndexPath::indexPathForItem_inSection(idx as NSInteger, 0);
@@ -401,10 +396,51 @@ impl ReactiveCollectionView {
             _ => None,
         };
 
-        if let Some(index) = target {
-            return self.focus_item_at(index);
+        if let Some(direction) = nav {
+            return advance_focus_index(count, current, direction, |idx| self.focus_item_at(idx))
+                .is_some();
         }
         false
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FocusNav {
+    Forward,
+    Backward,
+    First,
+    Last,
+}
+
+/// Scans candidate indices in `direction` until `try_focus` succeeds, skipping
+/// unfocusable rows (e.g. label-only headers) without dropping the existing
+/// responder when no focusable row exists in that direction.
+fn advance_focus_index(
+    count: usize,
+    current: Option<usize>,
+    direction: FocusNav,
+    mut try_focus: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    match direction {
+        FocusNav::Forward => {
+            let start = match current {
+                Some(idx) => idx.saturating_add(1),
+                None => 0,
+            };
+            (start..count).find(|&idx| try_focus(idx))
+        }
+        FocusNav::Backward => {
+            let end = match current {
+                Some(idx) => idx,
+                None => count,
+            };
+            (0..end).rev().find(|&idx| try_focus(idx))
+        }
+        FocusNav::First => (0..count).find(|&idx| try_focus(idx)),
+        FocusNav::Last => (0..count).rev().find(|&idx| try_focus(idx)),
     }
 }
 
@@ -1169,5 +1205,62 @@ where
             item,
             |item| row_content::<Flex>(factory.borrow_mut()(item)),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FocusNav, advance_focus_index};
+
+    #[test]
+    fn skips_unfocusable_rows_across_consecutive_down_and_up_presses() {
+        // [button, label-only, button, label-only, button]
+        let focusable = [true, false, true, false, true];
+        let mut current = Some(0usize);
+
+        current = advance_focus_index(focusable.len(), current, FocusNav::Forward, |i| {
+            focusable[i]
+        });
+        assert_eq!(current, Some(2));
+
+        current = advance_focus_index(focusable.len(), current, FocusNav::Forward, |i| {
+            focusable[i]
+        });
+        assert_eq!(current, Some(4));
+
+        // Past the last focusable row: returns None so existing responder is preserved.
+        let past_end = advance_focus_index(focusable.len(), current, FocusNav::Forward, |i| {
+            focusable[i]
+        });
+        assert_eq!(past_end, None);
+
+        current = advance_focus_index(focusable.len(), current, FocusNav::Backward, |i| {
+            focusable[i]
+        });
+        assert_eq!(current, Some(2));
+
+        current = advance_focus_index(focusable.len(), current, FocusNav::Backward, |i| {
+            focusable[i]
+        });
+        assert_eq!(current, Some(0));
+
+        assert_eq!(
+            advance_focus_index(focusable.len(), current, FocusNav::Backward, |i| focusable
+                [i]),
+            None
+        );
+    }
+
+    #[test]
+    fn home_and_end_land_on_first_and_last_focusable_rows() {
+        let focusable = [false, true, false, true, false];
+        assert_eq!(
+            advance_focus_index(focusable.len(), None, FocusNav::First, |i| focusable[i]),
+            Some(1)
+        );
+        assert_eq!(
+            advance_focus_index(focusable.len(), None, FocusNav::Last, |i| focusable[i]),
+            Some(3)
+        );
     }
 }

@@ -197,9 +197,12 @@ fn setup_list<I, L, Comp>(
 
     let key_controller = gtk4::EventControllerKey::new();
     key_controller.connect_key_pressed({
-        let list_view = list_view.clone();
+        let list_view = list_view.downgrade();
         move |_, key, _, _| {
             use gtk4::gdk::Key;
+            let Some(list_view) = list_view.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             if matches!(key, Key::space | Key::KP_Space)
                 && let Some(root) = list_view.root()
                 && let Some(focused) = gtk4::prelude::RootExt::focus(&root)
