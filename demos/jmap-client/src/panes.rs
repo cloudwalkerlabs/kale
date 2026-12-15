@@ -374,13 +374,8 @@ fn folder_choices(heading: &'static str, mail: Mail, dismiss: impl Fn() + 'stati
                     dismiss();
                 },
             )
-            .modifier(Modifier::new().accessibility(move || {
-                Accessibility::new().label(if selected() {
-                    format!("{name}, selected")
-                } else {
-                    name.clone()
-                })
-            }))
+            .selected(selected)
+            .modifier(Modifier::new().accessibility(Accessibility::new().label(name)))
         });
     }
     items
@@ -766,16 +761,20 @@ fn message_row(
     mail: Mail,
     open: Rc<impl Fn(MessageId) + 'static>,
 ) -> ContextMenu {
+    let is_selected = {
+        let item = item.clone();
+        move || selected.read() == Some(item.read().id)
+    };
     let row = Pressable::new(
         {
             let sender = item.clone();
-            let status = item.clone();
+            let background = is_selected.clone();
             let lines = item.clone();
             move |_| {
                 icon_row(10)
                     .modifier(Modifier::new().paddings(EdgeInsets::symmetric(14, 16)))
                     .surface_style(move || SurfaceStyle {
-                        background: Some(if selected.read() == Some(status.read().id) {
+                        background: Some(if background() {
                             WASH
                         } else {
                             Color::Background
@@ -791,6 +790,7 @@ fn message_row(
             move || open(item.read().id)
         },
     )
+    .selected(is_selected)
     .modifier(Modifier::new().accessibility({
         let item = item.clone();
         move || {

@@ -190,9 +190,10 @@ before adding new structural hosts.
 
 **Wave 3 — Command semantics, theme roles, and reader/chrome ergonomics**
 
-- [ ] **`Pressable` `enabled` and `selected` states.** Bind enabled and selected
-  signals to native control and assistive-technology states across all five
-  backends and `MockPlatform` (including recycled list rows).
+- [x] **`Pressable` `enabled` and `selected` states.** Bound both signals across
+  the five native backends and `MockPlatform`, and adopted them in JMAP Mail
+  commands, folder entries, and message rows. WinUI exposes selection through
+  UI Automation item status.
 - [ ] **Theme color roles for selection and inverse surfaces.** Extend
   `ThemeColors` with selection/on-selection, inverse surface/foreground, and
   on-accent pairs verified in light, dark, and high-contrast modes.

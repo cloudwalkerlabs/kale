@@ -24,10 +24,6 @@ impl Button {
         self.view = self.view.bind(prop, value);
         self
     }
-
-    pub(super) fn into_native_view(self) -> NativeView<gtk4::Widget, gtk4::Button> {
-        self.view
-    }
 }
 
 pub static PROP_LABEL: Prop<Button, gtk4::Button, String> =

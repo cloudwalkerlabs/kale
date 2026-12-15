@@ -61,6 +61,7 @@ pub struct MockNode {
     pub read_only: bool,
     pub checked: Option<bool>,
     pub selected: Option<usize>,
+    pub pressable_selected: bool,
     pub options: Vec<String>,
     pub slider_value: Option<usize>,
     pub progress: Option<usize>,
@@ -100,6 +101,7 @@ impl MockNode {
             read_only: false,
             checked: None,
             selected: None,
+            pressable_selected: false,
             options: Vec::new(),
             slider_value: None,
             progress: None,
@@ -472,31 +474,42 @@ impl Pressable for MockPressable {
         content: impl FnOnce(&mut SetupContext) -> C + 'static,
         on_press: impl Fn() + 'static,
     ) -> Self {
-        let on_press: Rc<dyn Fn()> = Rc::new(on_press);
-        NativePressable::from_view(NativeView::from_parts(
-            move |ctx| {
-                let view = MockView::new(MockKind::Pressable);
-                view.borrow_mut().on_press = Some(on_press);
-                let host = HostedView::new(
-                    &ctx.scope(),
-                    ctx.component_id(),
-                    &VIEW_REGISTRY_KEY,
-                    |ctx| {
-                        let c = content(ctx);
-                        ctx.boxed_child(row_content::<MockFlex>(Box::new(c)));
-                    },
-                );
-                if let Some(child) = host.view() {
-                    view.insert_child(&ctx.scope(), ctx.component_id(), child);
-                }
-                ctx.on_cleanup(move || drop(host));
-                view
-            },
-            |v| v,
-            |_, _| {},
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        NativePressable::with_handler(on_press, |on_press| {
+            NativeView::from_parts(
+                move |ctx| {
+                    let view = MockView::new(MockKind::Pressable);
+                    view.borrow_mut().on_press = Some(Rc::from(on_press));
+                    let host = HostedView::new(
+                        &ctx.scope(),
+                        ctx.component_id(),
+                        &VIEW_REGISTRY_KEY,
+                        |ctx| {
+                            let c = content(ctx);
+                            ctx.boxed_child(row_content::<MockFlex>(Box::new(c)));
+                        },
+                    );
+                    if let Some(child) = host.view() {
+                        view.insert_child(&ctx.scope(), ctx.component_id(), child);
+                    }
+                    ctx.on_cleanup(move || drop(host));
+                    view
+                },
+                |v| v,
+                |_, _| {},
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            )
+        })
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_enabled(enabled, |view, enabled| view.borrow_mut().enabled = enabled)
+    }
+
+    fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_state("selected", selected, |view, selected| {
+            view.borrow_mut().pressable_selected = selected;
+        })
     }
 }
 
@@ -1376,7 +1389,7 @@ impl TestHarness {
         }
     }
 
-    /// Finds the first visible [`Pressable`] containing a label matching
+    /// Finds the first visible enabled [`Pressable`] containing a label matching
     /// `label_text`, invokes its callback, and ticks.
     pub fn tap_pressable(&self, label_text: &str) -> bool {
         let mut callback = None;
@@ -1385,7 +1398,7 @@ impl TestHarness {
                 return;
             }
             let node = view.borrow();
-            if node.kind == MockKind::Pressable {
+            if node.kind == MockKind::Pressable && node.enabled {
                 let mut found = false;
                 view.visit_visible(&mut |desc| {
                     let d = desc.borrow();
@@ -1655,6 +1668,57 @@ mod tests {
             }
             .into_signal(),
         )
+    }
+
+    #[test]
+    fn pressable_reacts_to_row_and_enabled_state() {
+        let row = RefCell::new(None);
+        let selection = RefCell::new(None);
+        let enabled = RefCell::new(None);
+        let presses = Rc::new(Cell::new(0));
+        let harness = TestHarness::new(|ctx| {
+            let item = ctx.create_signal("Inbox");
+            let selected_item = ctx.create_signal("Inbox");
+            let can_press = ctx.create_signal(false);
+            row.replace(Some(item.clone()));
+            selection.replace(Some(selected_item.clone()));
+            enabled.replace(Some(can_press.clone()));
+            let label = item.clone();
+            let presses = presses.clone();
+            ctx.child(
+                MockPressable::new(
+                    move |_| MockLabel::new(move || label.read().to_owned()),
+                    move || presses.set(presses.get() + 1),
+                )
+                .enabled(true)
+                .enabled(can_press)
+                .selected(move || selected_item.read() == item.read()),
+            );
+        });
+        let pressable = harness.root().borrow().children[0].1.clone();
+        assert!(pressable.borrow().pressable_selected);
+        assert!(!harness.tap_pressable("Inbox"));
+        assert_eq!(presses.get(), 0);
+
+        row.into_inner().unwrap().update("Archive");
+        let enabled = enabled.into_inner().unwrap();
+        enabled.update(true);
+        harness.tick();
+        assert!(!pressable.borrow().pressable_selected);
+
+        selection.into_inner().unwrap().update("Archive");
+        harness.tick();
+        assert!(harness.tap_pressable("Archive"));
+        assert_eq!(presses.get(), 1);
+        assert!(pressable.borrow().pressable_selected);
+
+        let callback = pressable.borrow().on_press.clone().unwrap();
+        enabled.update(false);
+        assert!(pressable.borrow().enabled);
+        callback();
+        assert_eq!(presses.get(), 1);
+        harness.tick();
+        assert!(!pressable.borrow().enabled);
     }
 
     #[test]
