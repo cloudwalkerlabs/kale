@@ -53,6 +53,7 @@ static PROP_WEIGHT: Prop<Label, TextBlock, FontWeight> = Prop::new(|view, weight
 
 static PROP_SELECTABLE: Prop<Label, TextBlock, bool> = Prop::new(|view, selectable| {
     super::ignore_error(view.SetIsTextSelectionEnabled(selectable));
+    super::ignore_error(view.InvalidateMeasure());
 });
 
 impl widgets::Label for Label {
