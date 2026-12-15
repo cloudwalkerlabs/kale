@@ -4,6 +4,7 @@ use crate::widgets::{
     NavBarLayoutInput, NavBarLayoutResult, NavigationPlatform, NavigationStack, bind_routes,
     layout_nav_bar,
 };
+use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     Border, Button, Grid, Image as XamlImage, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase,
@@ -30,6 +31,37 @@ const MIN_TITLE_WIDTH: f32 = 48.0;
 thread_local! {
     static NEXT_OVERFLOW_ACTION_ID: Cell<usize> = const { Cell::new(1) };
     static OVERFLOW_ACTIONS: RefCell<HashMap<usize, NavBarAction>> = RefCell::new(HashMap::new());
+    static VISIBILITY_SYNC_CALLBACKS: RefCell<Vec<Option<Box<dyn Fn()>>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn insert_sync_callback(cb: impl Fn() + 'static) -> usize {
+    VISIBILITY_SYNC_CALLBACKS.with(|slots| {
+        let mut slots = slots.borrow_mut();
+        if let Some((idx, slot)) = slots.iter_mut().enumerate().find(|(_, s)| s.is_none()) {
+            *slot = Some(Box::new(cb));
+            idx
+        } else {
+            slots.push(Some(Box::new(cb)));
+            slots.len() - 1
+        }
+    })
+}
+
+fn call_sync_callback(id: usize) {
+    VISIBILITY_SYNC_CALLBACKS.with(|slots| {
+        if let Some(Some(cb)) = slots.borrow().get(id) {
+            cb();
+        }
+    });
+}
+
+fn remove_sync_callback(id: usize) {
+    VISIBILITY_SYNC_CALLBACKS.with(|slots| {
+        if let Some(slot) = slots.borrow_mut().get_mut(id) {
+            slot.take();
+        }
+    });
 }
 
 /// Pure cached intrinsic metrics and committed visibility state for
@@ -136,6 +168,38 @@ impl NavBarCache {
             *slot = Some(next);
             Some(next)
         }
+    }
+
+    /// Returns `true` if any control's desired visibility in `placed` disagrees
+    /// with the last committed native `Visibility` (e.g. when `ArrangeOverride`
+    /// received a different width than `MeasureOverride`).
+    fn needs_visibility_reconcile(&self, placed: &NavBarLayoutResult) -> bool {
+        if self.has_back && self.vis_back != Some(placed.back.is_some()) {
+            return true;
+        }
+        if self
+            .vis_leading
+            .iter()
+            .zip(&placed.leading)
+            .any(|(vis, span)| *vis != Some(span.is_some()))
+        {
+            return true;
+        }
+        if self
+            .vis_trailing
+            .iter()
+            .zip(&placed.trailing)
+            .any(|(vis, span)| *vis != Some(span.is_some()))
+        {
+            return true;
+        }
+        if self.vis_overflow != Some(placed.overflow.is_some()) {
+            return true;
+        }
+        if self.vis_title != Some(placed.title.width > 0.5) {
+            return true;
+        }
+        false
     }
 }
 
@@ -364,6 +428,10 @@ struct NavBarPanel {
     title: TextBlock,
     rtl: Rc<Cell<bool>>,
     cache: Rc<RefCell<NavBarCache>>,
+    panel: Rc<RefCell<Option<Panel>>>,
+    arranged_width: Cell<Option<f32>>,
+    sync_scheduled: Cell<bool>,
+    sync_cb_id: Cell<Option<usize>>,
 }
 
 impl NavBarPanel {
@@ -544,6 +612,78 @@ impl NavBarPanel {
         }
     }
 
+    fn schedule_visibility_sync(&self) {
+        if self.sync_scheduled.replace(true) {
+            return;
+        }
+        let Some(cb_id) = self.sync_cb_id.get() else {
+            self.sync_scheduled.set(false);
+            return;
+        };
+        let Ok(dispatcher) = DispatcherQueue::GetForCurrentThread() else {
+            self.sync_scheduled.set(false);
+            return;
+        };
+        let handler = DispatcherQueueHandler::new(move || {
+            call_sync_callback(cb_id);
+            Ok(())
+        });
+        if dispatcher.TryEnqueue(&handler).is_err() {
+            self.sync_scheduled.set(false);
+        }
+    }
+
+    /// Runs outside `ArrangeOverride` on the UI dispatcher when `arrange` saw a
+    /// different width than `measure`. Commits the exact visibility transitions
+    /// for the final width and triggers a follow-up measure/arrange so newly
+    /// visible controls (such as the overflow button) render and accept clicks.
+    fn sync_visibility_after_arrange(&self) {
+        self.sync_scheduled.set(false);
+        let Some(bar_w) = self.arranged_width.get() else {
+            return;
+        };
+        let placed = self.cache.borrow().plan(bar_w, self.rtl.get());
+        if !self.cache.borrow().needs_visibility_reconcile(&placed) {
+            return;
+        }
+        let mut cache = self.cache.borrow_mut();
+        if let Some((b, _)) = &self.back
+            && let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_back, placed.back.is_some())
+        {
+            Self::set_vis(&super::to_element(b), vis);
+        }
+        for (i, ((b, _), span)) in self.leading.iter().zip(&placed.leading).enumerate() {
+            if let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_leading[i], span.is_some())
+            {
+                Self::set_vis(&super::to_element(b), vis);
+            }
+        }
+        for (i, ((b, _), span)) in self.trailing.iter().zip(&placed.trailing).enumerate() {
+            if let Some(vis) =
+                NavBarCache::diff_visibility(&mut cache.vis_trailing[i], span.is_some())
+            {
+                Self::set_vis(&super::to_element(b), vis);
+            }
+        }
+        if let Some(vis) =
+            NavBarCache::diff_visibility(&mut cache.vis_overflow, placed.overflow.is_some())
+        {
+            Self::set_vis(&super::to_element(&self.overflow_btn), vis);
+        }
+        if let Some(vis) =
+            NavBarCache::diff_visibility(&mut cache.vis_title, placed.title.width > 0.5)
+        {
+            Self::set_vis(&super::to_element(&self.title), vis);
+        }
+        drop(cache);
+        self.update_overflow_actions(&placed);
+        if let Some(panel) = self.panel.borrow().as_ref() {
+            super::ignore_error(panel.InvalidateMeasure());
+        }
+    }
+
     fn arrange_element(el: &super::NativeViewHandle, x: f32, width: f32, height: f32, bar_h: f32) {
         let h = height.min(bar_h).max(0.0);
         let y = ((bar_h - h) * 0.5).max(0.0);
@@ -578,6 +718,8 @@ impl PanelLayout for NavBarPanel {
             let cache = self.cache.borrow();
             let bar_w = if available.Width.is_finite() {
                 available.Width.max(0.0)
+            } else if let Some(arranged_w) = self.arranged_width.get() {
+                arranged_w
             } else {
                 cache.preferred_width()
             };
@@ -586,6 +728,13 @@ impl PanelLayout for NavBarPanel {
 
         self.commit_visibility_and_measure_visible(&placed, bar_h);
         self.update_overflow_actions(&placed);
+        if self
+            .arranged_width
+            .get()
+            .is_some_and(|w| (w - bar_w).abs() <= 0.5)
+        {
+            self.arranged_width.set(None);
+        }
 
         WinSize {
             Width: bar_w,
@@ -599,11 +748,13 @@ impl PanelLayout for NavBarPanel {
         let bar_h = final_size.Height.max(0.0);
         let bar_w = final_size.Width.max(0.0);
 
-        let (placed, back_h, lead_h, trail_h, ov_h, title_h) = {
+        let (placed, needs_sync, back_h, lead_h, trail_h, ov_h, title_h) = {
             let cache = self.cache.borrow();
             let placed = cache.plan(bar_w, self.rtl.get());
+            let needs_sync = cache.needs_visibility_reconcile(&placed);
             (
                 placed,
+                needs_sync,
                 cache.back_sz.Height,
                 cache
                     .leading_sz
@@ -620,6 +771,10 @@ impl PanelLayout for NavBarPanel {
             )
         };
         self.update_overflow_actions(&placed);
+        if needs_sync {
+            self.arranged_width.set(Some(bar_w));
+            self.schedule_visibility_sync();
+        }
 
         if let Some((b, _)) = &self.back {
             let el = super::to_element(b);
@@ -823,7 +978,17 @@ impl NavigationPlatform for super::WinUI {
                                     title: title_block.clone(),
                                     rtl,
                                     cache,
+                                    panel: panel_slot.clone(),
+                                    arranged_width: Cell::new(None),
+                                    sync_scheduled: Cell::new(false),
+                                    sync_cb_id: Cell::new(None),
                                 });
+                                let sync_id = insert_sync_callback({
+                                    let bar_layout = Rc::clone(&bar_layout);
+                                    move || bar_layout.sync_visibility_after_arrange()
+                                });
+                                bar_layout.sync_cb_id.set(Some(sync_id));
+                                route_ctx.on_cleanup(move || remove_sync_callback(sync_id));
                                 let bar_panel = create_panel(route_ctx, bar_layout);
                                 *panel_slot.borrow_mut() = Some(bar_panel.clone());
 
@@ -991,17 +1156,47 @@ mod tests {
             Height: 24.0,
         };
 
-        // Measure at 600 DIP: everything fits without overflow.
+        // Measure at 600 DIP: everything fits without overflow; commit initial visibility.
         let wide_plan = cache.plan(600.0, false);
         assert!(wide_plan.overflow.is_none());
         assert!(wide_plan.overflow_trailing.is_empty());
+        let commit_all = |cache: &mut NavBarCache, plan: &crate::widgets::NavBarLayoutResult| {
+            NavBarCache::diff_visibility(&mut cache.vis_back, plan.back.is_some());
+            for (slot, span) in cache.vis_leading.iter_mut().zip(&plan.leading) {
+                NavBarCache::diff_visibility(slot, span.is_some());
+            }
+            for (slot, span) in cache.vis_trailing.iter_mut().zip(&plan.trailing) {
+                NavBarCache::diff_visibility(slot, span.is_some());
+            }
+            NavBarCache::diff_visibility(&mut cache.vis_overflow, plan.overflow.is_some());
+            NavBarCache::diff_visibility(&mut cache.vis_title, plan.title.width > 0.5);
+        };
+        commit_all(&mut cache, &wide_plan);
+        assert_eq!(cache.vis_overflow, Some(false));
+        assert!(!cache.needs_visibility_reconcile(&wide_plan));
 
         // Arrange at 240 DIP using only cached metrics (no Measure calls):
-        // excess actions move into overflow and no visible items overlap.
+        // excess actions move into overflow, and arrange detects the visibility mismatch
+        // so the post-arrange dispatcher sync makes the overflow button Visible & clickable.
         let narrow_plan = cache.plan(240.0, false);
         assert!(narrow_plan.overflow.is_some());
         assert!(!narrow_plan.overflow_trailing.is_empty());
+        assert!(cache.needs_visibility_reconcile(&narrow_plan));
         let ov = narrow_plan.overflow.unwrap();
         assert!(ov.width >= 35.9 && ov.x + ov.width <= 240.01);
+
+        // Post-arrange sync commits visibility -> overflow is now Visible and converged.
+        commit_all(&mut cache, &narrow_plan);
+        assert_eq!(cache.vis_overflow, Some(true));
+        assert!(!cache.needs_visibility_reconcile(&narrow_plan));
+
+        // Reverse transition (240 -> 600 DIP): arrange detects collapsed actions need
+        // restoring; post-arrange sync makes them Visible and collapses overflow again.
+        let restored_plan = cache.plan(600.0, false);
+        assert!(cache.needs_visibility_reconcile(&restored_plan));
+        commit_all(&mut cache, &restored_plan);
+        assert_eq!(cache.vis_overflow, Some(false));
+        assert!(cache.vis_trailing.iter().all(|v| *v == Some(true)));
+        assert!(!cache.needs_visibility_reconcile(&restored_plan));
     }
 }

@@ -1185,6 +1185,20 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         false
     }
 
+    fn has_focus_within_list(&self) -> bool {
+        let active = self.active_rows.borrow();
+        for slot in active.values() {
+            if let Some(view) = &slot.view
+                && has_focused_descendant(view)
+            {
+                return true;
+            }
+        }
+        self.scroll_viewer.borrow().as_ref().is_some_and(|sv| {
+            sv.FocusState().unwrap_or(FocusState::Unfocused) != FocusState::Unfocused
+        })
+    }
+
     fn cancel_pending_focus(&self) {
         self.focus_seq.set(self.focus_seq.get().wrapping_add(1));
         self.pending_focus.set(None);
@@ -1192,9 +1206,14 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
     }
 
     fn complete_pending_focus(&self, expected_seq: u64, expected_index: usize) {
-        if self.focus_seq.get() != expected_seq
-            || self.pending_focus.get() != Some((expected_seq, expected_index))
-        {
+        let seq_matches = self.focus_seq.get() == expected_seq
+            && self.pending_focus.get() == Some((expected_seq, expected_index));
+        if !should_complete_pending_focus(seq_matches, self.has_focus_within_list()) {
+            if seq_matches {
+                // Focus moved outside this list (e.g. user pressed Tab or clicked
+                // another control while the jump was laying out): abandon it.
+                self.pending_focus.set(None);
+            }
             return;
         }
         self.pending_focus.set(None);
@@ -1574,6 +1593,17 @@ fn has_focused_descendant_in(obj: &DependencyObject) -> bool {
     false
 }
 
+fn remap_keyboard_index(current: Option<usize>, old_indices: &[Option<usize>]) -> Option<usize> {
+    let old_idx = current?;
+    old_indices
+        .iter()
+        .position(|&mapped| mapped == Some(old_idx))
+}
+
+fn should_complete_pending_focus(seq_matches: bool, focus_within_list: bool) -> bool {
+    seq_matches && focus_within_list
+}
+
 fn find_focusable_control(root: &super::NativeViewHandle) -> Option<Control> {
     let obj = root.cast::<DependencyObject>().ok()?;
     find_focusable_control_in(&obj)
@@ -1786,6 +1816,10 @@ fn setup_list<L, I, Comp>(
             }
 
             panel_state.cancel_pending_focus();
+            panel_state.keyboard_index.set(remap_keyboard_index(
+                panel_state.keyboard_index.get(),
+                &old_indices,
+            ));
             panel_state
                 .coord
                 .borrow_mut()
@@ -2290,5 +2324,30 @@ mod tests {
             ReconcileAction::Settled
         );
         assert!(coord.can_complete_keyboard_focus(target, viewport, 150));
+    }
+
+    #[test]
+    fn keyboard_index_remaps_across_data_diff_and_clears_on_removal() {
+        // [A, B, C] with focus on B (index 1).
+        let current = Some(1usize);
+        // Prepend X -> [X (None), A (Some(0)), B (Some(1)), C (Some(2))].
+        let prepended = [None, Some(0), Some(1), Some(2)];
+        let remapped = remap_keyboard_index(current, &prepended);
+        assert_eq!(remapped, Some(2));
+        // Next Down from remapped B (2) targets C (3), not B again.
+        assert_eq!(remapped.map(|i| i + 1), Some(3));
+
+        // Remove B -> [X (Some(0)), A (Some(1)), C (Some(3))].
+        let removed_b = [Some(0), Some(1), Some(3)];
+        assert_eq!(remap_keyboard_index(remapped, &removed_b), None);
+    }
+
+    #[test]
+    fn pending_focus_does_not_steal_focus_after_tab_out_of_list() {
+        assert!(should_complete_pending_focus(true, true));
+        // Pending jump followed by Tab/click outside the list: must not complete.
+        assert!(!should_complete_pending_focus(true, false));
+        // Superseded sequence even while inside the list: must not complete.
+        assert!(!should_complete_pending_focus(false, true));
     }
 }
