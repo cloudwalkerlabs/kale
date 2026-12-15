@@ -159,6 +159,10 @@ pub(super) fn native_color(color: Color) -> Retained<objc2_app_kit::NSColor> {
         Color::Background => NSColor::windowBackgroundColor(),
         Color::SecondaryBackground => NSColor::controlBackgroundColor(),
         Color::Accent => NSColor::controlAccentColor(),
+        Color::Selection => NSColor::selectedContentBackgroundColor(),
+        Color::OnSelection => NSColor::alternateSelectedControlTextColor(),
+        Color::OnAccent => on_accent_color(),
+        Color::InverseSurface => NSColor::labelColor().colorWithAlphaComponent(1.0),
         Color::Destructive => NSColor::systemRedColor(),
         Color::Separator => NSColor::separatorColor(),
         Color::Rgba { r, g, b, a } => NSColor::colorWithSRGBRed_green_blue_alpha(
@@ -167,5 +171,36 @@ pub(super) fn native_color(color: Color) -> Retained<objc2_app_kit::NSColor> {
             b.clamp(0.0, 1.0).into(),
             a.clamp(0.0, 1.0).into(),
         ),
+    }
+}
+
+fn on_accent_color() -> Retained<objc2_app_kit::NSColor> {
+    use block2::{RcBlock, StackBlock};
+    use objc2::{ClassType, msg_send};
+    use objc2_app_kit::{NSAppearance, NSColor, NSColorSpace};
+    use std::cell::Cell;
+    use std::ptr::{NonNull, null_mut};
+
+    let black = NSColor::blackColor();
+    let white = NSColor::whiteColor();
+    let provider = RcBlock::new(move |appearance: NonNull<NSAppearance>| {
+        let use_black = Cell::new(false);
+        let resolve = StackBlock::new(|| {
+            let accent = NSColor::controlAccentColor();
+            if let Some(accent) = accent.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) {
+                let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
+                unsafe { accent.getRed_green_blue_alpha(&mut r, &mut g, &mut b, null_mut()) };
+                use_black.set(crate::widgets::prefers_black_foreground(
+                    r as f32, g as f32, b as f32,
+                ));
+            }
+        });
+        unsafe { appearance.as_ref() }.performAsCurrentDrawingAppearance(&resolve);
+        NonNull::from(if use_black.get() { &*black } else { &*white })
+    });
+
+    // AppKit copies the provider, which retains both of its possible return colors.
+    unsafe {
+        msg_send![NSColor::class(), colorWithName: None::<&NSString>, dynamicProvider: &*provider]
     }
 }

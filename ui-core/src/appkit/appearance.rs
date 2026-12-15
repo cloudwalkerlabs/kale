@@ -7,10 +7,25 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
 };
-use reactive_core::SetupContext;
+use reactive_core::{ContextKey, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 
-pub(super) fn color_scheme(appearance: &NSAppearance) -> ColorScheme {
+pub(super) static APPEARANCE: ContextKey<Retained<NSAppearance>> = ContextKey::new();
+
+pub(super) fn provide(
+    ctx: &SetupContext,
+    appearance: Retained<NSAppearance>,
+) -> StoredSignal<Retained<NSAppearance>> {
+    let scheme = ctx.provide_context(&COLOR_SCHEME, color_scheme(&appearance));
+    let appearance = ctx.provide_context(&APPEARANCE, appearance);
+    let native = appearance.clone();
+    ctx.create_effect(move |_, _| {
+        scheme.update_if_changes(color_scheme(&native.read()));
+    });
+    appearance
+}
+
+fn color_scheme(appearance: &NSAppearance) -> ColorScheme {
     // AppKit owns both global appearance names for the lifetime of the process.
     let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
     let names = NSArray::from_slice(&[light, dark]);
@@ -53,10 +68,10 @@ pub(crate) fn watch(
     owner: Retained<NSObject>,
     current: impl Fn() -> Retained<NSAppearance> + 'static,
 ) {
-    let scheme = ctx.provide_context(&COLOR_SCHEME, color_scheme(&current()));
+    let appearance = provide(ctx, current());
     let mtm = MainThreadMarker::new().expect("appearance observer on main thread");
     let observer = AppearanceObserver::alloc(mtm).set_ivars(Box::new(move || {
-        scheme.update_if_changes(color_scheme(&current()));
+        appearance.update_if_changes(current());
     }));
     let observer: Retained<AppearanceObserver> = unsafe { msg_send![super(observer), init] };
     let path = NSString::from_str("effectiveAppearance");

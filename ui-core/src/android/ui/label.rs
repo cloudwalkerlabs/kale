@@ -248,7 +248,17 @@ pub(super) fn native_color(view: &JavaObject, color: Color) -> u32 {
         Color::SecondaryLabel => semantic_color(view, "textColorSecondary", 0xff606060),
         Color::Background => semantic_color(view, "colorBackground", 0xffffffff),
         Color::SecondaryBackground => semantic_color(view, "colorBackgroundFloating", 0xfff6f6f6),
-        Color::Accent => semantic_color(view, "colorAccent", 0xff0067c0),
+        Color::Accent | Color::Selection => semantic_color(view, "colorAccent", 0xff0067c0),
+        Color::OnAccent | Color::OnSelection => {
+            let [_, r, g, b] = native_color(view, Color::Accent).to_be_bytes();
+            let channel = |value| f32::from(value) / 255.0;
+            if crate::widgets::prefers_black_foreground(channel(r), channel(g), channel(b)) {
+                0xff000000
+            } else {
+                0xffffffff
+            }
+        }
+        Color::InverseSurface => native_color(view, Color::Label) | 0xff000000,
         Color::Destructive => semantic_color(view, "colorError", 0xffb3261e),
         Color::Separator => semantic_color(view, "colorControlNormal", 0xff808080),
         Color::Rgba { .. } => {

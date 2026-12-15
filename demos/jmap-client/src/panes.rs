@@ -660,17 +660,10 @@ fn avatar(sender: impl Signal<Value = String> + 'static, size: usize) -> Flex {
 }
 
 /// A small accent circle marking unread rows.
-fn unread_dot() -> Flex {
+fn unread_dot(color: impl Signal<Value = Color> + 'static) -> Flex {
     Flex::new(FlexProps::default().into_signal())
         .modifier(Modifier::new().sized(7_usize, 7_usize))
-        .surface_style(
-            SurfaceStyle {
-                background: Some(BLUE),
-                corner_radius: 3.5,
-                ..Default::default()
-            }
-            .into_signal(),
-        )
+        .surface_style(move || paint(color.read(), 3.5))
 }
 
 fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, size: f64) -> Label {
@@ -692,7 +685,18 @@ fn summary_fill(layout: &reactive::widgets::FlexScope) -> Modifier {
     fill(layout).min_width(0_usize)
 }
 
-fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
+fn summary_lines(
+    item: ReadStoredSignal<Summary>,
+    selected: impl Fn() -> bool + 'static,
+    foreground: impl Fn(Color) -> Color + Clone + 'static,
+) -> Flex {
+    let marker_color = foreground.clone();
+    let sender_color = foreground.clone();
+    let date_color = foreground.clone();
+    let unread_color = foreground.clone();
+    let subject_color = foreground.clone();
+    let preview_color = foreground.clone();
+    let flag_color = foreground.clone();
     let sender = item.clone();
     let date = item.clone();
     let unread = item.clone();
@@ -702,11 +706,26 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
     column(3)
         .with_child(move |_| {
             icon_row(8)
+                .with_child(move |_| {
+                    Show::new(
+                        selected,
+                        move || {
+                            let color = marker_color.clone();
+                            Box::new(Label::new("✓").color(move || color(Color::Label)).modifier(
+                                Modifier::new().accessibility(Accessibility::new().hidden(true)),
+                            ))
+                        },
+                        || Box::new(()),
+                    )
+                })
                 .with_child(move |layout| {
-                    summary_label(sender, |row| row.sender, 14.0).modifier(summary_fill(&layout))
+                    summary_label(sender, |row| row.sender, 14.0)
+                        .color(move || sender_color(Color::Label))
+                        .modifier(summary_fill(&layout))
                 })
                 .with_child(move |_| {
-                    muted(move || crate::dates::received(&date.read().received_at))
+                    Label::new(move || crate::dates::received(&date.read().received_at))
+                        .color(move || date_color(Color::SecondaryLabel))
                         .font_size(12.0)
                         .max_lines(Some(1).into_signal())
                 })
@@ -716,18 +735,24 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
                 .with_child(move |_| {
                     Show::new(
                         move || unread.read().unread,
-                        || Box::new(unread_dot()),
+                        move || {
+                            let color = unread_color.clone();
+                            Box::new(unread_dot(move || color(BLUE)))
+                        },
                         || Box::new(()),
                     )
                 })
                 .with_child(move |layout| {
-                    summary_label(subject, |row| row.subject, 14.0).modifier(summary_fill(&layout))
+                    summary_label(subject, |row| row.subject, 14.0)
+                        .color(move || subject_color(Color::Label))
+                        .modifier(summary_fill(&layout))
                 })
         })
         .with_child(move |_| {
             icon_row(6)
                 .with_child(move |layout| {
-                    muted(move || preview.read().preview)
+                    Label::new(move || preview.read().preview)
+                        .color(move || preview_color(Color::SecondaryLabel))
                         .font_size(12.0)
                         .max_lines(Some(1).into_signal())
                         .modifier(summary_fill(&layout))
@@ -735,19 +760,21 @@ fn summary_lines(item: ReadStoredSignal<Summary>) -> Flex {
                 .with_child(move |_| {
                     Show::new(
                         move || flag.read().flagged,
-                        || Box::new(icon(icons::FLAG, 15, Some(GOLD).into_signal())),
+                        move || {
+                            let color = flag_color.clone();
+                            Box::new(icon(icons::FLAG, 15, move || Some(color(GOLD))))
+                        },
                         || Box::new(()),
                     )
                 })
                 .with_child(move |_| {
                     Show::new(
                         move || item.read().has_attachment,
-                        || {
-                            Box::new(icon(
-                                icons::ATTACHMENT,
-                                13,
-                                Some(Color::SecondaryLabel).into_signal(),
-                            ))
+                        move || {
+                            let color = foreground.clone();
+                            Box::new(icon(icons::ATTACHMENT, 13, move || {
+                                Some(color(Color::SecondaryLabel))
+                            }))
                         },
                         || Box::new(()),
                     )
@@ -768,21 +795,42 @@ fn message_row(
     let row = Pressable::new(
         {
             let sender = item.clone();
-            let background = is_selected.clone();
+            let selected = is_selected.clone();
             let lines = item.clone();
-            move |_| {
+            move |ctx| {
+                let theme = use_theme(ctx);
+                let colors = move || {
+                    theme
+                        .as_ref()
+                        .map_or_else(ThemeColors::default, |t| t.read().colors)
+                };
+                let background_colors = colors.clone();
+                let is_selected = selected.clone();
+                let marker = selected.clone();
+                let foreground = move |default| {
+                    if selected() {
+                        colors().on_selection
+                    } else {
+                        default
+                    }
+                };
                 icon_row(10)
                     .modifier(Modifier::new().paddings(EdgeInsets::symmetric(14, 16)))
-                    .surface_style(move || SurfaceStyle {
-                        background: Some(if background() {
-                            WASH
-                        } else {
-                            Color::Background
-                        }),
-                        ..Default::default()
+                    .surface_style(move || {
+                        let colors = background_colors();
+                        paint(
+                            if is_selected() {
+                                colors.selection
+                            } else {
+                                colors.background
+                            },
+                            0.,
+                        )
                     })
                     .with_child(move |_| avatar(move || sender.read().sender, 40))
-                    .with_child(move |layout| summary_lines(lines).modifier(summary_fill(&layout)))
+                    .with_child(move |layout| {
+                        summary_lines(lines, marker, foreground).modifier(summary_fill(&layout))
+                    })
             }
         },
         {

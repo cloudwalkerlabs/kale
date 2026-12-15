@@ -143,16 +143,40 @@ pub(super) fn color_brush(
         })?;
         return brush.cast();
     }
+    if color == Color::InverseSurface {
+        let foreground = color_brush(Color::Label)?
+            .cast::<SolidColorBrush>()?
+            .Color()?;
+        let brush = SolidColorBrush::new()?;
+        brush.SetColor(windows::UI::Color {
+            A: 255,
+            ..foreground
+        })?;
+        return brush.cast();
+    }
+
     let key = match color {
         Color::Label => "TextFillColorPrimaryBrush",
         Color::SecondaryLabel => "TextFillColorSecondaryBrush",
         Color::Background => "ApplicationPageBackgroundThemeBrush",
         Color::SecondaryBackground => "CardBackgroundFillColorDefaultBrush",
         Color::Accent => "AccentFillColorDefaultBrush",
+        Color::OnAccent => "TextOnAccentFillColorPrimaryBrush",
+        Color::Selection => "SystemColorHighlightBrush",
+        Color::OnSelection => "SystemColorHighlightTextBrush",
         Color::Destructive => "SystemFillColorCriticalBrush",
         Color::Separator => "DividerStrokeColorDefaultBrush",
-        Color::Rgba { .. } => unreachable!("explicit color handled above"),
+        Color::InverseSurface | Color::Rgba { .. } => unreachable!("color handled above"),
     };
     let key = PropertyValue::CreateString(&super::hstring(key))?;
-    Application::Current()?.Resources()?.Lookup(&key)?.cast()
+    let brush = Application::Current()?
+        .Resources()?
+        .Lookup(&key)
+        .and_then(|value| value.cast());
+    match (color, brush) {
+        // Use the Fluent accent pair if a host omits the system highlight resources.
+        (Color::Selection, Err(_)) => color_brush(Color::Accent),
+        (Color::OnSelection, Err(_)) => color_brush(Color::OnAccent),
+        (_, result) => result,
+    }
 }
