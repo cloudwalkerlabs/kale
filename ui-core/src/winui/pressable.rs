@@ -4,11 +4,66 @@ use naui_winui3::Microsoft::UI::Xaml::{
     Automation::AutomationProperties, Controls::Button, Markup::XamlReader, ResourceDictionary,
 };
 use reactive_core::{Component, SetupContext, Signal};
-use windows_core::Interface;
+use std::cell::OnceCell;
+use windows::Foundation::PropertyValue;
+use windows_core::{IInspectable, Interface};
 
 pub type Pressable = NativePressable<super::NativeViewHandle, Button>;
 
+struct ThemeBrushes {
+    key: IInspectable,
+    entries: Vec<(IInspectable, IInspectable)>,
+}
+
+thread_local! {
+    static DISABLED_BRUSHES: OnceCell<windows_core::Result<Vec<ThemeBrushes>>> = const { OnceCell::new() };
+}
+
 fn bind_disabled_brushes(button: &Button) -> windows_core::Result<()> {
+    let themes = button.Resources()?.ThemeDictionaries()?;
+    DISABLED_BRUSHES.with(|cache| {
+        let brushes_by_theme = cache
+            .get_or_init(load_theme_brushes)
+            .as_ref()
+            .map_err(Clone::clone)?;
+        for theme in brushes_by_theme {
+            // WinUI allows a ResourceDictionary to belong to only one owner.
+            // Reuse the brushes while giving each button its own dictionaries.
+            let dictionary = ResourceDictionary::new()?;
+            for (key, brush) in &theme.entries {
+                dictionary.Insert(key, brush)?;
+            }
+            themes.Insert(&theme.key, &dictionary.cast::<IInspectable>()?)?;
+        }
+        Ok(())
+    })
+}
+
+fn load_theme_brushes() -> windows_core::Result<Vec<ThemeBrushes>> {
+    let themes = load_disabled_brushes()?.ThemeDictionaries()?;
+    ["Light", "Dark", "HighContrast"]
+        .into_iter()
+        .map(|name| {
+            let key = PropertyValue::CreateString(&super::hstring(name))?;
+            let dictionary = themes.Lookup(&key)?.cast::<ResourceDictionary>()?;
+            let entries = [
+                "SubtleButtonBackgroundDisabled",
+                "SubtleButtonBorderBrushDisabled",
+                "SubtleButtonForegroundDisabled",
+            ]
+            .into_iter()
+            .map(|name| {
+                let key = PropertyValue::CreateString(&super::hstring(name))?;
+                let brush = dictionary.Lookup(&key)?;
+                Ok((key, brush))
+            })
+            .collect::<windows_core::Result<_>>()?;
+            Ok(ThemeBrushes { key, entries })
+        })
+        .collect()
+}
+
+fn load_disabled_brushes() -> windows_core::Result<ResourceDictionary> {
     // Resolve the same brushes as the normal SubtleButton template in each theme.
     // WinUI reevaluates the template's ThemeResource references on theme changes.
     let xaml = r#"
@@ -33,8 +88,7 @@ fn bind_disabled_brushes(button: &Button) -> windows_core::Result<()> {
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     "#;
-    let resources = XamlReader::Load(&super::hstring(xaml))?.cast::<ResourceDictionary>()?;
-    button.Resources()?.MergedDictionaries()?.Append(&resources)
+    XamlReader::Load(&super::hstring(xaml))?.cast()
 }
 
 impl widgets::Pressable for Pressable {
