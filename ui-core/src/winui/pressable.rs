@@ -1,9 +1,41 @@
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable};
-use naui_winui3::Microsoft::UI::Xaml::{Automation::AutomationProperties, Controls::Button};
+use naui_winui3::Microsoft::UI::Xaml::{
+    Automation::AutomationProperties, Controls::Button, Markup::XamlReader, ResourceDictionary,
+};
 use reactive_core::{Component, SetupContext, Signal};
+use windows_core::Interface;
 
 pub type Pressable = NativePressable<super::NativeViewHandle, Button>;
+
+fn bind_disabled_brushes(button: &Button) -> windows_core::Result<()> {
+    // Resolve the same brushes as the normal SubtleButton template in each theme.
+    // WinUI reevaluates the template's ThemeResource references on theme changes.
+    let xaml = r#"
+        <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="SubtleButtonBackgroundDisabled" Color="Transparent"/>
+                    <SolidColorBrush x:Key="SubtleButtonBorderBrushDisabled" Color="Transparent"/>
+                    <SolidColorBrush x:Key="SubtleButtonForegroundDisabled" Color="{ThemeResource TextFillColorPrimary}"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="SubtleButtonBackgroundDisabled" Color="Transparent"/>
+                    <SolidColorBrush x:Key="SubtleButtonBorderBrushDisabled" Color="Transparent"/>
+                    <SolidColorBrush x:Key="SubtleButtonForegroundDisabled" Color="{ThemeResource TextFillColorPrimary}"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="SubtleButtonBackgroundDisabled" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+                    <SolidColorBrush x:Key="SubtleButtonBorderBrushDisabled" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                    <SolidColorBrush x:Key="SubtleButtonForegroundDisabled" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    "#;
+    let resources = XamlReader::Load(&super::hstring(xaml))?.cast::<ResourceDictionary>()?;
+    button.Resources()?.MergedDictionaries()?.Append(&resources)
+}
 
 impl widgets::Pressable for Pressable {
     fn new<C: Component + 'static>(
@@ -15,19 +47,7 @@ impl widgets::Pressable for Pressable {
                 <super::button::Button as widgets::Button>::new("", on_press).into_native_view();
             view.bind_setup(move |button, ctx| {
                 super::button::apply_style(&button, "SubtleButtonStyle");
-                // Keep the normal brushes in the disabled template state.
-                // The app decides how its custom content indicates enablement.
-                if let Ok(resources) = button.Resources() {
-                    for (key, brush) in [
-                        ("SubtleButtonBackgroundDisabled", button.Background()),
-                        ("SubtleButtonBorderBrushDisabled", button.BorderBrush()),
-                        ("SubtleButtonForegroundDisabled", button.Foreground()),
-                    ] {
-                        if let Ok(brush) = brush {
-                            super::button::set_resource_brush(&resources, key, &brush);
-                        }
-                    }
-                }
+                super::ignore_error(bind_disabled_brushes(&button));
                 super::ignore_error(button.SetHorizontalAlignment(
                     naui_winui3::Microsoft::UI::Xaml::HorizontalAlignment::Stretch,
                 ));

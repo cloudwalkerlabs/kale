@@ -1,18 +1,17 @@
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
-#[allow(deprecated)]
-use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 
 thread_local! {
-    static PRESSABLE_STYLE: OnceCell<gtk4::CssProvider> = const { OnceCell::new() };
+    // The GTK backend builds its windows on the application's default display.
+    static PRESSABLE_STYLE: OnceCell<()> = const { OnceCell::new() };
 }
 
 fn style_pressable(button: &gtk4::Button) {
     PRESSABLE_STYLE.with(|style| {
-        let provider = style.get_or_init(|| {
+        style.get_or_init(|| {
             let provider = gtk4::CssProvider::new();
             provider.load_from_string(
                 "button.reactive-pressable { padding: 0; min-width: 0; min-height: 0; border-width: 0; }
@@ -27,10 +26,7 @@ fn style_pressable(button: &gtk4::Button) {
                 &provider,
                 gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
             );
-            provider
         });
-        #[allow(deprecated)]
-        button.style_context().add_provider(provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
     });
     button.add_css_class("flat");
     button.add_css_class("reactive-pressable");
