@@ -54,6 +54,67 @@ static PROP_FIT: Prop<Image, ImageView, ContentFit> = Prop::new(|view, fit| {
     let _ = env.delete_local_ref(scale);
 });
 
+pub(super) fn load_vector_drawable(activity: &JavaObject, asset_name: &str) -> Option<JavaObject> {
+    let mut env = java::env();
+    env.with_local_frame(12, |env| -> jni::errors::Result<Option<JavaObject>> {
+        let resources = env
+            .call_method(
+                activity.as_obj(),
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                &[],
+            )?
+            .l()?;
+        let pkg = env
+            .call_method(
+                activity.as_obj(),
+                "getPackageName",
+                "()Ljava/lang/String;",
+                &[],
+            )?
+            .l()?;
+        let j_name = env.new_string(asset_name)?;
+        let j_type = env.new_string("drawable")?;
+        let res_id = env
+            .call_method(
+                &resources,
+                "getIdentifier",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                &[
+                    JValue::Object(&j_name),
+                    JValue::Object(&j_type),
+                    JValue::Object(&pkg),
+                ],
+            )?
+            .i()?;
+        if res_id == 0 {
+            return Ok(None);
+        }
+        let theme = env
+            .call_method(
+                activity.as_obj(),
+                "getTheme",
+                "()Landroid/content/res/Resources$Theme;",
+                &[],
+            )?
+            .l()?;
+        let drawable = env
+            .call_method(
+                &resources,
+                "getDrawable",
+                "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",
+                &[JValue::Int(res_id), JValue::Object(&theme)],
+            )?
+            .l()?;
+        if drawable.is_null() {
+            Ok(None)
+        } else {
+            Ok(Some(JavaObject::new(env, &drawable)))
+        }
+    })
+    .unwrap_or(None)
+}
+
 fn apply_vector_drawable(view: &ImageView, activity: &JavaObject, asset_name: &str) {
     let mut env = java::env();
     let _ = env.with_local_frame(12, |env| -> jni::errors::Result<()> {

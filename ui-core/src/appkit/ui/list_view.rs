@@ -29,14 +29,14 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSCollectionLayoutDimension, NSCollectionLayoutGroup, NSCollectionLayoutItem,
+    NSButton, NSCollectionLayoutDimension, NSCollectionLayoutGroup, NSCollectionLayoutItem,
     NSCollectionLayoutSection, NSCollectionLayoutSize, NSCollectionView,
     NSCollectionViewCompositionalLayout, NSCollectionViewCompositionalLayoutConfiguration,
     NSCollectionViewDataSource, NSCollectionViewItem, NSCollectionViewLayoutAttributes,
-    NSCollectionViewScrollDirection, NSCollectionViewScrollPosition, NSColor,
-    NSIndexPathNSCollectionViewAdditions, NSScrollView, NSScrollViewDidEndLiveScrollNotification,
-    NSScrollViewWillStartLiveScrollNotification, NSView, NSViewBoundsDidChangeNotification,
-    NSViewFrameDidChangeNotification,
+    NSCollectionViewScrollDirection, NSCollectionViewScrollPosition, NSColor, NSControl, NSEvent,
+    NSIndexPathNSCollectionViewAdditions, NSResponder, NSScrollView,
+    NSScrollViewDidEndLiveScrollNotification, NSScrollViewWillStartLiveScrollNotification, NSView,
+    NSViewBoundsDidChangeNotification, NSViewFrameDidChangeNotification,
 };
 use objc2_foundation::{
     NSArray, NSIndexPath, NSInteger, NSNotification, NSNotificationCenter, NSObject,
@@ -239,6 +239,172 @@ define_class!(
 impl ReactiveListItem {
     fn item_view(&self) -> Option<Retained<ReactiveListItemView>> {
         self.view().downcast::<ReactiveListItemView>().ok()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ReactiveCollectionView: keyboard arrow-key navigation + Enter/Space activation
+// ---------------------------------------------------------------------------
+
+define_class!(
+    #[unsafe(super(NSCollectionView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ReactiveCollectionView"]
+    #[ivars = Cell<bool>]
+    struct ReactiveCollectionView;
+
+    impl ReactiveCollectionView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if self.handle_key_down(event) {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![super(self), keyDown: event];
+            }
+        }
+    }
+);
+
+fn find_focusable_descendant(view: &NSView) -> Option<Retained<NSView>> {
+    if let Some(control) = view.downcast_ref::<NSControl>()
+        && control.isEnabled()
+        && view.acceptsFirstResponder()
+    {
+        let retained = unsafe { Retained::retain(view as *const NSView as *mut NSView) };
+        return retained;
+    }
+    for subview in view.subviews() {
+        if let Some(found) = find_focusable_descendant(&subview) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_button_descendant(view: &NSView) -> Option<Retained<NSButton>> {
+    if let Some(button) = view.downcast_ref::<NSButton>()
+        && button.isEnabled()
+    {
+        return unsafe { Retained::retain(button as *const NSButton as *mut NSButton) };
+    }
+    for subview in view.subviews() {
+        if let Some(found) = find_button_descendant(&subview) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+impl ReactiveCollectionView {
+    fn new_with_orientation(mtm: MainThreadMarker, horizontal: bool) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Cell::new(horizontal));
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn focused_index(&self) -> Option<usize> {
+        let window = self.window()?;
+        let responder = window.firstResponder()?;
+        let mut cursor = responder.downcast::<NSView>().ok()?;
+        loop {
+            if let Some(item_view) = cursor.downcast_ref::<ReactiveListItemView>() {
+                let item = item_view.ivars().item.load()?;
+                let path = self.indexPathForItem(&item)?;
+                return Some(path.item() as usize);
+            }
+            let Some(parent) = (unsafe { cursor.superview() }) else {
+                return None;
+            };
+            cursor = parent;
+        }
+    }
+
+    fn focus_item_at(&self, index: usize) -> bool {
+        let count = self.numberOfItemsInSection(0) as usize;
+        if count == 0 || index >= count {
+            return false;
+        }
+        let path = NSIndexPath::indexPathForItem_inSection(index as NSInteger, 0);
+        let visible = self.visibleRect();
+        let needs_scroll = self
+            .layoutAttributesForItemAtIndexPath(&path)
+            .map(|attrs| {
+                let frame = attrs.frame();
+                let x_ok = frame.origin.x >= visible.origin.x
+                    && frame.origin.x + frame.size.width <= visible.origin.x + visible.size.width;
+                let y_ok = frame.origin.y >= visible.origin.y
+                    && frame.origin.y + frame.size.height <= visible.origin.y + visible.size.height;
+                !(x_ok && y_ok)
+            })
+            .unwrap_or(true);
+        if needs_scroll {
+            let paths = NSSet::setWithObject(&*path);
+            let position = if self.ivars().get() {
+                NSCollectionViewScrollPosition::NearestHorizontalEdge
+            } else {
+                NSCollectionViewScrollPosition::CenteredVertically
+            };
+            self.scrollToItemsAtIndexPaths_scrollPosition(&paths, position);
+            self.layoutSubtreeIfNeeded();
+        }
+        let Some(item) = self.itemAtIndexPath(&path) else {
+            return false;
+        };
+        let target = find_focusable_descendant(&item.view()).unwrap_or_else(|| item.view());
+        if let Some(window) = self.window() {
+            let responder: Retained<NSResponder> = target.into_super();
+            window.makeFirstResponder(Some(&responder));
+            return true;
+        }
+        false
+    }
+
+    fn handle_key_down(&self, event: &NSEvent) -> bool {
+        let count = self.numberOfItemsInSection(0) as usize;
+        if count == 0 {
+            return false;
+        }
+        let horizontal = self.ivars().get();
+        let current = self.focused_index();
+        let code = event.keyCode();
+
+        // Hardware macOS key codes: Up=126, Down=125, Left=123, Right=124,
+        // Home=115, End=119, Return=36, KeypadEnter=76, Space=49.
+        let target = match (horizontal, code) {
+            (false, 125) | (true, 124) => Some(match current {
+                Some(idx) => (idx + 1).min(count - 1),
+                None => 0,
+            }),
+            (false, 126) | (true, 123) => Some(match current {
+                Some(idx) => idx.saturating_sub(1),
+                None => count - 1,
+            }),
+            (_, 115) => Some(0),
+            (_, 119) => Some(count - 1),
+            (_, 36) | (_, 76) | (_, 49) => {
+                if let Some(idx) = current {
+                    let path = NSIndexPath::indexPathForItem_inSection(idx as NSInteger, 0);
+                    if let Some(item) = self.itemAtIndexPath(&path)
+                        && let Some(button) = find_button_descendant(&item.view())
+                    {
+                        unsafe { button.performClick(None) };
+                        return true;
+                    }
+                }
+                return false;
+            }
+            _ => None,
+        };
+
+        if let Some(index) = target {
+            return self.focus_item_at(index);
+        }
+        false
     }
 }
 
@@ -781,7 +947,8 @@ fn setup_list<I, L, Comp>(
         .expect("List must be set up under an AppKit app")
         .read();
 
-    let collection_view = NSCollectionView::new(mtm);
+    let collection_view: Retained<NSCollectionView> =
+        ReactiveCollectionView::new_with_orientation(mtm, horizontal).into_super();
     collection_view.setCollectionViewLayout(Some(&new_layout(mtm, horizontal)));
     collection_view.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
         NSColor::clearColor(),

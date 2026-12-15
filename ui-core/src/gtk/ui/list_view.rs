@@ -173,6 +173,50 @@ fn setup_list<I, L, Comp>(
         })
         .build();
 
+    // Support Enter/Space activation when a GtkListView row item itself holds
+    // keyboard focus (e.g. after arrow-key navigation across recycled rows).
+    list_view.connect_activate({
+        let store = store.clone();
+        move |_, position| {
+            let Some(object) = store.item(position) else {
+                return;
+            };
+            let Some(list_item) =
+                (unsafe { object.data::<glib::WeakRef<gtk4::ListItem>>(LIST_ITEM_KEY) })
+                    .and_then(|weak| unsafe { weak.as_ref() }.upgrade())
+            else {
+                return;
+            };
+            if let Some(child) = list_item.child()
+                && let Some(button) = find_button_descendant(&child)
+            {
+                button.emit_clicked();
+            }
+        }
+    });
+
+    let key_controller = gtk4::EventControllerKey::new();
+    key_controller.connect_key_pressed({
+        let list_view = list_view.clone();
+        move |_, key, _, _| {
+            use gtk4::gdk::Key;
+            if matches!(key, Key::space | Key::KP_Space)
+                && let Some(root) = list_view.root()
+                && let Some(focused) = gtk4::prelude::RootExt::focus(&root)
+                && focused.is_ancestor(&list_view)
+                && focused.downcast_ref::<gtk4::Button>().is_none()
+                && focused.downcast_ref::<gtk4::Editable>().is_none()
+                && focused.downcast_ref::<gtk4::TextView>().is_none()
+                && let Some(button) = find_button_descendant(&focused)
+            {
+                button.emit_clicked();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        }
+    });
+    list_view.add_controller(key_controller);
+
     let scroll = ScrolledWindow::new();
     let horizontal = orientation == ListOrientation::Horizontal;
     if horizontal {
@@ -220,6 +264,24 @@ fn setup_list<I, L, Comp>(
         &VIEW_REGISTRY_KEY,
     )
     .setup_in_component(ctx);
+}
+
+/// Walks `widget` depth-first to find the first sensitive `gtk4::Button`
+/// (including `Pressable` rows) for keyboard row activation.
+fn find_button_descendant(widget: &Widget) -> Option<gtk4::Button> {
+    if let Some(button) = widget.downcast_ref::<gtk4::Button>()
+        && button.is_sensitive()
+    {
+        return Some(button.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(found) = find_button_descendant(&current) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
 }
 
 /// Sets up a row, wrapping its component in a column Flex so the row always

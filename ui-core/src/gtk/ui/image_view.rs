@@ -173,11 +173,11 @@ glib::wrapper! {
 }
 
 impl VectorPaintable {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         glib::Object::new()
     }
 
-    fn set_asset(&self, asset: VectorAsset, scheme: ColorScheme) {
+    pub(super) fn set_asset(&self, asset: VectorAsset, scheme: ColorScheme) {
         let bytes = match scheme {
             ColorScheme::Dark => asset.dark_bytes.or(asset.light_bytes),
             ColorScheme::Light => asset.light_bytes,
@@ -193,7 +193,7 @@ impl VectorPaintable {
         self.invalidate_contents();
     }
 
-    fn set_tint(&self, tint: Option<gdk::RGBA>) {
+    pub(super) fn set_tint(&self, tint: Option<gdk::RGBA>) {
         self.imp().state.borrow_mut().tint = tint;
         self.invalidate_contents();
     }
@@ -201,7 +201,11 @@ impl VectorPaintable {
 
 // GTK still exposes named CSS color lookup through StyleContext.
 #[allow(deprecated)]
-fn resolve_rgba(picture: &gtk4::Picture, color: Color, scheme: ColorScheme) -> gdk::RGBA {
+pub(super) fn resolve_rgba(
+    picture: &gtk4::Picture,
+    color: Color,
+    scheme: ColorScheme,
+) -> gdk::RGBA {
     use gtk4::prelude::StyleContextExt;
 
     match color {

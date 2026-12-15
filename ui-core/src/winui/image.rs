@@ -154,6 +154,30 @@ fn resolve_tint_hex_and_alpha(color: Color, scheme: ColorScheme) -> (String, f64
     )
 }
 
+pub(super) fn apply_vector_icon(
+    image: &XamlImage,
+    asset: VectorAsset,
+    tint: Option<Color>,
+    scheme: ColorScheme,
+) {
+    let raw_svg = match scheme {
+        ColorScheme::Dark => asset.dark_bytes.or(asset.light_bytes),
+        ColorScheme::Light => asset.light_bytes,
+    };
+    let Some(raw_svg) = raw_svg else {
+        return;
+    };
+    let (bytes, opacity) = match tint {
+        Some(color) => {
+            let (hex, alpha) = resolve_tint_hex_and_alpha(color, scheme);
+            (tint_svg_xml(raw_svg, &hex), alpha)
+        }
+        None => (raw_svg.to_vec(), 1.0),
+    };
+    super::ignore_error(image.SetOpacity(opacity));
+    super::ignore_error(set_svg_bytes(image, &bytes));
+}
+
 fn sync_vector_view(image: &XamlImage) {
     let snapshot = VECTOR_STATES.with(|map| {
         let map = map.borrow();

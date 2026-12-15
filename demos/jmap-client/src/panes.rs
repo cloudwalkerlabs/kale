@@ -400,82 +400,90 @@ fn disconnect(app: App) -> Pressable {
 
 pub fn messages(
     mail: Mail,
-    drawer: Option<StoredSignal<bool>>,
+    compact: bool,
     open: impl Fn(MessageId) + 'static,
 ) -> Flex {
     let open = Rc::new(open);
-    let compact = drawer.is_some();
-    let mut header = icon_row(10);
-    if let Some(drawer) = drawer {
-        header = header.with_child(move |_| {
-            icon_action(icons::MENU, "Folders", move || {
-                drawer.update_if_changes(true)
-            })
-        });
-    }
-    let folder = mail.folder.clone();
     let counts = mail.clone();
-    let refresh = mail.clone();
-    let header = header
-        .with_child(move |layout| {
-            column(4)
-                .modifier(summary_fill(&layout))
+    let status_text = move || {
+        let rows = counts.rows.read();
+        if counts.mutating.read() {
+            "Saving…".into()
+        } else if counts.loading.read() {
+            "Loading…".into()
+        } else if counts.search.active() {
+            format!(
+                "{} of {} loaded",
+                counts.search.results.read().len(),
+                rows.len()
+            )
+        } else {
+            format!(
+                "{} unread   ·   {} loaded",
+                rows.iter().filter(|r| r.unread).count(),
+                rows.len()
+            )
+        }
+    };
+    let mut pane = column(0);
+    if compact {
+        pane = pane.with_child(move |_| {
+            column(0)
+                .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 16)))
+                .surface_style(paint(Color::SecondaryBackground, 0.).into_signal())
                 .with_child(move |_| {
-                    title(
-                        move || {
-                            folder
-                                .read()
-                                .map(|f| f.name)
-                                .unwrap_or_else(|| "Mailboxes".into())
-                        },
-                        26.,
-                    )
-                    .color(WHITE.into_signal())
-                    .max_lines(Some(1).into_signal())
+                    Label::new(status_text)
+                        .color(Color::SecondaryLabel.into_signal())
+                        .font_size(13.)
+                        .font_weight(FontWeight::Medium.into_signal())
+                        .max_lines(Some(1).into_signal())
                 })
-                .with_child(move |_| {
-                    Label::new(move || {
-                        let rows = counts.rows.read();
-                        if counts.mutating.read() {
-                            "Saving…".into()
-                        } else if counts.loading.read() {
-                            "Loading…".into()
-                        } else if counts.search.active() {
-                            format!(
-                                "{} of {} loaded",
-                                counts.search.results.read().len(),
-                                rows.len()
-                            )
-                        } else {
-                            format!(
-                                "{} unread   ·   {} loaded",
-                                rows.iter().filter(|r| r.unread).count(),
-                                rows.len()
-                            )
-                        }
-                    })
-                    .color(MINT.into_signal())
-                    .font_size(13.)
-                    .font_weight(FontWeight::Medium.into_signal())
-                    .max_lines(Some(1).into_signal())
-                })
-        })
-        .with_child(move |_| {
-            icon_action(icons::REFRESH, "Refresh", move || {
-                if refresh.folder.read().is_some()
-                    && !refresh.mutating.read()
-                    && !refresh.loading.read()
-                {
-                    refresh.refresh();
-                }
-            })
         });
-    column(0)
-        .with_child(move |_| {
+    } else {
+        let folder = mail.folder.clone();
+        let refresh = mail.clone();
+        let header = icon_row(10)
+            .with_child(move |layout| {
+                column(4)
+                    .modifier(summary_fill(&layout))
+                    .with_child(move |_| {
+                        title(
+                            move || {
+                                folder
+                                    .read()
+                                    .map(|f| f.name)
+                                    .unwrap_or_else(|| "Mailboxes".into())
+                            },
+                            26.,
+                        )
+                        .color(WHITE.into_signal())
+                        .max_lines(Some(1).into_signal())
+                    })
+                    .with_child(move |_| {
+                        Label::new(status_text)
+                            .color(MINT.into_signal())
+                            .font_size(13.)
+                            .font_weight(FontWeight::Medium.into_signal())
+                            .max_lines(Some(1).into_signal())
+                    })
+            })
+            .with_child(move |_| {
+                icon_action(icons::REFRESH, "Refresh", move || {
+                    if refresh.folder.read().is_some()
+                        && !refresh.mutating.read()
+                        && !refresh.loading.read()
+                    {
+                        refresh.refresh();
+                    }
+                })
+            });
+        pane = pane.with_child(move |_| {
             header
                 .modifier(Modifier::new().paddings(EdgeInsets::symmetric(17, 16)))
                 .surface_style(paint(NAVY, 0.).into_signal())
-        })
+        });
+    }
+    pane
         .with_child({
             let search = mail.search.clone();
             move |_| filter::controls(search, compact)
@@ -923,29 +931,11 @@ fn action_error(mail: Mail) -> impl Component {
     )
 }
 
-pub fn reader(mail: Mail, nav: Option<NavStack<Route>>) -> Flex {
+pub fn reader(mail: Mail, compact: bool) -> Flex {
     let mut pane = column(0);
-    if nav.is_some() {
+    if compact {
         let mail = mail.clone();
         pane = pane.with_child(move |_| action_error(mail));
-    }
-    if let Some(nav) = nav.filter(|_| !cfg!(target_os = "ios")) {
-        pane = pane.with_child(move |_| {
-            icon_row(0)
-                .surface_style(paint(NAVY, 0.).into_signal())
-                .with_child(move |_| {
-                    command(
-                        icons::BACK,
-                        "Back to messages",
-                        WHITE,
-                        NAVY,
-                        || true,
-                        move || {
-                            nav.pop();
-                        },
-                    )
-                })
-        });
     }
     pane.with_child(move |layout| {
         let modifier = fill(&layout);

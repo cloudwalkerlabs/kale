@@ -12,9 +12,11 @@ use crate::widgets::{
 };
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
-    Panel, ScrollBarVisibility, ScrollMode, ScrollViewer, ScrollViewerViewChangedEventArgs,
+    Control, Panel, ScrollBarVisibility, ScrollMode, ScrollViewer, ScrollViewerViewChangedEventArgs,
 };
-use naui_winui3::Microsoft::UI::Xaml::FrameworkElement;
+use naui_winui3::Microsoft::UI::Xaml::Input::{FocusManager, KeyEventHandler, KeyRoutedEventArgs};
+use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
+use naui_winui3::Microsoft::UI::Xaml::{DependencyObject, FocusState, FrameworkElement};
 use reactive_core::{
     Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
 };
@@ -23,6 +25,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 use windows::Foundation::{EventHandler, IReference, PropertyValue, Rect, Size as WinSize};
+use windows::System::VirtualKey;
 use windows_core::{IInspectable, Interface, Ref};
 
 /// Extra rows kept realized above and below the viewport so scrolling is smooth
@@ -852,6 +855,7 @@ struct ListPanelState<I: 'static, Comp: ListComparator<I> + 'static> {
     scroll: Option<Rc<ListScroll>>,
     reconcile_scheduled: Cell<bool>,
     flush_cb_id: Cell<Option<usize>>,
+    pending_focus: Cell<Option<usize>>,
 }
 
 impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Comp> {
@@ -1088,6 +1092,104 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         scroll.report(count, range, item_offset, is_scrolling, back, forward);
     }
 
+    fn find_focused_row_index(&self) -> Option<usize> {
+        let sv = self.scroll_viewer.borrow();
+        let sv = sv.as_ref()?;
+        let xaml_root = sv.XamlRoot().ok()?;
+        let focused = FocusManager::GetFocusedElementWithRoot(&xaml_root).ok()?;
+        let mut current = focused.cast::<DependencyObject>().ok()?;
+        let active = self.active_rows.borrow();
+        loop {
+            for (&idx, slot) in active.iter() {
+                if let Some(view) = &slot.view
+                    && let Ok(row_obj) = view.cast::<DependencyObject>()
+                    && row_obj == current
+                {
+                    return Some(idx);
+                }
+            }
+            let Ok(parent) = VisualTreeHelper::GetParent(&current) else {
+                return None;
+            };
+            current = parent;
+        }
+    }
+
+    fn scroll_row_into_view(&self, index: usize) {
+        let (offset, viewport, scrollable) = self.scroll_metrics();
+        let (start, end) = self.coord.borrow().model.item_span(index);
+        let start = f64::from(start);
+        let end = f64::from(end);
+        let target = if start < offset {
+            Some(start)
+        } else if end > offset + viewport {
+            Some((end - viewport).max(0.0).min(scrollable.max(0.0)))
+        } else {
+            None
+        };
+        if let Some(target) = target
+            && let Some(sv) = self.scroll_viewer.borrow().as_ref()
+        {
+            let boxed = PropertyValue::CreateDouble(target).ok();
+            let reference = boxed.and_then(|v| v.cast::<IReference<f64>>().ok());
+            match self.orientation {
+                ListOrientation::Vertical => {
+                    let _ =
+                        sv.ChangeViewWithOptionalAnimation(None, reference.as_ref(), None, true);
+                }
+                ListOrientation::Horizontal => {
+                    let _ =
+                        sv.ChangeViewWithOptionalAnimation(reference.as_ref(), None, None, true);
+                }
+            }
+        }
+    }
+
+    fn handle_key_down(&self, key: VirtualKey) -> bool {
+        let count = self.items.borrow().len();
+        if count == 0 {
+            return false;
+        }
+        let current = self.find_focused_row_index();
+        let target = match (self.orientation, key) {
+            (ListOrientation::Vertical, VirtualKey::Down)
+            | (ListOrientation::Horizontal, VirtualKey::Right) => Some(match current {
+                Some(idx) => (idx + 1).min(count - 1),
+                None => 0,
+            }),
+            (ListOrientation::Vertical, VirtualKey::Up)
+            | (ListOrientation::Horizontal, VirtualKey::Left) => Some(match current {
+                Some(idx) => idx.saturating_sub(1),
+                None => count - 1,
+            }),
+            (_, VirtualKey::Home) => Some(0),
+            (_, VirtualKey::End) => Some(count - 1),
+            _ => None,
+        };
+        let Some(index) = target else {
+            return false;
+        };
+
+        self.scroll_row_into_view(index);
+        let view = self
+            .active_rows
+            .borrow()
+            .get(&index)
+            .and_then(|slot| slot.view.clone());
+        if let Some(view) = view
+            && let Some(control) = find_focusable_control(&view)
+        {
+            self.pending_focus.set(None);
+            let _ = control.Focus(FocusState::Keyboard);
+        } else {
+            self.pending_focus.set(Some(index));
+            if let Some(panel) = self.panel.borrow().as_ref() {
+                super::ignore_error(panel.InvalidateMeasure());
+            }
+        }
+        true
+    }
+
     fn dispose(&self) {
         self.active_rows.borrow_mut().clear();
         self.recycle_pool.borrow_mut().clear();
@@ -1238,6 +1340,26 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
         if should_reconcile {
             self.schedule_reconcile();
         }
+        if let Some(target) = self.pending_focus.get()
+            && self.active_rows.borrow().contains_key(&target)
+        {
+            self.pending_focus.set(None);
+            let active_view = self
+                .active_rows
+                .borrow()
+                .get(&target)
+                .and_then(|slot| slot.view.clone());
+            if let Some(view) = active_view
+                && let Ok(queue) = DispatcherQueue::GetForCurrentThread()
+            {
+                let _ = queue.TryEnqueue(&DispatcherQueueHandler::new(move || {
+                    if let Some(control) = find_focusable_control(&view) {
+                        let _ = control.Focus(FocusState::Keyboard);
+                    }
+                    Ok(())
+                }));
+            }
+        }
         final_size
     }
 }
@@ -1305,6 +1427,29 @@ fn remove_flush_callback(id: usize) {
             slot.take();
         }
     });
+}
+
+fn find_focusable_control(root: &super::NativeViewHandle) -> Option<Control> {
+    let obj = root.cast::<DependencyObject>().ok()?;
+    find_focusable_control_in(&obj)
+}
+
+fn find_focusable_control_in(obj: &DependencyObject) -> Option<Control> {
+    if let Ok(control) = obj.cast::<Control>()
+        && control.IsEnabled().unwrap_or(false)
+        && control.IsTabStop().unwrap_or(false)
+    {
+        return Some(control);
+    }
+    let count = VisualTreeHelper::GetChildrenCount(obj).unwrap_or(0);
+    for i in 0..count {
+        if let Ok(child) = VisualTreeHelper::GetChild(obj, i)
+            && let Some(found) = find_focusable_control_in(&child)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn make_row<I: Clone + 'static>(
@@ -1376,6 +1521,7 @@ fn setup_list<L, I, Comp>(
         scroll: scroll.clone(),
         reconcile_scheduled: Cell::new(false),
         flush_cb_id: Cell::new(None),
+        pending_focus: Cell::new(None),
     });
 
     let panel = create_panel(ctx, panel_state.clone());
@@ -1405,11 +1551,29 @@ fn setup_list<L, I, Comp>(
         ))
         .ok();
 
+    let preview_key_down_token = scroll_viewer
+        .PreviewKeyDown(&KeyEventHandler::new({
+            let panel_state = Rc::clone(&panel_state);
+            move |_: Ref<IInspectable>, args: Ref<KeyRoutedEventArgs>| {
+                if let Some(args) = args.as_ref()
+                    && let Ok(key) = args.Key()
+                    && panel_state.handle_key_down(key)
+                {
+                    let _ = args.SetHandled(true);
+                }
+                Ok(())
+            }
+        }))
+        .ok();
+
     let sv_cleanup = scroll_viewer.clone();
     let state_cleanup = Rc::clone(&panel_state);
     ctx.on_cleanup(move || {
         if let Some(token) = view_changed_token {
             super::ignore_error(sv_cleanup.RemoveViewChanged(token));
+        }
+        if let Some(token) = preview_key_down_token {
+            super::ignore_error(sv_cleanup.RemovePreviewKeyDown(token));
         }
         remove_scroll_callback(cb_id);
         remove_flush_callback(flush_id);

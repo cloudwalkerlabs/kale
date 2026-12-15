@@ -8,11 +8,11 @@ use crate::widgets::{
     DividerOrientation, Edit, FocusHandle, FontWeight, HostedView, Image, ImageCodec,
     LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems,
     ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider,
-    NativePressable, NativeView, NativeViewRegistry, NavigationPlatform, NavigationStack, Picker,
-    Platform, Pressable, ProgressIndicator, ReturnKey, ScrollDirection, ScrollView, SecureInput,
-    Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform, TabView, TextAlignment,
-    TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
-    bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
+    NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationPlatform,
+    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey, ScrollDirection,
+    ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform,
+    TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
+    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, ReactiveScope, ReadStoredSignal,
@@ -1111,10 +1111,46 @@ impl Component for MockList {
 impl NavigationPlatform for MockPlatform {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
+        let has_options = navigation.has_route_options();
+        let state = navigation.state.clone();
         NativeView::from_parts(
             move |ctx| {
                 let container = MockView::new(MockKind::NavigationStack);
                 let parent = ctx.component_id();
+                let bind_action = |route_ctx: &SetupContext, action: NavBarAction| -> MockView {
+                    let button = MockView::new(MockKind::Button);
+                    {
+                        let button = button.clone();
+                        let title = action.title.clone();
+                        route_ctx.create_effect(move |_, _| {
+                            button.borrow_mut().text = title.read();
+                        });
+                    }
+                    {
+                        let button = button.clone();
+                        let enabled = action.enabled.clone();
+                        route_ctx.create_effect(move |_, _| {
+                            button.borrow_mut().enabled = enabled.read();
+                        });
+                    }
+                    {
+                        let button = button.clone();
+                        let action_for_a11y = action.clone();
+                        route_ctx.create_effect(move |_, _| {
+                            let label = action_for_a11y.resolved_accessibility_label();
+                            button.borrow_mut().accessibility =
+                                Some(Accessibility::new().label(label));
+                        });
+                    }
+                    if let Some(icon) = action.icon.clone() {
+                        let button = button.clone();
+                        route_ctx.create_effect(move |_, _| {
+                            button.borrow_mut().vector_asset = Some(icon.read());
+                        });
+                    }
+                    button.borrow_mut().on_press = Some(Rc::new(move || action.invoke()));
+                    button
+                };
                 bind_routes(
                     ctx,
                     navigation,
@@ -1123,21 +1159,71 @@ impl NavigationPlatform for MockPlatform {
                     },
                     {
                         let container = container.clone();
-                        move |_, view| {
-                            view.borrow_mut().visible = false;
-                            container.borrow_mut().children.push((parent, view.clone()));
-                            view
+                        let state = state.clone();
+                        move |route_ctx, _, depth, options, view| {
+                            let wrapper = MockView::new(MockKind::Flex);
+                            wrapper.borrow_mut().visible = false;
+                            let route_id = route_ctx.component_id();
+                            let title_node = MockView::new(MockKind::Label);
+                            {
+                                let title_node = title_node.clone();
+                                let wrapper_for_title = wrapper.clone();
+                                let container_for_title = container.clone();
+                                let title = options.title.clone();
+                                route_ctx.create_effect(move |_, _| {
+                                    let text = title.read();
+                                    title_node.borrow_mut().text = text.clone();
+                                    if wrapper_for_title.borrow().visible {
+                                        container_for_title.borrow_mut().text = text;
+                                    }
+                                });
+                            }
+                            if has_options {
+                                if depth > 0 {
+                                    let back = MockView::new(MockKind::Button);
+                                    back.borrow_mut().text = "Back".into();
+                                    back.borrow_mut().accessibility =
+                                        Some(Accessibility::new().label("Back"));
+                                    let state = state.clone();
+                                    back.borrow_mut().on_press = Some(Rc::new(move || {
+                                        state.pop();
+                                    }));
+                                    wrapper.borrow_mut().children.push((route_id, back));
+                                }
+                                for action in options.leading {
+                                    let btn = bind_action(route_ctx, action);
+                                    wrapper.borrow_mut().children.push((route_id, btn));
+                                }
+                                wrapper
+                                    .borrow_mut()
+                                    .children
+                                    .push((route_id, title_node.clone()));
+                                for action in options.trailing {
+                                    let btn = bind_action(route_ctx, action);
+                                    wrapper.borrow_mut().children.push((route_id, btn));
+                                }
+                            }
+                            wrapper.borrow_mut().children.push((route_id, view));
+                            container
+                                .borrow_mut()
+                                .children
+                                .push((parent, wrapper.clone()));
+                            (wrapper, title_node)
                         }
                     },
                     {
                         let container = container.clone();
                         move |pages, removed| {
-                            for (_, view) in removed {
-                                container.remove_child(parent, view);
+                            for (_, (wrapper, _)) in removed {
+                                container.remove_child(parent, wrapper);
                             }
                             let visible = pages.len().saturating_sub(1);
-                            for (index, (_, view)) in pages.iter().enumerate() {
-                                view.borrow_mut().visible = index == visible;
+                            for (index, (_, (wrapper, title_node))) in pages.iter().enumerate() {
+                                let is_top = index == visible;
+                                wrapper.borrow_mut().visible = is_top;
+                                if is_top {
+                                    container.borrow_mut().text = title_node.borrow().text.clone();
+                                }
                             }
                         }
                     },
@@ -2303,5 +2389,179 @@ mod tests {
         can_select.borrow().as_ref().unwrap().update(false);
         harness.tick();
         assert!(!labels[2].borrow().selectable);
+    }
+
+    #[test]
+    fn navigation_stack_route_options_bind_actions_and_dispose_on_pop() {
+        use crate::widgets::{NavBarAction, NavRouteOptions};
+        use std::cell::Cell;
+
+        #[derive(Clone, Copy)]
+        enum Route {
+            Inbox,
+            Reader,
+        }
+
+        const MENU_ICON: VectorAsset = VectorAsset {
+            name: "icon_menu",
+            width: 24.0,
+            height: 24.0,
+            light_bytes: Some(b"<svg/>"),
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+
+        let folder = Rc::new(RefCell::new(None));
+        let folder_setup = folder.clone();
+        let can_refresh = Rc::new(RefCell::new(None));
+        let can_refresh_setup = can_refresh.clone();
+        let reader_title = Rc::new(RefCell::new(None));
+        let reader_title_setup = reader_title.clone();
+        let nav_handle = Rc::new(RefCell::new(None));
+        let nav_setup = nav_handle.clone();
+
+        let folders_taps = Rc::new(Cell::new(0usize));
+        let refresh_taps = Rc::new(Cell::new(0usize));
+        let reader_title_reads = Rc::new(Cell::new(0usize));
+
+        let harness = TestHarness::new({
+            let folders_taps = folders_taps.clone();
+            let refresh_taps = refresh_taps.clone();
+            let reader_title_reads = reader_title_reads.clone();
+            move |ctx| {
+                let folder_sig = ctx.create_signal(String::from("Inbox"));
+                let refresh_sig = ctx.create_signal(true);
+                let reader_sig = ctx.create_signal(String::from("Message"));
+                let nav = NavStack::new(ctx, Route::Inbox);
+                *folder_setup.borrow_mut() = Some(folder_sig.clone());
+                *can_refresh_setup.borrow_mut() = Some(refresh_sig.clone());
+                *reader_title_setup.borrow_mut() = Some(reader_sig.clone());
+                *nav_setup.borrow_mut() = Some(nav.clone());
+
+                ctx.child(
+                    NavigationStack::<MockPlatform, Route>::new(
+                        nav.clone(),
+                        |route| match *route {
+                            Route::Inbox => Box::new(MockLabel::new("Inbox body")),
+                            Route::Reader => Box::new(MockLabel::new("Reader body")),
+                        },
+                    )
+                    .route_options(move |route| match route {
+                        Route::Inbox => NavRouteOptions::new(folder_sig.clone())
+                            .leading(
+                                NavBarAction::new("Folders", {
+                                    let taps = folders_taps.clone();
+                                    move || taps.set(taps.get() + 1)
+                                })
+                                .icon(MENU_ICON.into_signal())
+                                .accessibility_label("Open folders"),
+                            )
+                            .trailing(
+                                NavBarAction::new("Refresh", {
+                                    let taps = refresh_taps.clone();
+                                    move || taps.set(taps.get() + 1)
+                                })
+                                .enabled(refresh_sig.clone()),
+                            ),
+                        Route::Reader => NavRouteOptions::new({
+                            let reader_sig = reader_sig.clone();
+                            let reads = reader_title_reads.clone();
+                            move || {
+                                reads.set(reads.get() + 1);
+                                reader_sig.read()
+                            }
+                        }),
+                    }),
+                );
+            }
+        });
+
+        let find_nav = || {
+            let mut found = None;
+            harness.root().visit_visible(&mut |v| {
+                if v.borrow().kind == MockKind::NavigationStack {
+                    found = Some(v.clone());
+                }
+            });
+            found.expect("NavigationStack node")
+        };
+
+        let find_button = |title: &str| {
+            let mut found = None;
+            harness.root().visit_visible(&mut |v| {
+                let node = v.borrow();
+                if node.kind == MockKind::Button && node.text == title {
+                    found = Some(v.clone());
+                }
+            });
+            found
+        };
+
+        // Root route: reactive title, leading icon + a11y label, trailing enabled action, no Back.
+        assert_eq!(find_nav().borrow().text, "Inbox");
+        assert!(find_button("Back").is_none());
+
+        let folders_btn = find_button("Folders").expect("Folders button");
+        assert_eq!(folders_btn.borrow().vector_asset, Some(MENU_ICON));
+        assert_eq!(
+            folders_btn
+                .borrow()
+                .accessibility
+                .as_ref()
+                .and_then(|a| a.label.as_deref()),
+            Some("Open folders")
+        );
+        assert!(harness.tap_button("Folders"));
+        assert_eq!(folders_taps.get(), 1);
+
+        // Trailing action defaults accessibility label to title and respects enabled signal.
+        let refresh_btn = find_button("Refresh").expect("Refresh button");
+        assert_eq!(
+            refresh_btn
+                .borrow()
+                .accessibility
+                .as_ref()
+                .and_then(|a| a.label.as_deref()),
+            Some("Refresh")
+        );
+        assert!(harness.tap_button("Refresh"));
+        assert_eq!(refresh_taps.get(), 1);
+
+        can_refresh.borrow().as_ref().unwrap().update(false);
+        harness.tick();
+        assert!(!refresh_btn.borrow().enabled);
+        assert!(!harness.tap_button("Refresh"));
+        assert_eq!(refresh_taps.get(), 1);
+
+        // Reactive title updates in place.
+        folder.borrow().as_ref().unwrap().update("Archive");
+        harness.tick();
+        assert_eq!(find_nav().borrow().text, "Archive");
+
+        // Push Reader route: Back button appears, root bar actions hide, title updates.
+        nav_handle.borrow().as_ref().unwrap().push(Route::Reader);
+        harness.tick();
+        assert_eq!(find_nav().borrow().text, "Message");
+        assert!(harness.has_label("Reader body"));
+        assert!(find_button("Folders").is_none());
+        assert!(find_button("Back").is_some());
+        let reads_before_pop = reader_title_reads.get();
+        assert!(reads_before_pop >= 1);
+
+        // Tap native Back button -> pops back to Inbox and disposes Reader's title effect.
+        assert!(harness.tap_button("Back"));
+        harness.tick();
+        assert_eq!(find_nav().borrow().text, "Archive");
+        assert!(harness.has_label("Inbox body"));
+        assert!(find_button("Folders").is_some());
+
+        reader_title
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update("Updated after pop");
+        harness.tick();
+        assert_eq!(reader_title_reads.get(), reads_before_pop);
     }
 }
