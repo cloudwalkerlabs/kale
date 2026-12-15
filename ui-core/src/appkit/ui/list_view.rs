@@ -88,6 +88,19 @@ define_class!(
             true
         }
 
+        /// Allows label-only or non-interactive rows to hold keyboard focus
+        /// directly so arrow-key traversal stays O(1) and virtualized without
+        /// scanning offscreen rows.
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(canBecomeKeyView))]
+        fn can_become_key_view(&self) -> bool {
+            true
+        }
+
         #[unsafe(method(layout))]
         fn layout(&self) {
             unsafe {
@@ -355,9 +368,10 @@ impl ReactiveCollectionView {
         let Some(item) = self.itemAtIndexPath(&path) else {
             return false;
         };
-        let Some(target) = find_focusable_descendant(&item.view()) else {
-            return false;
-        };
+        // Focus the row's primary interactive control when present, or the
+        // focusable ReactiveListItemView itself for label-only rows so
+        // traversal stays O(1) and never scans offscreen rows.
+        let target = find_focusable_descendant(&item.view()).unwrap_or_else(|| item.view());
         if let Some(window) = self.window() {
             let responder: Retained<NSResponder> = target.into_super();
             return window.makeFirstResponder(Some(&responder));
@@ -396,9 +410,10 @@ impl ReactiveCollectionView {
             _ => None,
         };
 
-        if let Some(direction) = nav {
-            return advance_focus_index(count, current, direction, |idx| self.focus_item_at(idx))
-                .is_some();
+        if let Some(direction) = nav
+            && let Some(target) = next_focus_index(count, current, direction)
+        {
+            return self.focus_item_at(target);
         }
         false
     }
@@ -412,35 +427,26 @@ enum FocusNav {
     Last,
 }
 
-/// Scans candidate indices in `direction` until `try_focus` succeeds, skipping
-/// unfocusable rows (e.g. label-only headers) without dropping the existing
-/// responder when no focusable row exists in that direction.
-fn advance_focus_index(
-    count: usize,
-    current: Option<usize>,
-    direction: FocusNav,
-    mut try_focus: impl FnMut(usize) -> bool,
-) -> Option<usize> {
+/// Computes the single O(1) target row index for a keyboard navigation step.
+/// Because every `ReactiveListItemView` accepts first responder, traversal
+/// never scans offscreen rows even in large non-interactive lists.
+fn next_focus_index(count: usize, current: Option<usize>, direction: FocusNav) -> Option<usize> {
     if count == 0 {
         return None;
     }
     match direction {
-        FocusNav::Forward => {
-            let start = match current {
-                Some(idx) => idx.saturating_add(1),
-                None => 0,
-            };
-            (start..count).find(|&idx| try_focus(idx))
-        }
-        FocusNav::Backward => {
-            let end = match current {
-                Some(idx) => idx,
-                None => count,
-            };
-            (0..end).rev().find(|&idx| try_focus(idx))
-        }
-        FocusNav::First => (0..count).find(|&idx| try_focus(idx)),
-        FocusNav::Last => (0..count).rev().find(|&idx| try_focus(idx)),
+        FocusNav::Forward => match current {
+            Some(idx) if idx + 1 < count => Some(idx + 1),
+            Some(_) => None,
+            None => Some(0),
+        },
+        FocusNav::Backward => match current {
+            Some(idx) if idx > 0 => Some(idx - 1),
+            Some(_) => None,
+            None => Some(count - 1),
+        },
+        FocusNav::First => Some(0),
+        FocusNav::Last => Some(count - 1),
     }
 }
 
@@ -1210,57 +1216,37 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{FocusNav, advance_focus_index};
+    use super::{FocusNav, next_focus_index};
 
     #[test]
-    fn skips_unfocusable_rows_across_consecutive_down_and_up_presses() {
-        // [button, label-only, button, label-only, button]
-        let focusable = [true, false, true, false, true];
+    fn consecutive_down_and_up_step_through_mixed_and_label_only_rows() {
+        // [button, label-only, button] — every ReactiveListItemView accepts first responder,
+        // so consecutive Down presses move 0 -> 1 -> 2 without losing focus or scanning.
         let mut current = Some(0usize);
-
-        current = advance_focus_index(focusable.len(), current, FocusNav::Forward, |i| {
-            focusable[i]
-        });
+        current = next_focus_index(3, current, FocusNav::Forward);
+        assert_eq!(current, Some(1));
+        current = next_focus_index(3, current, FocusNav::Forward);
         assert_eq!(current, Some(2));
+        assert_eq!(next_focus_index(3, current, FocusNav::Forward), None);
 
-        current = advance_focus_index(focusable.len(), current, FocusNav::Forward, |i| {
-            focusable[i]
-        });
-        assert_eq!(current, Some(4));
-
-        // Past the last focusable row: returns None so existing responder is preserved.
-        let past_end = advance_focus_index(focusable.len(), current, FocusNav::Forward, |i| {
-            focusable[i]
-        });
-        assert_eq!(past_end, None);
-
-        current = advance_focus_index(focusable.len(), current, FocusNav::Backward, |i| {
-            focusable[i]
-        });
-        assert_eq!(current, Some(2));
-
-        current = advance_focus_index(focusable.len(), current, FocusNav::Backward, |i| {
-            focusable[i]
-        });
+        current = next_focus_index(3, current, FocusNav::Backward);
+        assert_eq!(current, Some(1));
+        current = next_focus_index(3, current, FocusNav::Backward);
         assert_eq!(current, Some(0));
-
-        assert_eq!(
-            advance_focus_index(focusable.len(), current, FocusNav::Backward, |i| focusable
-                [i]),
-            None
-        );
+        assert_eq!(next_focus_index(3, current, FocusNav::Backward), None);
     }
 
     #[test]
-    fn home_and_end_land_on_first_and_last_focusable_rows() {
-        let focusable = [false, true, false, true, false];
-        assert_eq!(
-            advance_focus_index(focusable.len(), None, FocusNav::First, |i| focusable[i]),
-            Some(1)
-        );
-        assert_eq!(
-            advance_focus_index(focusable.len(), None, FocusNav::Last, |i| focusable[i]),
-            Some(3)
-        );
+    fn large_noninteractive_list_stays_o1_virtualized() {
+        let count = 10_000;
+        let first = next_focus_index(count, None, FocusNav::Forward);
+        assert_eq!(first, Some(0));
+        let second = next_focus_index(count, first, FocusNav::Forward);
+        assert_eq!(second, Some(1));
+        let last = next_focus_index(count, second, FocusNav::Last);
+        assert_eq!(last, Some(9_999));
+        let back = next_focus_index(count, last, FocusNav::Backward);
+        assert_eq!(back, Some(9_998));
+        assert_eq!(next_focus_index(count, back, FocusNav::First), Some(0));
     }
 }

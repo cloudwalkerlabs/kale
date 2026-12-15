@@ -23,7 +23,7 @@ const MIN_TITLE_WIDTH: f32 = 48.0;
 
 struct NavPageIvars {
     bar: Retained<NSView>,
-    back: Option<Retained<NSButton>>,
+    back: Option<(Retained<NSButton>, NavBarAction)>,
     leading: Vec<(Retained<NSButton>, NavBarAction)>,
     trailing: Vec<(Retained<NSButton>, NavBarAction)>,
     overflow_btn: Retained<NSButton>,
@@ -62,7 +62,7 @@ define_class!(
                 .bar
                 .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, bar_h)));
 
-            let back_size = ivars.back.as_ref().map(|b| b.fittingSize());
+            let back_size = ivars.back.as_ref().map(|(b, _)| b.fittingSize());
             let leading_sizes: Vec<NSSize> =
                 ivars.leading.iter().map(|(b, _)| b.fittingSize()).collect();
             let trailing_sizes: Vec<NSSize> = ivars
@@ -90,13 +90,17 @@ define_class!(
                 rtl: ivars.rtl.get(),
             });
 
-            if let (Some(back_btn), Some(span), Some(sz)) = (&ivars.back, placed.back, back_size) {
-                let y = ((bar_h - sz.height) * 0.5).max(0.0);
-                back_btn.setHidden(false);
-                back_btn.setFrame(NSRect::new(
-                    NSPoint::new(span.x as f64, y),
-                    NSSize::new(span.width as f64, sz.height),
-                ));
+            if let Some((back_btn, _)) = &ivars.back {
+                if let (Some(span), Some(sz)) = (placed.back, back_size) {
+                    let y = ((bar_h - sz.height) * 0.5).max(0.0);
+                    back_btn.setHidden(false);
+                    back_btn.setFrame(NSRect::new(
+                        NSPoint::new(span.x as f64, y),
+                        NSSize::new(span.width as f64, sz.height),
+                    ));
+                } else {
+                    back_btn.setHidden(true);
+                }
             }
 
             for ((btn, _), (span, sz)) in ivars
@@ -134,6 +138,11 @@ define_class!(
             }
 
             let mut overflow_list = Vec::new();
+            if placed.overflow_back
+                && let Some((_, back_action)) = &ivars.back
+            {
+                overflow_list.push(back_action.clone());
+            }
             for &idx in &placed.overflow_leading {
                 overflow_list.push(ivars.leading[idx].1.clone());
             }
@@ -360,14 +369,18 @@ impl NavigationPlatform for super::platform::AppKit {
 
                                 let back = if depth > 0 {
                                     let state = state.clone();
+                                    let back_action = NavBarAction::new("Back", move || {
+                                        state.pop();
+                                    });
                                     let btn = make_back_button(
-                                        move || {
-                                            state.pop();
+                                        {
+                                            let back_action = back_action.clone();
+                                            move || back_action.invoke()
                                         },
                                         mtm,
                                     );
                                     bar.addSubview(&btn);
-                                    Some(btn)
+                                    Some((btn, back_action))
                                 } else {
                                     None
                                 };
@@ -451,7 +464,7 @@ impl NavigationPlatform for super::platform::AppKit {
 
                                 if let Some(direction) = route_ctx.use_context(&LAYOUT_DIRECTION) {
                                     let page_for_dir = page.clone();
-                                    let back_for_dir = back.clone();
+                                    let back_for_dir = back.as_ref().map(|(b, _)| b.clone());
                                     route_ctx.create_effect(move |_, _| {
                                         let is_rtl = direction.read() == LayoutDirection::Rtl;
                                         page_for_dir.ivars().rtl.set(is_rtl);

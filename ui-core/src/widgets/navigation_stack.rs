@@ -280,14 +280,14 @@ pub(crate) fn bind_routes<P, R, Page>(
     });
 }
 
-#[cfg(any(test, feature = "appkit", feature = "android"))]
+#[cfg(any(test, feature = "appkit", feature = "android", feature = "winui"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NavBarSpan {
     pub x: f32,
     pub width: f32,
 }
 
-#[cfg(any(test, feature = "appkit", feature = "android"))]
+#[cfg(any(test, feature = "appkit", feature = "android", feature = "winui"))]
 pub(crate) struct NavBarLayoutInput<'a> {
     pub bar_width: f32,
     pub inset_x: f32,
@@ -303,7 +303,7 @@ pub(crate) struct NavBarLayoutInput<'a> {
     pub rtl: bool,
 }
 
-#[cfg(any(test, feature = "appkit", feature = "android"))]
+#[cfg(any(test, feature = "appkit", feature = "android", feature = "winui"))]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NavBarLayoutResult {
     pub back: Option<NavBarSpan>,
@@ -311,11 +311,12 @@ pub(crate) struct NavBarLayoutResult {
     pub trailing: Vec<Option<NavBarSpan>>,
     pub overflow: Option<NavBarSpan>,
     pub title: NavBarSpan,
+    pub overflow_back: bool,
     pub overflow_leading: Vec<usize>,
     pub overflow_trailing: Vec<usize>,
 }
 
-#[cfg(any(test, feature = "appkit", feature = "android"))]
+#[cfg(any(test, feature = "appkit", feature = "android", feature = "winui"))]
 pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult {
     let bar_width = input.bar_width.max(0.0);
     let inset_x = input.inset_x.max(0.0);
@@ -414,6 +415,12 @@ pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult
         (lead_n, trail_n, true)
     };
 
+    // If both Back and the overflow trigger are needed but cannot fit side-by-side
+    // within `avail`, collapse Back into the single reachable overflow trigger so
+    // overflow never shrinks to zero width while holding actions.
+    let overflow_w = input.overflow_width.max(0.0);
+    let overflow_back = has_overflow && has_back && (back_w + item_gap + overflow_w > avail + 0.01);
+
     let mirror = |span: NavBarSpan| -> NavBarSpan {
         if input.rtl {
             NavBarSpan {
@@ -426,7 +433,7 @@ pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult
     };
 
     let mut start_x = inset_x;
-    let back = if has_back {
+    let back = if has_back && !overflow_back {
         let w = back_w.min(avail);
         let span = mirror(NavBarSpan {
             x: start_x,
@@ -438,9 +445,11 @@ pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult
         None
     };
 
+    let vis_lead = if overflow_back { 0 } else { vis_lead };
+    let vis_trail = if overflow_back { 0 } else { vis_trail };
     let mut leading = vec![None; input.leading_widths.len()];
     for (i, &w) in input.leading_widths.iter().take(vis_lead).enumerate() {
-        if has_back || i > 0 {
+        if back.is_some() || i > 0 {
             start_x += item_gap;
         }
         leading[i] = Some(mirror(NavBarSpan {
@@ -452,10 +461,7 @@ pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult
 
     let mut end_x = (bar_width - inset_x).max(start_x);
     let overflow = if has_overflow {
-        let w = input
-            .overflow_width
-            .max(0.0)
-            .min((end_x - start_x).max(0.0));
+        let w = overflow_w.min((end_x - start_x).max(0.0));
         end_x -= w;
         Some(mirror(NavBarSpan { x: end_x, width: w }))
     } else {
@@ -504,6 +510,7 @@ pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult
         trailing,
         overflow,
         title,
+        overflow_back,
         overflow_leading,
         overflow_trailing,
     }
@@ -630,5 +637,31 @@ mod tests {
         assert!(lead.x > rtl.title.x);
         assert!(rtl.title.x > trail.x);
         assert_no_overlap(&[trail, rtl.title, lead, back]);
+    }
+
+    #[test]
+    fn ultra_narrow_host_combines_back_into_overflow_so_overflow_stays_reachable() {
+        // 56dp host, 4dp insets -> 48dp available; 48dp Back + 48dp overflow cannot both fit.
+        let result = layout_nav_bar(NavBarLayoutInput {
+            bar_width: 56.0,
+            inset_x: 4.0,
+            item_gap: 4.0,
+            group_gap: 8.0,
+            min_title_width: 48.0,
+            back_width: Some(48.0),
+            leading_widths: &[],
+            trailing_widths: &[48.0],
+            overflow_width: 48.0,
+            title_intrinsic_width: 60.0,
+            center_title: false,
+            rtl: false,
+        });
+
+        assert!(result.back.is_none());
+        assert!(result.overflow_back);
+        assert_eq!(result.overflow_trailing, vec![0]);
+        let ov = result.overflow.expect("overflow trigger must be visible");
+        assert!((ov.width - 48.0).abs() < 0.01);
+        assert!(ov.x >= 4.0 - 0.01 && ov.x + ov.width <= 52.01);
     }
 }

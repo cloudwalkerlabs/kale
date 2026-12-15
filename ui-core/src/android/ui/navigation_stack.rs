@@ -117,15 +117,27 @@ fn show_overflow_menu(anchor: &JavaObject, actions: &[NavBarAction]) {
     });
 }
 
+struct CachedNavMeasure {
+    width: i32,
+    height: i32,
+    back_sz: Option<(i32, i32)>,
+    leading_sz: Vec<(i32, i32)>,
+    trailing_sz: Vec<(i32, i32)>,
+    overflow_sz: (i32, i32),
+    title_sz: (i32, i32),
+    placed: crate::widgets::NavBarLayoutResult,
+}
+
 struct NavBarLayout {
     px_per_dp: f32,
-    back: Option<JavaObject>,
+    back: Option<(JavaObject, NavBarAction)>,
     leading: Vec<(JavaObject, NavBarAction)>,
     trailing: Vec<(JavaObject, NavBarAction)>,
     title: JavaObject,
     overflow_btn: JavaObject,
     overflow_actions: Rc<RefCell<Vec<NavBarAction>>>,
     rtl: Rc<Cell<bool>>,
+    cached: RefCell<Option<CachedNavMeasure>>,
 }
 
 impl NavBarLayout {
@@ -135,36 +147,24 @@ impl NavBarLayout {
         measure_view(view, w_spec, h_spec)
     }
 
-    fn place_view(&self, view: &JavaObject, x: f32, width: f32, height: i32, bar_h: i32) {
-        let w = width.round().max(0.0) as i32;
-        let h = height.min(bar_h).max(0);
-        let top = ((bar_h - h) / 2).max(0);
-        let left = x.round() as i32;
-        measure_view(
-            view,
-            measure_spec::make(w, measure_spec::EXACTLY),
-            measure_spec::make(h, measure_spec::EXACTLY),
-        );
-        layout_view(view, left, top, left + w, top + h);
-    }
-}
-
-impl ViewGroupLayout for NavBarLayout {
-    fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
-        let bar_h = dp(self.px_per_dp, 56.0);
-        let w = resolve_size(0, width_spec);
-        let h = resolve_size(bar_h, height_spec);
-        (w, h)
+    fn set_visibility_if_changed(view: &JavaObject, target: i32) {
+        let current = view.call_int("getVisibility");
+        if current != target {
+            view.call_void("setVisibility", "(I)V", &[JValue::Int(target)]);
+        }
     }
 
-    fn layout(&self, width: i32, height: i32) {
+    fn compute_plan(&self, width: i32, height: i32) -> CachedNavMeasure {
         let bar_h = height.max(0);
         let inset = dp(self.px_per_dp, 4.0) as f32;
         let item_gap = dp(self.px_per_dp, 4.0) as f32;
         let group_gap = dp(self.px_per_dp, 8.0) as f32;
         let min_title = dp(self.px_per_dp, 48.0) as f32;
 
-        let back_sz = self.back.as_ref().map(|v| self.measure_intrinsic(v, bar_h));
+        let back_sz = self
+            .back
+            .as_ref()
+            .map(|(v, _)| self.measure_intrinsic(v, bar_h));
         let leading_sz: Vec<(i32, i32)> = self
             .leading
             .iter()
@@ -196,68 +196,212 @@ impl ViewGroupLayout for NavBarLayout {
             rtl: self.rtl.get(),
         });
 
-        if let (Some(back_v), Some(span), Some((_, bh))) = (&self.back, placed.back, back_sz) {
-            back_v.call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_VISIBLE)]);
-            self.place_view(back_v, span.x, span.width, bh, bar_h);
+        CachedNavMeasure {
+            width,
+            height: bar_h,
+            back_sz,
+            leading_sz,
+            trailing_sz,
+            overflow_sz,
+            title_sz,
+            placed,
         }
+    }
 
+    fn apply_plan_measures(&self, plan: &CachedNavMeasure) {
+        let bar_h = plan.height;
+        if let Some((back_v, _)) = &self.back {
+            if let (Some(span), Some((_, bh))) = (plan.placed.back, plan.back_sz) {
+                Self::set_visibility_if_changed(back_v, VIEW_VISIBLE);
+                measure_view(
+                    back_v,
+                    measure_spec::make(span.width.round().max(0.0) as i32, measure_spec::EXACTLY),
+                    measure_spec::make(bh.min(bar_h).max(0), measure_spec::EXACTLY),
+                );
+            } else {
+                Self::set_visibility_if_changed(back_v, VIEW_GONE);
+            }
+        }
         for ((v, _), (span, &(_, ch))) in self
             .leading
             .iter()
-            .zip(placed.leading.iter().zip(leading_sz.iter()))
+            .zip(plan.placed.leading.iter().zip(plan.leading_sz.iter()))
         {
             if let Some(span) = span {
-                v.call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_VISIBLE)]);
-                self.place_view(v, span.x, span.width, ch, bar_h);
+                Self::set_visibility_if_changed(v, VIEW_VISIBLE);
+                measure_view(
+                    v,
+                    measure_spec::make(span.width.round().max(0.0) as i32, measure_spec::EXACTLY),
+                    measure_spec::make(ch.min(bar_h).max(0), measure_spec::EXACTLY),
+                );
             } else {
-                v.call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_GONE)]);
+                Self::set_visibility_if_changed(v, VIEW_GONE);
             }
         }
-
         for ((v, _), (span, &(_, ch))) in self
             .trailing
             .iter()
-            .zip(placed.trailing.iter().zip(trailing_sz.iter()))
+            .zip(plan.placed.trailing.iter().zip(plan.trailing_sz.iter()))
         {
             if let Some(span) = span {
-                v.call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_VISIBLE)]);
-                self.place_view(v, span.x, span.width, ch, bar_h);
+                Self::set_visibility_if_changed(v, VIEW_VISIBLE);
+                measure_view(
+                    v,
+                    measure_spec::make(span.width.round().max(0.0) as i32, measure_spec::EXACTLY),
+                    measure_spec::make(ch.min(bar_h).max(0), measure_spec::EXACTLY),
+                );
             } else {
-                v.call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_GONE)]);
+                Self::set_visibility_if_changed(v, VIEW_GONE);
             }
+        }
+        if let Some(span) = plan.placed.overflow {
+            Self::set_visibility_if_changed(&self.overflow_btn, VIEW_VISIBLE);
+            measure_view(
+                &self.overflow_btn,
+                measure_spec::make(span.width.round().max(0.0) as i32, measure_spec::EXACTLY),
+                measure_spec::make(plan.overflow_sz.1.min(bar_h).max(0), measure_spec::EXACTLY),
+            );
+        } else {
+            Self::set_visibility_if_changed(&self.overflow_btn, VIEW_GONE);
+        }
+        if plan.placed.title.width > 0.5 {
+            Self::set_visibility_if_changed(&self.title, VIEW_VISIBLE);
+            measure_view(
+                &self.title,
+                measure_spec::make(
+                    plan.placed.title.width.round().max(0.0) as i32,
+                    measure_spec::EXACTLY,
+                ),
+                measure_spec::make(plan.title_sz.1.min(bar_h).max(0), measure_spec::EXACTLY),
+            );
+        } else {
+            Self::set_visibility_if_changed(&self.title, VIEW_GONE);
         }
 
         let mut overflow_list = Vec::new();
-        for &idx in &placed.overflow_leading {
+        if plan.placed.overflow_back
+            && let Some((_, back_action)) = &self.back
+        {
+            overflow_list.push(back_action.clone());
+        }
+        for &idx in &plan.placed.overflow_leading {
             overflow_list.push(self.leading[idx].1.clone());
         }
-        for &idx in &placed.overflow_trailing {
+        for &idx in &plan.placed.overflow_trailing {
             overflow_list.push(self.trailing[idx].1.clone());
         }
         *self.overflow_actions.borrow_mut() = overflow_list;
+    }
 
-        if let Some(span) = placed.overflow {
-            self.overflow_btn
-                .call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_VISIBLE)]);
-            self.place_view(&self.overflow_btn, span.x, span.width, overflow_sz.1, bar_h);
-        } else {
-            self.overflow_btn
-                .call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_GONE)]);
+    fn place_only(view: &JavaObject, x: f32, width: f32, height: i32, bar_h: i32) {
+        let w = width.round().max(0.0) as i32;
+        let h = height.min(bar_h).max(0);
+        let top = ((bar_h - h) / 2).max(0);
+        let left = x.round() as i32;
+        layout_view(view, left, top, left + w, top + h);
+    }
+}
+
+impl ViewGroupLayout for NavBarLayout {
+    fn measure(&self, width_spec: i32, height_spec: i32) -> (i32, i32) {
+        let bar_h = resolve_size(dp(self.px_per_dp, 56.0), height_spec);
+        let inset = dp(self.px_per_dp, 4.0);
+        let item_gap = dp(self.px_per_dp, 4.0);
+        let group_gap = dp(self.px_per_dp, 8.0);
+
+        let back_w = self
+            .back
+            .as_ref()
+            .map(|(v, _)| self.measure_intrinsic(v, bar_h).0)
+            .unwrap_or(0);
+        let leading_w: i32 = self
+            .leading
+            .iter()
+            .map(|(v, _)| self.measure_intrinsic(v, bar_h).0)
+            .sum();
+        let trailing_w: i32 = self
+            .trailing
+            .iter()
+            .map(|(v, _)| self.measure_intrinsic(v, bar_h).0)
+            .sum();
+        let title_w = self.measure_intrinsic(&self.title, bar_h).0;
+        let leading_gaps = (self.leading.len() + usize::from(self.back.is_some())).saturating_sub(1)
+            as i32
+            * item_gap;
+        let trailing_gaps = self.trailing.len().saturating_sub(1) as i32 * item_gap;
+        let preferred_w = inset * 2
+            + back_w
+            + leading_w
+            + leading_gaps
+            + title_w
+            + trailing_w
+            + trailing_gaps
+            + group_gap * 2;
+
+        let resolved_w = resolve_size(preferred_w, width_spec);
+        let plan = self.compute_plan(resolved_w, bar_h);
+        self.apply_plan_measures(&plan);
+        *self.cached.borrow_mut() = Some(plan);
+        (resolved_w, bar_h)
+    }
+
+    fn layout(&self, width: i32, height: i32) {
+        let bar_h = height.max(0);
+        let needs_recompute = self
+            .cached
+            .borrow()
+            .as_ref()
+            .is_none_or(|c| c.width != width || c.height != bar_h);
+        if needs_recompute {
+            let plan = self.compute_plan(width, bar_h);
+            self.apply_plan_measures(&plan);
+            *self.cached.borrow_mut() = Some(plan);
         }
+        let cached = self.cached.borrow();
+        let Some(plan) = cached.as_ref() else {
+            return;
+        };
 
-        if placed.title.width > 0.5 {
-            self.title
-                .call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_VISIBLE)]);
-            self.place_view(
-                &self.title,
-                placed.title.x,
-                placed.title.width,
-                title_sz.1,
+        if let (Some((back_v, _)), Some(span), Some((_, bh))) =
+            (&self.back, plan.placed.back, plan.back_sz)
+        {
+            Self::place_only(back_v, span.x, span.width, bh, bar_h);
+        }
+        for ((v, _), (span, &(_, ch))) in self
+            .leading
+            .iter()
+            .zip(plan.placed.leading.iter().zip(plan.leading_sz.iter()))
+        {
+            if let Some(span) = span {
+                Self::place_only(v, span.x, span.width, ch, bar_h);
+            }
+        }
+        for ((v, _), (span, &(_, ch))) in self
+            .trailing
+            .iter()
+            .zip(plan.placed.trailing.iter().zip(plan.trailing_sz.iter()))
+        {
+            if let Some(span) = span {
+                Self::place_only(v, span.x, span.width, ch, bar_h);
+            }
+        }
+        if let Some(span) = plan.placed.overflow {
+            Self::place_only(
+                &self.overflow_btn,
+                span.x,
+                span.width,
+                plan.overflow_sz.1,
                 bar_h,
             );
-        } else {
-            self.title
-                .call_void("setVisibility", "(I)V", &[JValue::Int(VIEW_GONE)]);
+        }
+        if plan.placed.title.width > 0.5 {
+            Self::place_only(
+                &self.title,
+                plan.placed.title.x,
+                plan.placed.title.width,
+                plan.title_sz.1,
+                bar_h,
+            );
         }
     }
 }
@@ -517,15 +661,19 @@ impl NavigationPlatform for super::platform::Android {
 
                                 let back = if depth > 0 {
                                     let state = state.clone();
-                                    let btn = make_back_button(route_ctx, px_per_dp, move || {
+                                    let back_action = NavBarAction::new("Back", move || {
                                         state.pop();
+                                    });
+                                    let btn = make_back_button(route_ctx, px_per_dp, {
+                                        let back_action = back_action.clone();
+                                        move || back_action.invoke()
                                     });
                                     bar_layout.call_void(
                                         "addView",
                                         "(Landroid/view/View;)V",
                                         &[JValue::Object(btn.as_obj())],
                                     );
-                                    Some(btn)
+                                    Some((btn, back_action))
                                 } else {
                                     None
                                 };
@@ -613,7 +761,7 @@ impl NavigationPlatform for super::platform::Android {
                                 let rtl = Rc::new(Cell::new(false));
                                 if let Some(direction) = route_ctx.use_context(&LAYOUT_DIRECTION) {
                                     let rtl_flag = rtl.clone();
-                                    let back_for_dir = back.clone();
+                                    let back_for_dir = back.as_ref().map(|(v, _)| v.clone());
                                     let bar_layout = bar_layout.clone();
                                     route_ctx.create_effect(move |_, _| {
                                         let is_rtl = direction.read() == LayoutDirection::Rtl;
@@ -640,6 +788,7 @@ impl NavigationPlatform for super::platform::Android {
                                         overflow_btn,
                                         overflow_actions,
                                         rtl,
+                                        cached: RefCell::new(None),
                                     }),
                                 );
 
