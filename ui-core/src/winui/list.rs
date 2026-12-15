@@ -12,8 +12,8 @@ use crate::widgets::{
 };
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
-    ComboBox, Control, Panel, PasswordBox, RichEditBox, ScrollBarVisibility, ScrollMode,
-    ScrollViewer, ScrollViewerViewChangedEventArgs, Slider, TextBox,
+    ComboBox, Control, Panel, PasswordBox, ScrollBarVisibility, ScrollMode, ScrollViewer,
+    ScrollViewerViewChangedEventArgs, Slider, TextBox,
 };
 use naui_winui3::Microsoft::UI::Xaml::Input::{KeyEventHandler, KeyRoutedEventArgs};
 use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
@@ -1161,7 +1161,6 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             // handle their own arrow and Home/End keys.
             if current.cast::<TextBox>().is_ok()
                 || current.cast::<PasswordBox>().is_ok()
-                || current.cast::<RichEditBox>().is_ok()
                 || current.cast::<ComboBox>().is_ok()
                 || current.cast::<Slider>().is_ok()
                 || current.cast::<ScrollViewer>().is_ok()
