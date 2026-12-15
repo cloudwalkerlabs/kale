@@ -111,7 +111,11 @@ fn resolve_tint_hex_and_alpha(color: Color, scheme: ColorScheme) -> (String, f64
             ColorScheme::Dark => (0.18, 0.18, 0.18, 1.0),
             ColorScheme::Light => (0.94, 0.94, 0.94, 1.0),
         },
-        Color::Accent | Color::Selection | Color::OnAccent | Color::OnSelection => {
+        Color::Accent
+        | Color::Selection
+        | Color::OnAccent
+        | Color::OnSelection
+        | Color::InverseSurface => {
             use naui_winui3::Microsoft::UI::Xaml::Media::SolidColorBrush;
             let resolved = super::label::color_brush(color)
                 .and_then(|brush| brush.cast::<SolidColorBrush>())
@@ -128,6 +132,9 @@ fn resolve_tint_hex_and_alpha(color: Color, scheme: ColorScheme) -> (String, f64
                 }
                 Err(_) if matches!(color, Color::Accent | Color::Selection) => {
                     (0.0, 0.40, 0.75, 1.0)
+                }
+                Err(_) if color == Color::InverseSurface => {
+                    return resolve_tint_hex_and_alpha(Color::Label, scheme);
                 }
                 Err(_) => (1.0, 1.0, 1.0, 1.0),
             }

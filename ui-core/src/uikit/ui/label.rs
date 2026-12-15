@@ -157,6 +157,7 @@ pub(super) fn native_color(color: Color) -> Retained<objc2_ui_kit::UIColor> {
             Color::SecondaryBackground => msg_send![class, secondarySystemBackgroundColor],
             Color::Accent | Color::Selection => msg_send![class, systemBlueColor],
             Color::OnAccent | Color::OnSelection => on_accent_color(),
+            Color::InverseSurface => UIColor::labelColor().colorWithAlphaComponent(1.0),
             Color::Destructive => msg_send![class, systemRedColor],
             Color::Separator => msg_send![class, separatorColor],
             Color::Rgba { r, g, b, a } => UIColor::colorWithRed_green_blue_alpha(

@@ -16,6 +16,9 @@ pub struct ThemeColors {
     /// Brand or primary-action accent color.
     pub accent: Color,
     /// Foreground for custom content on `accent`.
+    ///
+    /// The default pairs with `Color::Accent`. Set this field whenever you
+    /// override `accent` with a custom color.
     pub on_accent: Color,
     /// Fill for selected rows and active navigation entries.
     pub selection: Color,
@@ -40,7 +43,7 @@ impl Default for ThemeColors {
             on_accent: Color::OnAccent,
             selection: Color::Selection,
             on_selection: Color::OnSelection,
-            inverse_surface: Color::Label,
+            inverse_surface: Color::InverseSurface,
             on_inverse_surface: Color::Background,
             outline: Color::Separator,
         }
@@ -242,6 +245,7 @@ mod tests {
                 text_primary: Color::rgba(0.08, 0.11, 0.16, 1.0),
                 text_secondary: Color::rgba(0.36, 0.42, 0.50, 1.0),
                 accent: Color::rgba(0.11, 0.42, 0.88, 1.0),
+                on_accent: Color::rgba(1.0, 1.0, 1.0, 1.0),
                 outline: Color::rgba(0.84, 0.87, 0.92, 1.0),
                 ..ThemeColors::default()
             },
@@ -258,6 +262,7 @@ mod tests {
                 text_primary: Color::rgba(0.94, 0.96, 0.99, 1.0),
                 text_secondary: Color::rgba(0.64, 0.70, 0.78, 1.0),
                 accent: Color::rgba(0.38, 0.67, 1.0, 1.0),
+                on_accent: Color::rgba(0.07, 0.09, 0.13, 1.0),
                 outline: Color::rgba(0.24, 0.29, 0.37, 1.0),
                 ..ThemeColors::default()
             },
@@ -324,6 +329,7 @@ mod tests {
                             move || {
                                 let mut t = derived_outer.read();
                                 t.colors.accent = override_accent;
+                                t.colors.on_accent = Color::rgba(0.0, 0.0, 0.0, 1.0);
                                 t
                             },
                             move |ctx| {

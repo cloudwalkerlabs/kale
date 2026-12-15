@@ -162,6 +162,7 @@ pub(super) fn native_color(color: Color) -> Retained<objc2_app_kit::NSColor> {
         Color::Selection => NSColor::selectedContentBackgroundColor(),
         Color::OnSelection => NSColor::alternateSelectedControlTextColor(),
         Color::OnAccent => on_accent_color(),
+        Color::InverseSurface => NSColor::labelColor().colorWithAlphaComponent(1.0),
         Color::Destructive => NSColor::systemRedColor(),
         Color::Separator => NSColor::separatorColor(),
         Color::Rgba { r, g, b, a } => NSColor::colorWithSRGBRed_green_blue_alpha(

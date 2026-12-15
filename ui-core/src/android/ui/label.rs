@@ -258,6 +258,7 @@ pub(super) fn native_color(view: &JavaObject, color: Color) -> u32 {
                 0xffffffff
             }
         }
+        Color::InverseSurface => native_color(view, Color::Label) | 0xff000000,
         Color::Destructive => semantic_color(view, "colorError", 0xffb3261e),
         Color::Separator => semantic_color(view, "colorControlNormal", 0xff808080),
         Color::Rgba { .. } => {

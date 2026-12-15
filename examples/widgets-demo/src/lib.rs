@@ -570,6 +570,7 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                         move || {
                             let mut t = outer.read();
                             t.colors.accent = Color::rgba(0.85, 0.36, 0.18, 1.0);
+                            t.colors.on_accent = Color::rgba(0.0, 0.0, 0.0, 1.0);
                             t
                         },
                         move |_| {

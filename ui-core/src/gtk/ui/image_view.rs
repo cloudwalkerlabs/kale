@@ -230,6 +230,14 @@ fn resolve_rgba(picture: &gtk4::Picture, color: Color, scheme: ColorScheme) -> g
             .style_context()
             .lookup_color("theme_selected_fg_color")
             .unwrap_or(gdk::RGBA::WHITE),
+        Color::InverseSurface => {
+            let mut foreground = picture
+                .style_context()
+                .lookup_color("theme_fg_color")
+                .unwrap_or_else(|| resolve_rgba(picture, Color::Label, scheme));
+            foreground.set_alpha(1.0);
+            foreground
+        }
         Color::Destructive => gdk::RGBA::new(0.88, 0.11, 0.14, 1.0),
         Color::Separator => match scheme {
             ColorScheme::Dark => gdk::RGBA::new(1.0, 1.0, 1.0, 0.15),

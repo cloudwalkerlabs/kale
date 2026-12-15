@@ -13,6 +13,8 @@ pub enum Color {
     OnSelection,
     /// Foreground on the platform accent fill.
     OnAccent,
+    /// Opaque contrasting fill for banners, sidebars, and similar regions.
+    InverseSurface,
     Destructive,
     Separator,
     Rgba {
