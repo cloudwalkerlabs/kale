@@ -1041,6 +1041,7 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                         28.0,
                     )
                     .max_lines(None.into_signal())
+                    .selectable(true)
                     .modifier(fill(&layout))
                 })
             }
@@ -1073,7 +1074,9 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                                     .min_width(0_usize),
                             )
                             .with_child(move |_| {
-                                title(sender, 15.0).max_lines(Some(1).into_signal())
+                                title(sender, 15.0)
+                                    .max_lines(Some(1).into_signal())
+                                    .selectable(true)
                             })
                             .with_child(move |_| {
                                 muted(move || match reading.read() {
@@ -1091,6 +1094,7 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                                         .unwrap_or_default(),
                                 })
                                 .max_lines(None.into_signal())
+                                .selectable(true)
                             })
                     })
             }
@@ -1115,6 +1119,7 @@ fn detail(mail: Mail, id: MessageId, summary: Option<Summary>) -> Flex {
                 })
                 .font_size(16.)
                 .max_lines(None.into_signal())
+                .selectable(true)
             }
         })
         .with_child({

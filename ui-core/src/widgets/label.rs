@@ -42,6 +42,9 @@ pub trait Label: Component + WithModifier + Sized + 'static {
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self;
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self;
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self;
+    /// Allows the user to select and copy text natively.
+    /// Defaults to `false` to preserve lightweight label behavior.
+    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self;
 }
 
 #[cfg(test)]

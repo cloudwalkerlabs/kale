@@ -53,6 +53,10 @@ static PROP_WEIGHT: Prop<Label, gtk4::Label, FontWeight> = Prop::new(|view, weig
     view.set_attributes(Some(&attrs));
 });
 
+static PROP_SELECTABLE: Prop<Label, gtk4::Label, bool> = Prop::new(|view, selectable| {
+    view.set_selectable(selectable);
+});
+
 fn bind_label_color(
     view: gtk4::Label,
     ctx: &mut reactive_core::SetupContext,
@@ -143,6 +147,12 @@ impl widgets::Label for Label {
                 view.set_xalign(xalign);
                 view.set_justify(justify);
             });
+        })
+    }
+
+    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_keyed("selectable", move |view, ctx| {
+            PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
         })
     }
 }

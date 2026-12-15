@@ -51,6 +51,11 @@ static PROP_WEIGHT: Prop<Label, TextBlock, FontWeight> = Prop::new(|view, weight
     super::ignore_error(view.InvalidateMeasure());
 });
 
+static PROP_SELECTABLE: Prop<Label, TextBlock, bool> = Prop::new(|view, selectable| {
+    super::ignore_error(view.SetIsTextSelectionEnabled(selectable));
+    super::ignore_error(view.InvalidateMeasure());
+});
+
 impl widgets::Label for Label {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
@@ -123,6 +128,12 @@ impl widgets::Label for Label {
                 };
                 PROP_ALIGNMENT.call(&view, mapped);
             });
+        })
+    }
+
+    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self {
+        self.bind_keyed("selectable", move |view, ctx| {
+            PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
         })
     }
 }

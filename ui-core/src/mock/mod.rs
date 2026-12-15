@@ -59,6 +59,7 @@ pub struct MockNode {
     pub visible: bool,
     pub enabled: bool,
     pub read_only: bool,
+    pub selectable: bool,
     pub checked: Option<bool>,
     pub selected: Option<usize>,
     pub pressable_selected: bool,
@@ -99,6 +100,7 @@ impl MockNode {
             visible: true,
             enabled: true,
             read_only: false,
+            selectable: false,
             checked: None,
             selected: None,
             pressable_selected: false,
@@ -388,6 +390,14 @@ impl Label for MockLabel {
         Self(self.0.bind_setup(move |_, ctx| {
             ctx.create_effect(move |_, _| {
                 let _ = alignment.read();
+            });
+        }))
+    }
+
+    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self {
+        Self(self.0.bind_keyed("selectable", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().selectable = selectable.read();
             });
         }))
     }
@@ -2252,5 +2262,46 @@ mod tests {
         assert!(harness.has_label("Body for msg-2"));
         assert_eq!(fetch_count.get(), 2);
         assert_eq!(bounds_runs.get(), 3);
+    }
+
+    #[test]
+    fn label_selectable_defaults_false_and_updates_reactively() {
+        let can_select = Rc::new(RefCell::new(None));
+        let can_select_setup = can_select.clone();
+        let harness = TestHarness::new(move |ctx| {
+            let sig = ctx.create_signal(false);
+            *can_select_setup.borrow_mut() = Some(sig.clone());
+            ctx.child(
+                col()
+                    .with_child(|_| MockLabel::new("Plain"))
+                    .with_child(|_| MockLabel::new("Always selectable").selectable(true))
+                    .with_child(move |_| MockLabel::new("Reactive").selectable(sig.clone()))
+                    .with_child(|_| {
+                        MockLabel::new("Overridden")
+                            .selectable(true)
+                            .selectable(false)
+                    }),
+            );
+        });
+
+        let mut labels = Vec::new();
+        harness.root().visit_visible(&mut |v| {
+            if v.borrow().kind == MockKind::Label {
+                labels.push(v.clone());
+            }
+        });
+        assert_eq!(labels.len(), 4);
+        assert!(!labels[0].borrow().selectable);
+        assert!(labels[1].borrow().selectable);
+        assert!(!labels[2].borrow().selectable);
+        assert!(!labels[3].borrow().selectable);
+
+        can_select.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(labels[2].borrow().selectable);
+
+        can_select.borrow().as_ref().unwrap().update(false);
+        harness.tick();
+        assert!(!labels[2].borrow().selectable);
     }
 }
