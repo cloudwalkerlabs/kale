@@ -109,9 +109,9 @@ impl ReactiveDrawerView {
         scrim.setWantsLayer(true);
         if let Some(layer) = scrim.layer() {
             let bg = NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.36);
+            let cg = bg.CGColor();
             unsafe {
-                let cg: *const AnyObject = msg_send![&bg, CGColor];
-                let _: () = msg_send![&layer, setBackgroundColor: cg];
+                let _: () = msg_send![&*layer, setBackgroundColor: &*cg];
             }
         }
         scrim.setHidden(true);

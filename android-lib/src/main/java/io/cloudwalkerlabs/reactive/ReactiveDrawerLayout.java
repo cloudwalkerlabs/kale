@@ -50,6 +50,9 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
         @Override
         public void onDrawerOpened(View drawerView) {
             applyModalIsolation(true);
+            // Re-apply after DrawerLayout's own open pass updates child importance.
+            contentView.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             moveFocusIntoDrawer();
             onOpened.invoke();
         }
@@ -121,6 +124,32 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+        int heightMode = MeasureSpec.getMode(heightMeasureSpec);
+        int widthSize = MeasureSpec.getSize(widthMeasureSpec);
+        int heightSize = MeasureSpec.getSize(heightMeasureSpec);
+
+        // DrawerLayout requires MeasureSpec.EXACTLY on both axes, whereas Taffy
+        // layout passes probe leaves with AT_MOST / UNSPECIFIED. Measure the
+        // primary content to resolve non-exact specs before delegating to super.
+        if (widthMode != MeasureSpec.EXACTLY || heightMode != MeasureSpec.EXACTLY) {
+            contentView.measure(widthMeasureSpec, heightMeasureSpec);
+            if (widthMode != MeasureSpec.EXACTLY) {
+                widthSize = widthMode == MeasureSpec.AT_MOST
+                        ? Math.min(contentView.getMeasuredWidth(), widthSize)
+                        : contentView.getMeasuredWidth();
+            }
+            if (heightMode != MeasureSpec.EXACTLY) {
+                heightSize = heightMode == MeasureSpec.AT_MOST
+                        ? Math.min(contentView.getMeasuredHeight(), heightSize)
+                        : contentView.getMeasuredHeight();
+            }
+            widthMeasureSpec =
+                    MeasureSpec.makeMeasureSpec(Math.max(0, widthSize), MeasureSpec.EXACTLY);
+            heightMeasureSpec =
+                    MeasureSpec.makeMeasureSpec(Math.max(0, heightSize), MeasureSpec.EXACTLY);
+        }
+
         int availableWidth = MeasureSpec.getSize(widthMeasureSpec);
         if (availableWidth > 0) {
             int maxWidth = Math.max(1, availableWidth - minScrimWidthPx);

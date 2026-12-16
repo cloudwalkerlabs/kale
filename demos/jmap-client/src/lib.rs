@@ -33,6 +33,13 @@ fn setup_state(ctx: &mut SetupContext) {
 fn setup_view(ctx: &mut SetupContext) {
     let app = ctx.use_context(&APP).expect("app state").read();
     app.start(ctx);
+    let (width, height) = if cfg!(debug_assertions)
+        && std::env::var_os("REACTIVE_JMAP_COMPACT").is_some()
+    {
+        (780.0, 680.0)
+    } else {
+        (1180.0, 720.0)
+    };
     ctx.child(Window::new(
         TITLE,
         ThemeProvider::new(Theme::default().into_signal(), move |_| {
@@ -54,8 +61,8 @@ fn setup_view(ctx: &mut SetupContext) {
                 },
             )
         }),
-        1180.0,
-        720.0,
+        width,
+        height,
     ));
 }
 
@@ -146,7 +153,9 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
         detail
     });
 
-    let drawer = ctx.create_signal(false);
+    let initial_drawer =
+        cfg!(debug_assertions) && std::env::var_os("REACTIVE_JMAP_OPEN_DRAWER").is_some();
+    let drawer = ctx.create_signal(initial_drawer);
     let drawer_for_pane = drawer.clone();
     let app_for_pane = app.clone();
     let drawer_for_bar = drawer.clone();
