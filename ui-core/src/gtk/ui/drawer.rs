@@ -8,17 +8,22 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const MIN_SCRIM_WIDTH: i32 = 56;
+const SLIDE_DURATION_US: i64 = 180_000;
 const SCRIM_CSS: &str = ".reactive-drawer-scrim { background-color: rgba(0, 0, 0, 0.36); }";
 
-/// Computes `(x, y, width, height)` for the drawer overlay inside a host of
-/// size `(host_w, host_h)`, clamping width to preserve at least a 56 px
-/// tappable scrim and placing the pane at the leading edge (left in LTR, right
-/// in RTL).
+/// Computes `(x, y, width, height)` for the drawer pane inside a host of size
+/// `(host_w, host_h)` at animation `progress` in `0.0..=1.0`.
+///
+/// The pane always keeps its clamped settled width (leaving at least a 56 px
+/// tappable scrim) throughout the slide animation so drawer content never
+/// reflows or scales mid-transition. In LTR it translates from `-w` to `0`; in
+/// RTL it translates from `host_w` to `host_w - w`.
 fn drawer_allocation_rect(
     preferred: i32,
     host_w: i32,
     host_h: i32,
     rtl: bool,
+    progress: f64,
 ) -> (i32, i32, i32, i32) {
     let clamped_w = if host_w > 0 {
         let max_w = (host_w - MIN_SCRIM_WIDTH).max(1);
@@ -26,8 +31,18 @@ fn drawer_allocation_rect(
     } else {
         preferred.max(1)
     };
-    let x = if rtl { (host_w - clamped_w).max(0) } else { 0 };
+    let p = progress.clamp(0.0, 1.0);
+    let x = if rtl {
+        host_w.max(clamped_w) - (p * clamped_w as f64).round() as i32
+    } else {
+        -((1.0 - p) * clamped_w as f64).round() as i32
+    };
     (x, 0, clamped_w, host_h.max(0))
+}
+
+fn ease_out_cubic(t: f64) -> f64 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
 }
 
 fn install_scrim_css() {
@@ -75,6 +90,7 @@ impl DrawerPlatform for super::platform::Gtk {
                 let overlay = gtk4::Overlay::new();
                 overlay.set_hexpand(true);
                 overlay.set_vexpand(true);
+                overlay.set_overflow(gtk4::Overflow::Hidden);
                 overlay.set_child(Some(&content_view));
 
                 let scrim = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -92,32 +108,26 @@ impl DrawerPlatform for super::platform::Gtk {
                 }
                 overlay.add_overlay(&scrim);
 
-                // Do not set a fixed width_request on `pane`; GtkOverlay's
-                // `get-child-position` signal allocates the clamped width from
-                // the host's actual allocation so narrow hosts always keep a
-                // tappable scrim.
+                // Animate a fixed-width pane directly inside GtkOverlay so the
+                // drawer content always lays out at its clamped settled width
+                // throughout open/close slides in both LTR and RTL.
                 let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
                 pane.set_hexpand(true);
                 pane.set_vexpand(true);
+                pane.set_visible(false);
                 drawer_view.set_hexpand(true);
                 drawer_view.set_vexpand(true);
                 pane.append(&drawer_view);
-
-                let revealer = gtk4::Revealer::new();
-                revealer.set_halign(gtk4::Align::Fill);
-                revealer.set_valign(gtk4::Align::Fill);
-                revealer.set_transition_type(gtk4::RevealerTransitionType::SlideRight);
-                revealer.set_transition_duration(180);
-                revealer.set_reveal_child(false);
-                revealer.set_visible(false);
-                revealer.set_child(Some(&pane));
-                overlay.add_overlay(&revealer);
+                overlay.add_overlay(&pane);
 
                 let rtl_override: Rc<Cell<Option<bool>>> = Rc::new(Cell::new(None));
+                let progress: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
+                let anim_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
                 {
                     let scrim_weak = scrim.downgrade();
-                    let revealer_weak = revealer.downgrade();
+                    let pane_weak = pane.downgrade();
                     let rtl_pos = rtl_override.clone();
+                    let progress_pos = progress.clone();
                     overlay.connect_get_child_position(move |overlay, widget| {
                         let alloc_w = overlay.width();
                         let alloc_h = overlay.height();
@@ -127,26 +137,25 @@ impl DrawerPlatform for super::platform::Gtk {
                         {
                             return Some(gdk::Rectangle::new(0, 0, alloc_w.max(0), alloc_h.max(0)));
                         }
-                        if revealer_weak
+                        if pane_weak
                             .upgrade()
-                            .is_some_and(|r| r.upcast_ref::<gtk4::Widget>() == widget)
+                            .is_some_and(|p| p.upcast_ref::<gtk4::Widget>() == widget)
                         {
                             let is_rtl = rtl_pos
                                 .get()
                                 .unwrap_or_else(|| overlay.direction() == gtk4::TextDirection::Rtl);
-                            let (x, y, w, h) =
-                                drawer_allocation_rect(drawer_width, alloc_w, alloc_h, is_rtl);
+                            let (x, y, w, h) = drawer_allocation_rect(
+                                drawer_width,
+                                alloc_w,
+                                alloc_h,
+                                is_rtl,
+                                progress_pos.get(),
+                            );
                             return Some(gdk::Rectangle::new(x, y, w, h));
                         }
                         None
                     });
                 }
-
-                revealer.connect_child_revealed_notify(|rev| {
-                    if !rev.reveals_child() && !rev.is_child_revealed() {
-                        rev.set_visible(false);
-                    }
-                });
 
                 // Escape dismisses an open drawer.
                 {
@@ -166,7 +175,6 @@ impl DrawerPlatform for super::platform::Gtk {
 
                 if let Some(dir) = layout_dir {
                     let overlay_dir = overlay.clone();
-                    let revealer_dir = revealer.clone();
                     let pane_dir = pane.clone();
                     let rtl_eff = rtl_override.clone();
                     ctx.create_effect(move |_, _| {
@@ -178,13 +186,7 @@ impl DrawerPlatform for super::platform::Gtk {
                             gtk4::TextDirection::Ltr
                         };
                         overlay_dir.set_direction(text_dir);
-                        revealer_dir.set_direction(text_dir);
                         pane_dir.set_direction(text_dir);
-                        revealer_dir.set_transition_type(if rtl {
-                            gtk4::RevealerTransitionType::SlideLeft
-                        } else {
-                            gtk4::RevealerTransitionType::SlideRight
-                        });
                         overlay_dir.queue_allocate();
                     });
                 }
@@ -196,16 +198,24 @@ impl DrawerPlatform for super::platform::Gtk {
                     let overlay_eff = overlay.clone();
                     let content_eff = content_view.clone();
                     let scrim_eff = scrim.clone();
-                    let revealer_eff = revealer.clone();
+                    let pane_eff = pane.clone();
                     let drawer_eff = drawer_view.clone();
                     let previous_focus = previous_focus.clone();
                     let was_open = was_open.clone();
+                    let progress_eff = progress.clone();
+                    let anim_gen_eff = anim_gen.clone();
                     let open = open.clone();
                     ctx.create_effect(move |_, _| {
                         let is_open = open.read();
                         if was_open.replace(is_open) == is_open {
                             return;
                         }
+                        let generation = anim_gen_eff.get().wrapping_add(1);
+                        anim_gen_eff.set(generation);
+
+                        let target = if is_open { 1.0 } else { 0.0 };
+                        let start = progress_eff.get();
+
                         if is_open {
                             let prev = overlay_eff
                                 .root()
@@ -215,13 +225,10 @@ impl DrawerPlatform for super::platform::Gtk {
                             content_eff.set_can_target(false);
                             content_eff.set_sensitive(false);
                             scrim_eff.set_visible(true);
-                            revealer_eff.set_visible(true);
-                            revealer_eff.set_reveal_child(true);
-                            overlay_eff.queue_allocate();
+                            pane_eff.set_visible(true);
                             drawer_eff.child_focus(gtk4::DirectionType::TabForward);
                         } else {
                             scrim_eff.set_visible(false);
-                            revealer_eff.set_reveal_child(false);
                             content_eff.set_can_target(true);
                             content_eff.set_sensitive(true);
                             if let Some(prev) =
@@ -232,10 +239,51 @@ impl DrawerPlatform for super::platform::Gtk {
                                 prev.grab_focus();
                             }
                         }
+
+                        if !overlay_eff.is_mapped() {
+                            progress_eff.set(target);
+                            if !is_open {
+                                pane_eff.set_visible(false);
+                            }
+                            overlay_eff.queue_allocate();
+                            return;
+                        }
+
+                        let start_time: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
+                        let progress_tick = progress_eff.clone();
+                        let anim_gen_tick = anim_gen_eff.clone();
+                        let pane_weak = pane_eff.downgrade();
+                        overlay_eff.add_tick_callback(move |overlay, clock| {
+                            if anim_gen_tick.get() != generation {
+                                return glib::ControlFlow::Break;
+                            }
+                            let now = clock.frame_time();
+                            let t0 = match start_time.get() {
+                                Some(t0) => t0,
+                                None => {
+                                    start_time.set(Some(now));
+                                    now
+                                }
+                            };
+                            let frac =
+                                ((now - t0) as f64 / SLIDE_DURATION_US as f64).clamp(0.0, 1.0);
+                            let eased = ease_out_cubic(frac);
+                            progress_tick.set(start + (target - start) * eased);
+                            overlay.queue_allocate();
+                            if frac >= 1.0 {
+                                if !is_open && let Some(pane) = pane_weak.upgrade() {
+                                    pane.set_visible(false);
+                                }
+                                glib::ControlFlow::Break
+                            } else {
+                                glib::ControlFlow::Continue
+                            }
+                        });
                     });
                 }
 
                 ctx.on_cleanup(move || {
+                    anim_gen.set(anim_gen.get().wrapping_add(1));
                     drop(drawer_host);
                     drop(content_host);
                 });
@@ -258,23 +306,44 @@ mod tests {
     #[test]
     fn narrow_host_clamps_drawer_width_and_leaves_tappable_scrim() {
         assert_eq!(
-            drawer_allocation_rect(300, 280, 600, false),
+            drawer_allocation_rect(300, 280, 600, false, 1.0),
             (0, 0, 224, 600)
         );
         assert_eq!(
-            drawer_allocation_rect(300, 280, 600, true),
+            drawer_allocation_rect(300, 280, 600, true, 1.0),
             (56, 0, 224, 600)
+        );
+    }
+
+    #[test]
+    fn mid_slide_keeps_settled_width_and_translates_in_ltr_and_rtl() {
+        // Narrow 280 px host (settled_w = 224): width stays 224 at 0%, 50%, 100%.
+        assert_eq!(
+            drawer_allocation_rect(300, 280, 600, false, 0.0),
+            (-224, 0, 224, 600)
+        );
+        assert_eq!(
+            drawer_allocation_rect(300, 280, 600, false, 0.5),
+            (-112, 0, 224, 600)
+        );
+        assert_eq!(
+            drawer_allocation_rect(300, 280, 600, true, 0.0),
+            (280, 0, 224, 600)
+        );
+        assert_eq!(
+            drawer_allocation_rect(300, 280, 600, true, 0.5),
+            (168, 0, 224, 600)
         );
     }
 
     #[test]
     fn rtl_places_drawer_flush_against_right_edge() {
         assert_eq!(
-            drawer_allocation_rect(280, 780, 680, false),
+            drawer_allocation_rect(280, 780, 680, false, 1.0),
             (0, 0, 280, 680)
         );
         assert_eq!(
-            drawer_allocation_rect(280, 780, 680, true),
+            drawer_allocation_rect(280, 780, 680, true, 1.0),
             (500, 0, 280, 680)
         );
     }

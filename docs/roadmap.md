@@ -229,7 +229,7 @@ before adding new structural hosts.
   `MockPlatform`: Android `ReactiveDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout`
   with `GravityCompat.START` RTL mirroring, focus containment, TalkBack isolation,
   Back priority ahead of `NavigationStack`, and focus restoration), WinUI 3
-  leading-edge `Grid` overlay drawer, GTK 4 `Overlay` + `Revealer`, and AppKit/UIKit leading-edge
+  leading-edge `Grid` overlay drawer, GTK 4 `Overlay` translated drawer, and AppKit/UIKit leading-edge
   drawer hosts; adopted `NavigationDrawer` in `demos/jmap-client`; and published
   the five-backend control matrix in [navigation-and-modals.md](./navigation-and-modals.md#shipped-five-backend-control-matrix)
   plus Apple/GTK/WinUI/Android adaptive sidebar & split-view recipes in
