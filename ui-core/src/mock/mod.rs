@@ -3244,4 +3244,119 @@ mod tests {
         assert_eq!(*events.borrow(), vec!["submit"]);
         assert!(!focus.is_focused().read());
     }
+
+    #[test]
+    fn shortcuts_skip_inactive_tabs_and_covered_navigation_pages() {
+        use crate::widgets::{Key, register_shortcut};
+
+        #[derive(Clone, Copy)]
+        enum Page {
+            Root,
+            Detail,
+        }
+
+        let selected_slot = Rc::new(RefCell::new(None::<StoredSignal<usize>>));
+        let selected_init = selected_slot.clone();
+        let nav_slot = Rc::new(RefCell::new(None::<NavStack<Page>>));
+        let nav_init = nav_slot.clone();
+        let hits = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let hits_setup = hits.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let selected = ctx.create_signal(0usize);
+            *selected_init.borrow_mut() = Some(selected.clone());
+            let nav = NavStack::new(ctx, Page::Root);
+            *nav_init.borrow_mut() = Some(nav.clone());
+
+            let hits_a = hits_setup.clone();
+            let hits_b = hits_setup.clone();
+            let nav_a = nav.clone();
+            ctx.child(
+                TabView::<MockPlatform>::new(selected)
+                    .tab("Tab A", move |ctx: &mut SetupContext| {
+                        let hits_root = hits_a.clone();
+                        let hits_detail = hits_a.clone();
+                        ctx.child(NavigationStack::<MockPlatform, _>::new(
+                            nav_a,
+                            move |route| match *route {
+                                Page::Root => {
+                                    let h = hits_root.clone();
+                                    let h_esc = hits_root.clone();
+                                    Box::new(move |ctx: &mut SetupContext| {
+                                        register_shortcut(
+                                            ctx,
+                                            KeyShortcut::primary(Key::Char('k')),
+                                            move || {
+                                                h.borrow_mut().push("tab-a-root-k");
+                                                true
+                                            },
+                                        );
+                                        register_shortcut(
+                                            ctx,
+                                            KeyShortcut::plain(Key::Escape),
+                                            move || {
+                                                h_esc.borrow_mut().push("tab-a-root-esc");
+                                                true
+                                            },
+                                        );
+                                        ctx.child(MockLabel::new("Root"));
+                                    })
+                                }
+                                Page::Detail => {
+                                    let h = hits_detail.clone();
+                                    Box::new(move |ctx: &mut SetupContext| {
+                                        register_shortcut(
+                                            ctx,
+                                            KeyShortcut::plain(Key::Escape),
+                                            move || {
+                                                h.borrow_mut().push("tab-a-detail-esc-declined");
+                                                false
+                                            },
+                                        );
+                                        ctx.child(MockLabel::new("Detail"));
+                                    })
+                                }
+                            },
+                        ));
+                    })
+                    .tab("Tab B", move |ctx: &mut SetupContext| {
+                        let h = hits_b.clone();
+                        register_shortcut(ctx, KeyShortcut::primary(Key::Char('k')), move || {
+                            h.borrow_mut().push("tab-b-k");
+                            true
+                        });
+                        ctx.child(MockLabel::new("Tab B"));
+                    }),
+            );
+        });
+
+        // Tab A (index 0) is selected: Tab B's later-registered Primary+K must NOT run.
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert_eq!(*hits.borrow(), vec!["tab-a-root-k"]);
+
+        // Push Detail on Tab A: Detail declines Escape, and covered Root must NOT handle it.
+        hits.borrow_mut().clear();
+        nav_slot.borrow().as_ref().unwrap().push(Page::Detail);
+        harness.tick();
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert_eq!(*hits.borrow(), vec!["tab-a-detail-esc-declined"]);
+        assert!(!harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+
+        // Switch to Tab B (index 1): Tab B's Primary+K runs, Tab A stays inactive.
+        hits.borrow_mut().clear();
+        selected_slot.borrow().as_ref().unwrap().update(1usize);
+        harness.tick();
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert_eq!(*hits.borrow(), vec!["tab-b-k"]);
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+
+        // Switch back to Tab A and pop Detail: Root's shortcuts become active again.
+        hits.borrow_mut().clear();
+        selected_slot.borrow().as_ref().unwrap().update(0usize);
+        nav_slot.borrow().as_ref().unwrap().pop();
+        harness.tick();
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert_eq!(*hits.borrow(), vec!["tab-a-root-k", "tab-a-root-esc"]);
+    }
 }

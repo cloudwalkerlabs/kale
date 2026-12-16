@@ -151,6 +151,7 @@ impl KeyShortcut {
 struct ShortcutBinding {
     id: u64,
     shortcut: KeyShortcut,
+    is_active: Option<Rc<dyn Fn() -> bool>>,
     handler: Rc<dyn Fn() -> bool>,
 }
 
@@ -179,11 +180,21 @@ impl ShortcutRegistry {
     }
 
     pub fn register(&self, shortcut: KeyShortcut, handler: Rc<dyn Fn() -> bool>) -> u64 {
+        self.register_scoped(shortcut, None, handler)
+    }
+
+    pub(crate) fn register_scoped(
+        &self,
+        shortcut: KeyShortcut,
+        is_active: Option<Rc<dyn Fn() -> bool>>,
+        handler: Rc<dyn Fn() -> bool>,
+    ) -> u64 {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         self.bindings.borrow_mut().push(ShortcutBinding {
             id,
             shortcut,
+            is_active,
             handler,
         });
         id
@@ -195,10 +206,10 @@ impl ShortcutRegistry {
             .retain(|binding| binding.id != id);
     }
 
-    /// Dispatches `shortcut` to matching handlers from newest to oldest.
+    /// Dispatches `shortcut` to matching active handlers from newest to oldest.
     /// Returns `true` if a handler consumed the key event.
     pub fn dispatch(&self, shortcut: KeyShortcut, text_input_focused: bool) -> bool {
-        let candidates: Vec<Rc<dyn Fn() -> bool>> = self
+        let candidates: Vec<(Option<Rc<dyn Fn() -> bool>>, Rc<dyn Fn() -> bool>)> = self
             .bindings
             .borrow()
             .iter()
@@ -207,10 +218,13 @@ impl ShortcutRegistry {
                 binding.shortcut == shortcut
                     && (!text_input_focused || binding.shortcut.allows_when_text_focused())
             })
-            .map(|binding| binding.handler.clone())
+            .map(|binding| (binding.is_active.clone(), binding.handler.clone()))
             .collect();
 
-        for handler in candidates {
+        for (is_active, handler) in candidates {
+            if is_active.as_ref().is_some_and(|active| !active()) {
+                continue;
+            }
             if handler() {
                 return true;
             }
@@ -222,12 +236,52 @@ impl ShortcutRegistry {
 /// Context key holding the nearest window's [`ShortcutRegistry`].
 pub static SHORTCUT_REGISTRY: ContextKey<Rc<ShortcutRegistry>> = ContextKey::new();
 
+#[cfg_attr(
+    not(any(
+        test,
+        feature = "android",
+        feature = "appkit",
+        feature = "gtk",
+        feature = "uikit",
+        feature = "winui",
+        feature = "test-utils"
+    )),
+    allow(dead_code)
+)]
+pub(crate) static SHORTCUT_ACTIVE: ContextKey<Rc<dyn Fn() -> bool>> = ContextKey::new();
+
+/// Composes an active-visibility predicate onto the current component subtree
+/// so shortcuts registered inside inactive tabs or covered navigation routes
+/// are skipped during dispatch.
+#[cfg_attr(
+    not(any(
+        test,
+        feature = "android",
+        feature = "appkit",
+        feature = "gtk",
+        feature = "uikit",
+        feature = "winui",
+        feature = "test-utils"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn scope_shortcuts_active(ctx: &SetupContext, is_active: impl Fn() -> bool + 'static) {
+    let parent = ctx
+        .use_context(&SHORTCUT_ACTIVE)
+        .map(|signal| signal.read());
+    let combined: Rc<dyn Fn() -> bool> =
+        Rc::new(move || parent.as_ref().is_none_or(|parent| parent()) && is_active());
+    ctx.set_static_context(&SHORTCUT_ACTIVE, combined);
+}
+
 /// Registers a window-scoped keyboard shortcut for the lifetime of the current
 /// component.
 ///
 /// The handler returns `true` when it consumes the shortcut, or `false` to let
 /// earlier handlers or native key handling run. Bindings are automatically
-/// removed when the component is disposed.
+/// removed when the component is disposed, and bindings inside inactive tabs
+/// or covered [`NavigationStack`](super::NavigationStack) routes are skipped
+/// while hidden.
 pub fn register_shortcut(
     ctx: &SetupContext,
     shortcut: KeyShortcut,
@@ -239,7 +293,10 @@ pub fn register_shortcut(
     else {
         return;
     };
-    let id = registry.register(shortcut, Rc::new(handler));
+    let is_active = ctx
+        .use_context(&SHORTCUT_ACTIVE)
+        .map(|signal| signal.read());
+    let id = registry.register_scoped(shortcut, is_active, Rc::new(handler));
     ctx.on_cleanup(move || registry.unregister(id));
 }
 
