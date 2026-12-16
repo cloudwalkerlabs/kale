@@ -15,7 +15,11 @@ use super::flex::Flex;
 use super::{RecyclerView, TICK_WAKER, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::android::app::{register, tick_now};
-use crate::android::java::{check, with_env};
+use crate::android::bindings::androidx::recyclerview::widget::RecyclerViewAdapter;
+use crate::android::bindings::io::cloudwalkerlabs::reactive::{
+    ReactiveListAdapter, ReactiveListAdapterAPI,
+};
+use crate::android::java::{app_class, check, with_env};
 use crate::widgets::list_state::{ListScroll, ScrollRequest};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, ListUpdate,
@@ -23,8 +27,9 @@ use crate::widgets::{
     sequential_updates,
 };
 use jni::objects::{JClass, JObject, JValue};
+use jni::refs::{IntoAuto, LoaderContext};
 use jni::sys::{jboolean, jfloat, jint, jlong};
-use jni::{Env, EnvUnowned, bind_java_type};
+use jni::{Env, EnvUnowned};
 use reactive_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
 };
@@ -35,25 +40,6 @@ use std::rc::Rc;
 use std::task::Waker;
 
 const ADAPTER_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveListAdapter";
-
-bind_java_type! {
-    ListAdapter => io.cloudwalkerlabs.reactive.ReactiveListAdapter,
-    hooks = {
-        load_class = |env, _context, _initialize| {
-            let class = crate::android::java::app_class(ADAPTER_CLASS).expect("ReactiveListAdapter registered");
-            env.new_local_ref(&**class)
-        },
-    },
-    methods {
-        fn notify_item_range_removed(index: jint, count: jint),
-        fn notify_item_range_inserted(index: jint, count: jint),
-        fn notify_item_moved(from: jint, to: jint),
-        fn notify_content_changed(index: jint, count: jint),
-    },
-    fields {
-        item_count: jint,
-    },
-}
 
 type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 
@@ -266,21 +252,20 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
         with_env(|env| {
             let adapter = check(
                 env,
-                env.as_cast::<ListAdapter>(self.adapter.as_obj()),
+                env.as_cast::<ReactiveListAdapter>(self.adapter.as_obj()),
                 "cast to ReactiveListAdapter",
             );
             let result = adapter.set_item_count(env, count as jint);
             check(env, result, "ReactiveListAdapter.itemCount");
+            let recycler_adapter = AsRef::<RecyclerViewAdapter>::as_ref(&*adapter);
             for update in updates {
                 let result = match update {
-                    ListUpdate::Remove { index, count } => {
-                        adapter.notify_item_range_removed(env, index as jint, count as jint)
-                    }
-                    ListUpdate::Insert { index, count } => {
-                        adapter.notify_item_range_inserted(env, index as jint, count as jint)
-                    }
+                    ListUpdate::Remove { index, count } => recycler_adapter
+                        .notify_item_range_removed(env, index as jint, count as jint),
+                    ListUpdate::Insert { index, count } => recycler_adapter
+                        .notify_item_range_inserted(env, index as jint, count as jint),
                     ListUpdate::Move { from, to } => {
-                        adapter.notify_item_moved(env, from as jint, to as jint)
+                        recycler_adapter.notify_item_moved(env, from as jint, to as jint)
                     }
                     ListUpdate::Change { index, count } => {
                         adapter.notify_content_changed(env, index as jint, count as jint)
@@ -407,6 +392,13 @@ pub(crate) fn register_natives(env: &mut Env) {
             ("nativeRelease", "(JJ)V", native_release as *mut c_void),
         ],
     );
+    // Both adapter bindings must resolve with the app loader, including when
+    // the list updates from the native looper.
+    let class = app_class(ADAPTER_CLASS).expect("ReactiveListAdapter registered");
+    let loader = class.get_class_loader(env);
+    let loader = check(env, loader, "ReactiveListAdapter class loader").auto();
+    let result = ReactiveListAdapterAPI::get(env, &LoaderContext::Loader(&loader));
+    check(env, result, "initialize ReactiveListAdapter binding");
 }
 
 /// The `handle` must come from [`setup_list`] and not yet be cleaned up; the

@@ -8,30 +8,19 @@
 
 use crate::android::JavaObject;
 use crate::android::app::register;
+use crate::android::bindings::android::view::View;
 use crate::android::java::{check, with_env};
+use jni::jni_sig;
 use jni::objects::{JClass, JValue};
 use jni::refs::Reference;
 use jni::sys::{jint, jlong};
 use jni::{Env, EnvUnowned};
-use jni::{bind_java_type, jni_sig};
 use reactive_core::SetupContext;
 use std::any::Any;
 use std::ffi::c_void;
 use std::rc::Rc;
 
 const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveLayout";
-
-bind_java_type! {
-    View => android.view.View,
-    methods {
-        fn measure(width_spec: jint, height_spec: jint),
-        fn get_measured_width() -> jint,
-        fn get_measured_height() -> jint,
-        fn layout(left: jint, top: jint, right: jint, bottom: jint),
-        fn force_layout(),
-        fn request_layout(),
-    },
-}
 
 /// Measure and layout passes of a `ReactiveLayout`, all values in pixels.
 ///

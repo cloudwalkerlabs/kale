@@ -6,6 +6,7 @@
 //! (listener trampolines).
 
 mod app;
+mod bindings;
 mod callback;
 mod java;
 pub mod ui;
