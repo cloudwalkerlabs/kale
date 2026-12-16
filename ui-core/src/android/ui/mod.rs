@@ -7,6 +7,7 @@ mod accessibility;
 pub mod button;
 pub mod canvas;
 pub mod divider;
+pub(crate) mod drawer;
 pub mod flex;
 pub mod image;
 pub mod label;

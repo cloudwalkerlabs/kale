@@ -263,7 +263,11 @@ pub(crate) fn bind_routes<P, R, Page>(
         for route in &routes[retained..] {
             let depth = pages.len();
             let options = navigation.resolved_options(route);
+            let routes_for_page = navigation.state.routes();
             let host = HostedView::new(scope, parent, P::native_view_registry_key(), |ctx| {
+                super::shortcut::scope_shortcuts_active(ctx, move || {
+                    routes_for_page.read().len() == depth + 1
+                });
                 host_page(ctx, page_content::<P>((navigation.content)(route.clone())));
             });
             let view = host

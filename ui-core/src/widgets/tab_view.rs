@@ -90,12 +90,16 @@ pub(crate) fn bind_tabs<P: Platform>(
     use super::hosted_view::page_content;
     use reactive_core::Signal;
     let count = tabs.tabs.len();
-    for (title, content) in tabs.tabs {
+    for (idx, (title, content)) in tabs.tabs.into_iter().enumerate() {
+        let selected_for_tab = tabs.selected.clone();
         let host = HostedView::new(
             &ctx.scope(),
             ctx.component_id(),
             P::native_view_registry_key(),
             |ctx| {
+                super::shortcut::scope_shortcuts_active(ctx, move || {
+                    selected_for_tab.read().min(count - 1) == idx
+                });
                 host_page(ctx, page_content::<P>(content));
             },
         );

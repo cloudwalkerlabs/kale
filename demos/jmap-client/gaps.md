@@ -55,18 +55,10 @@ A CLI compatibility diagnostic would make this failure easier to find.
 
 ## Start with the gaps the reader exposed
 
-### Drawer and native folder navigation
+### Drawer and native folder navigation *(Resolved)*
 
-Reactive has no drawer host in its public widget API. Compact mail mounts
-`Sheet` with an explicit Close button. The wide layout builds its sidebar from
-icon buttons and highlights the selected folder. Add a leading-edge
-navigation drawer on Android, with a persistent navigation pane where space
-allows. Document the corresponding sidebar or split view pattern on Apple and
-pane on WinUI. Keep the folder and message selection in shared app state so the
-same mailbox model can drive each presentation. [Demo shell](src/lib.rs) ·
-[Folder choices](src/panes.rs) · [Android Views guidance](https://developer.android.com/develop/ui/views/layout/canonical-layouts) ·
-[Apple sidebar guidance](https://developer.apple.com/design/human-interface-guidelines/sidebars) ·
-[WinUI NavigationView](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/navigationview)
+Reactive now ships [`NavigationDrawer`](../../ui-core/src/widgets/drawer.rs) (`DrawerPlatform`) across all five backends and `MockPlatform`: Android uses `ReactiveDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout` with `GravityCompat.START` RTL mirroring, edge-swipe, focus containment, TalkBack isolation, Back priority ahead of nested `NavigationStack` pops, and input + accessibility focus restoration), WinUI 3 uses a leading-edge `Grid` overlay drawer (`Border` pane + scrim `Button` with `FlowDirection` RTL mirroring and Escape dismissal), GTK 4 uses `gtk4::Overlay` with an animated leading-edge pane, and AppKit/UIKit use native leading-edge drawer views with scrim, RTL mirroring, VoiceOver/responder isolation, and focus restoration. Compact JMAP Mail (`src/lib.rs`) now wraps its `NavigationStack` in `NavigationDrawer`, while wide layouts keep the persistent sidebar driven by the same shared folder and selection signals above `CONTENT_BOUNDS`. Platform-idiomatic split-view recipes (Apple `UISplitViewController`/`NSSplitViewController`, GTK `AdwOverlaySplitView`/`gtk4::Paned`, WinUI `NavigationView`) and the accurate five-backend control matrix are documented in [navigation-and-tabs.md](../../docs/manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes) and [navigation-and-modals.md](../../docs/navigation-and-modals.md#shipped-five-backend-control-matrix). [Demo shell](src/lib.rs) ·
+[Folder choices](src/panes.rs) · [Android drawer host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDrawerLayout.java)
 
 **Acceptance.** The folder picker opens from the toolbar, follows the leading
 edge in RTL, exposes the selected folder to assistive technology, and closes on
@@ -74,17 +66,11 @@ selection or native dismissal. While modal, it contains focus and isolates the
 inbox. Back closes it before popping a message, and dismissal without a choice
 returns focus to the trigger.
 
-### Material bottom sheet on Android
+### Material bottom sheet on Android *(Resolved)*
 
-Android `Sheet` hosts a plain `android.app.Dialog` anchored to the bottom. The
-folder picker uses a fixed 390-logical-pixel height after its flex-growing body
-rendered an empty dimmed dialog at wrap content. A reusable Material
-`BottomSheetDialog` integration would serve flows such as **Move to folder**
-and **Attachment actions**. Provide a supported way to mount Reactive content
-in the Material-themed host, configure expansion and dismissal, and deliver
-native dismissal back to the reactive open state. UIKit already has a native
-sheet presentation path. [Android host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDialogs.java) ·
-[Picker workaround](src/panes.rs) · [Material BottomSheetDialog](https://developer.android.com/reference/com/google/android/material/bottomsheet/BottomSheetDialog)
+Android `Sheet` now mounts inside a Material 3 `BottomSheetDialog` via `MaterialBottomSheetHost` whenever `com.google.android.material:material` is on the classpath (provided automatically by `standalone-host`, with a platform `Dialog` fallback for minimal embedding hosts). `ReactiveSheetContainer` measures flex-growing scrollable sheet bodies against the available viewport height (accounting for system bars and IME insets) so sheets expand naturally up to the viewport cap and scroll beyond it, and vertical `ScrollView` uses `NestedScrollView` for nested bottom-sheet drag handoff. `Sheet` exposes `.peek_height(...)`, `.start_expanded(...)`, and `.draggable(...)` via `SheetOptions`, restores focus on close, and delivers a single state update across Back, scrim tap, drag, and explicit dismissal. WinUI `SheetPanel` applies the matching collapsed-`ScrollViewer` sizing contract in `ContentDialog`. The fixed `height(390)` and `height(340)` workarounds in `src/panes.rs` and `src/actions.rs` have been removed, and Material setup for custom/ejected Android hosts is documented in [native-project-upgrades.md](../../docs/native-project-upgrades.md#material-components-and-bottom-sheets). [Android host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDialogs.java) ·
+[Material host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/MaterialBottomSheetHost.java) ·
+[Sheet container](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveSheetContainer.java)
 
 **Acceptance.** A long folder list measures against the available viewport and
 scrolls or expands naturally with large text and the keyboard open. Back,
@@ -136,7 +122,7 @@ prototype before committing to a shared API.
 
 | Mail workflow | Reactive gap to investigate | Milestone check |
 | --- | --- | --- |
-| Search and thread navigation | Integrate a native search affordance with screen chrome, submit and clear actions, and desktop shortcuts. Add a recipe for grouped thread rows, unread state, and keeping query and selection across Back. The current text input and lazy lists provide basic building blocks. | Search a mailbox, cancel or replace a query, open a thread, then return to the same results and scroll position. |
+| Search and thread navigation *(Search chrome & shortcuts prototyped)* | Shipped window-scoped `register_shortcut` (`KeyShortcut`, `KeyModifiers::PRIMARY`, LIFO scoping, text-input focus guarding) with native dispatch on desktop backends (AppKit, GTK 4, WinUI 3) and `MockPlatform`; UIKit and Android provide the registry context without hardware-keyboard dispatch yet. JMAP Mail wires `Primary+K`/`Primary+F`/`/` (focus search) and `Escape` (clear then dismiss) scoped to visible messages plus `Primary+R` (refresh), adds a compact `NavigationStack` Search bar action with expandable search chrome (`FocusHandle`, `ReturnKey::Search`, Clear/Cancel, filter chips), shows a `⌘K`/`Ctrl+K` hint in wide mode only when `KeyShortcut::has_native_dispatch()` is true, and retains search chrome, query, filter, and list scroll across Back. Grouped thread rows remain a future recipe. | Verified search chrome, `ReturnKey::Search` submit, Back query & scroll retention, and shortcut behavior across AppKit, UIKit, Android, GTK 4, WinUI 3, and headless `TestHarness`. |
 | Archive, move, flag, and delete | Add keyed multi-selection, contextual bulk actions, and an undo/status presentation. Test native context menus first and document when to use swipe actions, a selection toolbar, or desktop shortcuts. | Select multiple messages with touch and desktop keyboard input, move them through a native modal, then undo an archive without losing the inbox position. |
 | Compose, reply, and draft recovery | Prototype recipient entry with suggestions and removable tokens, multiline composition and attachments with the keyboard visible, and a native compose presentation. Use `TextEditor` and test plain text first. Evaluate rich text and formatting commands with real editing requirements. | Create a draft, add recipients using keyboard and touch, edit with an IME, dismiss or recreate the screen, recover the draft, and send or retry a failed send. |
 | Read HTML and open attachments | The demo deliberately extracts inert text. Provide a native embedding recipe for an isolated message renderer with blocked remote resources by default and explicit external-link handling. Verify system file picking, preview, open/save, and share across sandboxed platforms. | Read formatted mail without fetching remote content, open a link through the OS, attach a file picked by the OS, and preview or save a received file. |

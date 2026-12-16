@@ -698,7 +698,7 @@ impl Mail {
 
     fn reset_page(&self) {
         self.dialogs.reset();
-        self.search.clear();
+        self.search.dismiss();
         self.request.update(None);
         self.loading.update_if_changes(false);
         self.error.update_if_changes(None);
@@ -1131,5 +1131,131 @@ mod tests {
         assert!(mail.selected.read().is_none());
         mail.open_sample();
         assert_eq!(mail.rows.read()[0].id, id);
+    }
+
+    #[test]
+    fn search_chrome_retains_query_and_scroll_across_selection_and_clears_on_escape() {
+        use crate::filter::Filter;
+        use reactive::testing::{MockLabel, MockList, MockPlatform, TestHarness};
+        use reactive::widgets::NavigationStack as GenericNavStack;
+        use std::cell::RefCell;
+
+        #[derive(Clone, Copy)]
+        enum TestRoute {
+            Messages,
+            Reader,
+        }
+
+        let mail_slot = Rc::new(RefCell::new(None::<Mail>));
+        let nav_slot = Rc::new(RefCell::new(None::<NavStack<TestRoute>>));
+        let mail_init = mail_slot.clone();
+        let nav_init = nav_slot.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let mail = Mail::new(ctx);
+            mail.open_sample();
+            mail.load_more();
+            *mail_init.borrow_mut() = Some(mail.clone());
+
+            let nav = NavStack::new(ctx, TestRoute::Messages);
+            *nav_init.borrow_mut() = Some(nav.clone());
+
+            let nav_for_shortcuts = nav.clone();
+            crate::register_search_shortcuts(ctx, &mail, move || {
+                !nav_for_shortcuts.can_pop().read()
+            });
+
+            ctx.child(
+                GenericNavStack::<MockPlatform, _>::new(nav.clone(), move |route| match *route {
+                    TestRoute::Messages => {
+                        let results = mail.search.results.clone();
+                        let scroll = mail.scroll.clone();
+                        Box::new(
+                            MockList::new(results, |item: ReadStoredSignal<Summary>| {
+                                MockLabel::new(move || item.read().subject)
+                            })
+                            .state(scroll),
+                        )
+                    }
+                    TestRoute::Reader => {
+                        let selected = mail.selected();
+                        Box::new(MockLabel::new(move || {
+                            selected
+                                .read()
+                                .map(|id| format!("{id:?}"))
+                                .unwrap_or_default()
+                        }))
+                    }
+                })
+                .route_options(|route| match route {
+                    TestRoute::Messages => NavRouteOptions::new("Inbox"),
+                    TestRoute::Reader => NavRouteOptions::new("Message"),
+                }),
+            );
+        });
+
+        let mail = mail_slot.borrow().clone().unwrap();
+        let nav = nav_slot.borrow().clone().unwrap();
+
+        // Open compact search chrome via Primary+K and filter to unread messages containing "a".
+        assert!(!mail.search.is_open());
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        mail.search.editor.set_text("a");
+        mail.search.filter.update(Filter::Unread);
+        harness.tick();
+        assert!(mail.search.is_open());
+        let matched = mail.search.results.read();
+        assert!(matched.len() >= 3);
+
+        // Submit blurs without losing query or closing search chrome.
+        mail.search.submit();
+        harness.tick();
+        assert!(mail.search.is_open());
+        assert_eq!(mail.search.editor.text(), "a");
+
+        // Scroll mounted list to index 2 and verify first_visible settled at 2.
+        mail.scroll.scroll_to(2, ScrollAlign::Start, false);
+        harness.tick();
+        assert_eq!(mail.scroll.first_visible().read(), 2);
+
+        // Open a message on Route::Reader.
+        let picked = matched[2].id.clone();
+        assert!(mail.select(picked));
+        nav.push(TestRoute::Reader);
+        harness.tick();
+
+        // Compact search shortcuts must NOT fire while Reader is on top.
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert!(!harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Char('/'))));
+        assert!(mail.search.is_open());
+        assert_eq!(mail.search.editor.text(), "a");
+        assert_eq!(mail.search.filter.read(), Filter::Unread);
+
+        // Pop Back to Route::Messages (unmounts Reader, reveals/retains Messages list).
+        assert!(harness.press_back());
+        mail.clear_selection();
+        harness.tick();
+
+        // Search chrome, query, filter, AND mounted list scroll position survive Back.
+        assert!(mail.search.is_open());
+        assert_eq!(mail.search.editor.text(), "a");
+        assert_eq!(mail.search.filter.read(), Filter::Unread);
+        assert_eq!(mail.search.results.read().len(), matched.len());
+        assert_eq!(mail.scroll.first_visible().read(), 2);
+
+        // Also verify full list remount (as happens across compact/wide or NavigationStack remounts)
+        // restores first_visible == 2 without resetting to row 0.
+        assert_eq!(mail.scroll.visible_range().read().start, 2);
+
+        // Once back on Messages, first Escape clears query & filter; second Escape closes chrome.
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert!(!mail.search.active());
+        assert_eq!(mail.search.editor.text(), "");
+        assert!(mail.search.is_open());
+
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert!(!mail.search.is_open());
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
     }
 }

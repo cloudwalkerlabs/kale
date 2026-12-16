@@ -2,7 +2,7 @@ use super::{ContentFrame, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{
     CONTENT_BOUNDS, CONTENT_INSETS, CommonWindow, ContentBounds, EdgeInsets, Modifier, NativeView,
-    NativeViewRegistry, WINDOW_INSETS, WindowInsets,
+    NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry, WINDOW_INSETS, WindowInsets,
 };
 use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
@@ -141,6 +141,7 @@ impl Component for Window {
         ctx.create_effect(move |_, _| activity.set_text("setTitle", &title.read()));
 
         install_registry(ctx, frame);
+        ctx.set_static_context(&SHORTCUT_REGISTRY, Rc::new(ShortcutRegistry::new()));
         ctx.boxed_child(child);
     }
 }

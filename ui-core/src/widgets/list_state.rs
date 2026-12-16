@@ -50,6 +50,16 @@ struct State {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(any(
+        feature = "android",
+        feature = "appkit",
+        feature = "gtk",
+        feature = "uikit",
+        feature = "winui"
+    )),
+    allow(dead_code)
+)]
 pub(crate) struct ScrollRequest {
     pub index: usize,
     pub align: ScrollAlign,
@@ -153,7 +163,8 @@ impl ListScroll {
         feature = "appkit",
         feature = "gtk",
         feature = "uikit",
-        feature = "winui"
+        feature = "winui",
+        feature = "test-utils"
     ))]
     pub fn watch(&self) {
         self.state.0.requested.read();

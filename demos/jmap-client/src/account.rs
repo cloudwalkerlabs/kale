@@ -161,6 +161,12 @@ impl App {
             #[cfg(debug_assertions)]
             if std::env::var_os("REACTIVE_JMAP_SAMPLE").is_some() {
                 self.mail.open_sample();
+                if let Ok(query) = std::env::var("REACTIVE_JMAP_SEARCH") {
+                    self.mail.search.open.update_if_changes(true);
+                    if !query.is_empty() {
+                        self.mail.search.editor.set_text(&query);
+                    }
+                }
                 self.screen.update_if_changes(Screen::Mail);
                 return;
             }

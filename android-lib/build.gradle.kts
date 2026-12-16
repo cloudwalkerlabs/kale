@@ -25,6 +25,9 @@ dependencies {
     api("androidx.activity:activity:1.10.1")
     // `List` is a RecyclerView; apps get it through this library.
     api("androidx.recyclerview:recyclerview:1.4.0")
+    // `NavigationDrawer` is a DrawerLayout; apps get it through this library.
+    api("androidx.drawerlayout:drawerlayout:1.2.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.reactive:android-lib:<version>.

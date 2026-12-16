@@ -33,6 +33,13 @@ fn setup_state(ctx: &mut SetupContext) {
 fn setup_view(ctx: &mut SetupContext) {
     let app = ctx.use_context(&APP).expect("app state").read();
     app.start(ctx);
+    let (width, height) = if cfg!(debug_assertions)
+        && std::env::var_os("REACTIVE_JMAP_COMPACT").is_some()
+    {
+        (780.0, 680.0)
+    } else {
+        (1180.0, 720.0)
+    };
     ctx.child(Window::new(
         TITLE,
         ThemeProvider::new(Theme::default().into_signal(), move |_| {
@@ -54,13 +61,14 @@ fn setup_view(ctx: &mut SetupContext) {
                 },
             )
         }),
-        1180.0,
-        720.0,
+        width,
+        height,
     ));
 }
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
     app.mail.dialogs.mount(ctx, app.mail.clone());
+    register_mailbox_shortcuts(ctx, &app.mail);
     let bounds = ctx.use_context(&CONTENT_BOUNDS);
     ctx.child(
         column(0)
@@ -82,7 +90,14 @@ fn mailbox(ctx: &mut SetupContext, app: App) {
                     {
                         let app = app.clone();
                         let fill = fill.clone();
-                        move || Box::new(wide_mail(app.clone()).modifier(fill.clone()))
+                        move || {
+                            let app = app.clone();
+                            let fill = fill.clone();
+                            Box::new(move |ctx: &mut SetupContext| {
+                                register_search_shortcuts(ctx, &app.mail, || true);
+                                ctx.child(wide_mail(app).modifier(fill));
+                            })
+                        }
                     },
                     move || {
                         let app = app.clone();
@@ -136,6 +151,8 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     let routes = nav.routes();
     let mail = app.mail.clone();
     let reader_nav = nav.clone();
+    let nav_for_shortcuts = nav.clone();
+    register_search_shortcuts(ctx, &app.mail, move || !nav_for_shortcuts.can_pop().read());
     ctx.create_effect(move |_, previous: Option<bool>| {
         let detail = routes.read().len() > 1;
         if previous == Some(true) && !detail {
@@ -146,59 +163,119 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
         detail
     });
 
-    let drawer = ctx.create_signal(false);
-    ctx.child(Sheet::new(drawer.clone(), {
-        let drawer = drawer.clone();
-        let app = app.clone();
-        move |_| panes::folder_picker(app.clone(), drawer.clone())
-    }));
+    let initial_drawer =
+        cfg!(debug_assertions) && std::env::var_os("REACTIVE_JMAP_OPEN_DRAWER").is_some();
+    let drawer = ctx.create_signal(initial_drawer);
+    let drawer_for_pane = drawer.clone();
+    let app_for_pane = app.clone();
     let drawer_for_bar = drawer.clone();
     let mail_for_bar = app.mail.clone();
     ctx.child(
-        NavigationStack::new(nav.clone(), move |route| match *route {
-            Route::Messages => {
-                let mail = app.mail.clone();
-                let nav = nav.clone();
-                Box::new(panes::messages(mail.clone(), true, move |id| {
-                    if !nav.can_pop().read() && mail.select(id) {
-                        nav.push(Route::Reader);
+        NavigationDrawer::new(
+            drawer,
+            move |_| panes::folder_picker(app_for_pane.clone(), drawer_for_pane.clone()),
+            move |_| {
+                NavigationStack::new(nav.clone(), move |route| match *route {
+                    Route::Messages => {
+                        let mail = app.mail.clone();
+                        let nav = nav.clone();
+                        Box::new(panes::messages(mail.clone(), true, move |id| {
+                            if !nav.can_pop().read() && mail.select(id) {
+                                nav.push(Route::Reader);
+                            }
+                        }))
                     }
-                }))
-            }
-            Route::Reader => Box::new(panes::reader(app.mail.clone(), true)),
-        })
-        .route_options(move |route| match route {
-            Route::Messages => {
-                let folder = mail_for_bar.folder.clone();
-                let drawer = drawer_for_bar.clone();
-                let refresh = mail_for_bar.clone();
-                let refresh_enabled = mail_for_bar.clone();
-                NavRouteOptions::new(move || {
-                    folder
-                        .read()
-                        .map(|f| f.name)
-                        .unwrap_or_else(|| "Mailboxes".into())
+                    Route::Reader => Box::new(panes::reader(app.mail.clone(), true)),
                 })
-                .leading(
-                    NavBarAction::new("Folders", move || drawer.update_if_changes(true))
-                        .icon(assets::icons::MENU.into_signal())
-                        .accessibility_label("Folders"),
-                )
-                .trailing(
-                    NavBarAction::new("Refresh", move || refresh.refresh())
-                        .icon(assets::icons::REFRESH.into_signal())
-                        .accessibility_label("Refresh")
-                        .enabled(move || {
-                            refresh_enabled.folder.read().is_some()
-                                && !refresh_enabled.mutating.read()
-                                && !refresh_enabled.loading.read()
-                        }),
-                )
-            }
-            Route::Reader => NavRouteOptions::new("Message"),
-        })
+                .route_options(move |route| match route {
+                    Route::Messages => {
+                        let folder = mail_for_bar.folder.clone();
+                        let search_title = mail_for_bar.search.clone();
+                        let search_action = mail_for_bar.search.clone();
+                        let drawer = drawer_for_bar.clone();
+                        let refresh = mail_for_bar.clone();
+                        let refresh_enabled = mail_for_bar.clone();
+                        NavRouteOptions::new(move || {
+                            if search_title.is_open() {
+                                "Search".into()
+                            } else {
+                                folder
+                                    .read()
+                                    .map(|f| f.name)
+                                    .unwrap_or_else(|| "Mailboxes".into())
+                            }
+                        })
+                        .leading(
+                            NavBarAction::new("Folders", move || drawer.update_if_changes(true))
+                                .icon(assets::icons::MENU.into_signal())
+                                .accessibility_label("Folders"),
+                        )
+                        .trailing(
+                            NavBarAction::new("Search", move || search_action.toggle_compact())
+                                .icon(assets::icons::SEARCH.into_signal())
+                                .accessibility_label("Search messages"),
+                        )
+                        .trailing(
+                            NavBarAction::new("Refresh", move || refresh.refresh())
+                                .icon(assets::icons::REFRESH.into_signal())
+                                .accessibility_label("Refresh")
+                                .enabled(move || {
+                                    refresh_enabled.folder.read().is_some()
+                                        && !refresh_enabled.mutating.read()
+                                        && !refresh_enabled.loading.read()
+                                }),
+                        )
+                    }
+                    Route::Reader => NavRouteOptions::new("Message"),
+                })
+            },
+        )
+        .drawer_width(280.0)
         .modifier(modifier),
     );
+}
+
+fn register_mailbox_shortcuts(ctx: &SetupContext, mail: &Mail) {
+    let refresh = mail.clone();
+    register_shortcut(ctx, KeyShortcut::primary(Key::Char('r')), move || {
+        if refresh.folder.read().is_some()
+            && !refresh.mutating.read()
+            && !refresh.loading.read()
+        {
+            refresh.refresh();
+            true
+        } else {
+            false
+        }
+    });
+}
+
+fn register_search_shortcuts(
+    ctx: &SetupContext,
+    mail: &Mail,
+    is_visible: impl Fn() -> bool + Clone + 'static,
+) {
+    for shortcut in [
+        KeyShortcut::primary(Key::Char('k')),
+        KeyShortcut::primary(Key::Char('f')),
+        KeyShortcut::plain(Key::Char('/')),
+    ] {
+        let search = mail.search.clone();
+        let visible = is_visible.clone();
+        register_shortcut(ctx, shortcut, move || {
+            if !visible() {
+                return false;
+            }
+            search.open_and_focus();
+            true
+        });
+    }
+
+    let search = mail.search.clone();
+    let visible = is_visible;
+    register_shortcut(ctx, KeyShortcut::plain(Key::Escape), move || {
+        visible() && search.handle_escape()
+    });
 }
 
 fn column(gap: usize) -> Flex {

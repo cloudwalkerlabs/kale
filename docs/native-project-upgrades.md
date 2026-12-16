@@ -18,6 +18,20 @@ Gradle wrappers, Android Gradle Plugin (AGP) versions and Xcode project formats 
 
 Generated and ejected apps use `io.cloudwalkerlabs.reactive.android.application`. The convention composes the base Gradle plugin and adds a matching standalone-host AAR. Android merges the AAR's activity declaration into the app manifest. The Rust library name comes from the Cargo library target, so a flavor can change the application ID independently. Applications and libraries with a custom host can continue to apply `io.cloudwalkerlabs.reactive.android`. See the [migration and manifest example](./getting-started.md#android-standalone-host-migration).
 
+### Material Components and bottom sheets
+
+Standalone apps (`io.cloudwalkerlabs.reactive.android.application`) inherit `com.google.android.material:material` and `Theme.Material3.DayNight.NoActionBar` (`@style/ReactiveStandaloneTheme`) from `standalone-host`, so `Sheet` automatically presents in a Material `BottomSheetDialog` with drag-to-dismiss, scrim, peek/expand detents, IME inset avoidance, and focus restoration.
+
+In an ejected or custom-host project that applies only `io.cloudwalkerlabs.reactive.android` (without `standalone-host`), `android-lib` loads Material lazily via reflection (with conditional `-if` R8 consumer keep rules) and falls back to a platform `Dialog` with the same viewport sizing and IME contract if Material is absent. To opt into `BottomSheetDialog` in a custom or ejected host:
+
+1. Add Material Components to the app module's `build.gradle.kts`:
+   ```kotlin
+   dependencies {
+       implementation("com.google.android.material:material:1.12.0")
+   }
+   ```
+2. Ensure the hosting Activity uses a Material (or `Theme.Material3.DayNight.*`) theme in `AndroidManifest.xml` / `res/values/themes.xml` so `BottomSheetDialog` resolves its Material surface, shape, and scrim attributes. Because these live in your own app module, they survive future upgrades of `io.cloudwalkerlabs.reactive.android` and `android-lib`.
+
 ## iOS
 
 Generated and ejected apps invoke the versioned `cargo-reactive reactive ios-build` helper from a thin `Build Rust` Xcode phase rather than copying a shell script with absolute paths. The target sets `REACTIVE_IOS_HELPER_VERSION`, a project-relative `REACTIVE_CRATE_DIR` (`$(PROJECT_DIR)/..` when ejected), and an explicit `REACTIVE_PACKAGE`. In Xcode and CI builds started without the Reactive CLI, the phase resolves `cargo-reactive` from `${CARGO_HOME:-$HOME/.cargo}/bin` on `PATH` (or `REACTIVE_IOS_HELPER` when set) and fails with a clear diagnostic if the helper is missing or mismatched. The helper reads the Xcode build environment, discovers the Cargo workspace target directory, unsets `SDKROOT` for host build scripts, and writes the merged archive to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a`.

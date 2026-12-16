@@ -1,6 +1,7 @@
 use crate::Prop;
 use crate::widgets::{
-    CONTENT_BOUNDS, CommonWindow, ContentBounds, Modifier, NativeView, NativeViewRegistry,
+    CONTENT_BOUNDS, CommonWindow, ContentBounds, Key, KeyModifiers, KeyShortcut, Modifier,
+    NativeView, NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use glib::object::Cast;
 use gtk4::prelude::*;
@@ -230,6 +231,28 @@ impl Component for Window {
         app_window.set_child(Some(&host));
         host.provide_content_bounds(ctx, ContentBounds::sanitized(initial_width, initial_height));
 
+        let shortcuts = Rc::new(ShortcutRegistry::new());
+        ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+        let key_controller = gtk4::EventControllerKey::new();
+        key_controller.connect_key_pressed(move |controller, keyval, _, state| {
+            let Some(shortcut) = shortcut_from_gdk(keyval, state) else {
+                return glib::Propagation::Proceed;
+            };
+            let text_input_focused = controller
+                .widget()
+                .and_then(|widget| widget.downcast::<gtk4::ApplicationWindow>().ok())
+                .and_then(|window| gtk4::prelude::GtkWindowExt::focus(&window))
+                .is_some_and(|widget| {
+                    widget.is::<gtk4::TextView>() || widget.is::<gtk4::Editable>()
+                });
+            if shortcuts.dispatch(shortcut, text_input_focused) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        app_window.add_controller(key_controller);
+
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,
             Rc::new(WindowViewRegistry(host)) as Rc<dyn NativeViewRegistry<_>>,
@@ -240,6 +263,44 @@ impl Component for Window {
         #[cfg(debug_assertions)]
         maybe_schedule_screenshot(&app_window);
     }
+}
+
+fn shortcut_from_gdk(
+    keyval: gtk4::gdk::Key,
+    state: gtk4::gdk::ModifierType,
+) -> Option<KeyShortcut> {
+    use gtk4::gdk::{Key as GdkKey, ModifierType};
+    let primary = state.contains(ModifierType::CONTROL_MASK);
+    let alt = state.contains(ModifierType::ALT_MASK);
+    let mut shift = state.contains(ModifierType::SHIFT_MASK);
+    let key = match keyval {
+        GdkKey::Escape => Key::Escape,
+        GdkKey::Return | GdkKey::KP_Enter => Key::Enter,
+        GdkKey::BackSpace => Key::Backspace,
+        GdkKey::Tab | GdkKey::ISO_Left_Tab => Key::Tab,
+        GdkKey::KP_Divide => {
+            shift = false;
+            Key::Char('/')
+        }
+        other => {
+            let ch = other.to_unicode()?;
+            if !ch.is_ascii() || ch.is_ascii_control() {
+                return None;
+            }
+            if !ch.is_ascii_alphabetic() && !primary && !alt {
+                shift = false;
+            }
+            Key::char(ch)
+        }
+    };
+    Some(KeyShortcut::new(
+        key,
+        KeyModifiers {
+            primary,
+            shift,
+            alt,
+        },
+    ))
 }
 
 #[cfg(debug_assertions)]

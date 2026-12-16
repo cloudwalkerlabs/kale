@@ -7,6 +7,7 @@ mod accessibility;
 pub mod button;
 pub mod canvas;
 pub mod divider;
+mod drawer;
 pub mod flex;
 // mod gtk_view;
 pub mod image_codec;

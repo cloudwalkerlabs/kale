@@ -44,6 +44,18 @@ fn settings_trigger(ctx: &mut SetupContext) {
 
 > **Note:** The `Sheet` content closure runs each time `open` transitions to `true`, and its component scope is disposed when the sheet closes.
 
+### Presentation options & sizing
+
+`Sheet` supports optional presentation modifiers for bottom-sheet hosts (such as Android Material `BottomSheetDialog`):
+
+- `.peek_height(height)` — sets a collapsed peek height in logical pixels and enables the collapsed detent. When omitted, the sheet opens fully expanded to its natural (or viewport-capped) height and skips the collapsed state when dragged.
+- `.start_expanded(bool)` — overrides whether a draggable sheet with a `peek_height` opens expanded (`true`) or collapsed (`false`). Ignored when `.draggable(false)` is set.
+- `.draggable(bool)` — controls whether the user can drag the sheet to expand or dismiss it (default `true`). When `false`, the sheet always opens expanded (overriding `.start_expanded(false)`) so content below the peek height stays reachable.
+
+Scrollable sheet bodies (such as a `ScrollView` using flex grow inside a column `Flex`) measure naturally against the available viewport height and scroll when content exceeds the viewport or when the soft keyboard (IME) is open—no hardcoded sheet height is required.
+
+On Android, `Sheet` presents inside a Material `BottomSheetDialog` whenever `com.google.android.material:material` is on the classpath (included automatically by `io.cloudwalkerlabs.reactive.android.application` / `standalone-host`) and falls back to a platform `Dialog` with the same viewport-sizing, IME-avoidance, and focus-restoration behavior in minimal embedding hosts. Dismissal via Back, scrim tap, drag, or setting `open` to `false` updates `open` once and restores focus to the previously focused view. See [Upgrading an ejected native project](../../native-project-upgrades.md#material-components-and-bottom-sheets) for adding Material to a custom host.
+
 ---
 
 ## `Alert`
@@ -102,6 +114,6 @@ ContextMenu::new(
 
 ---
 
-**See Also:** [`examples/navigation-demo`](../../../examples/navigation-demo/src/lib.rs) for a complete runnable demo of `Sheet`, `Alert`, and `ContextMenu`.
+**See Also:** [NavigationStack, TabView & NavigationDrawer](./navigation-and-tabs.md#navigationdrawer) for leading-edge navigation drawers and adaptive sidebar recipes, [Navigation & Modals Backend Matrix](../../navigation-and-modals.md#shipped-five-backend-control-matrix) for exact per-platform host mappings, and [`examples/navigation-demo`](../../../examples/navigation-demo/src/lib.rs) for a complete runnable demo of `Sheet`, `Alert`, and `ContextMenu`.
 
 **Next:** [Part 5: App Lifecycle & State Survival →](../05-app/app-lifecycle.md)

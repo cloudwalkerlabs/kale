@@ -5,15 +5,16 @@ use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
     ColorScheme, CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu,
-    ContextMenuPlatform, Divider, DividerOrientation, DrawCommand, DrawContext, Edit, FocusHandle,
-    FontWeight, HostedView, Image, ImageCodec, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection,
-    List, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, MenuItem,
-    Modifier, NativeAccessibility, NativeDivider, NativePressable, NativeView, NativeViewRegistry,
-    NavBarAction, NavigationPlatform, NavigationStack, Picker, Platform, Pressable,
-    ProgressIndicator, RecordingDrawContext, ReturnKey, ScrollDirection, ScrollView, SecureInput,
-    Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform, TabView, TextAlignment,
-    TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
-    bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
+    ContextMenuPlatform, Divider, DividerOrientation, DrawCommand, DrawContext, DrawerPlatform,
+    Edit, FocusHandle, FontWeight, HostedView, Image, ImageCodec, KeyShortcut, LAYOUT_DIRECTION,
+    LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems, ListOrientation,
+    ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider, NativePressable,
+    NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer, NavigationPlatform,
+    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
+    ReturnKey, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput, Sheet, SheetPlatform,
+    ShortcutRegistry, Slider, Stack, SurfaceStyle, TabPlatform, TabView, TextAlignment, TextEditor,
+    TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier, bind_routes,
+    bind_sheet, bind_tabs, mount_drawer_panes, row_content, row_factory,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -47,6 +48,7 @@ pub enum MockKind {
     ScrollView,
     List,
     NavigationStack,
+    NavigationDrawer,
     TabView,
     ContextMenu,
     Sheet,
@@ -61,6 +63,7 @@ pub struct MockNode {
     pub visible: bool,
     pub enabled: bool,
     pub read_only: bool,
+    pub focused: bool,
     pub selectable: bool,
     pub checked: Option<bool>,
     pub selected: Option<usize>,
@@ -92,7 +95,11 @@ pub struct MockNode {
     alert_actions: Vec<AlertAction>,
     alert_open: Option<StoredSignal<bool>>,
     menu_items: Vec<MenuItem>,
+    pub sheet_options: Option<crate::widgets::SheetOptions>,
     dismiss_sheet: Option<Rc<dyn Fn()>>,
+    pub drawer_open: bool,
+    pub drawer_width: Option<f32>,
+    dismiss_drawer: Option<Rc<dyn Fn()>>,
 }
 
 impl MockNode {
@@ -104,6 +111,7 @@ impl MockNode {
             visible: true,
             enabled: true,
             read_only: false,
+            focused: false,
             selectable: false,
             checked: None,
             selected: None,
@@ -135,7 +143,11 @@ impl MockNode {
             alert_actions: Vec::new(),
             alert_open: None,
             menu_items: Vec::new(),
+            sheet_options: None,
             dismiss_sheet: None,
+            drawer_open: false,
+            drawer_width: None,
+            dismiss_drawer: None,
         }
     }
 }
@@ -746,8 +758,25 @@ impl TextInput for MockTextInput {
         }))
     }
 
-    fn focus(self, _focus: FocusHandle) -> Self {
-        self
+    fn focus(self, focus: FocusHandle) -> Self {
+        Self(self.0.bind_setup(move |view, ctx| {
+            let report_cell = Rc::new(RefCell::new(None::<Box<dyn Fn(bool)>>));
+            let report_for_set = report_cell.clone();
+            let view_for_set = view.clone();
+            if let Some(report) = focus.bind(ctx, move |focused| {
+                let can_focus = {
+                    let node = view_for_set.borrow();
+                    node.enabled && node.visible
+                };
+                let next = focused && can_focus;
+                view_for_set.borrow_mut().focused = next;
+                if let Some(cb) = report_for_set.borrow().as_ref() {
+                    cb(next);
+                }
+            }) {
+                *report_cell.borrow_mut() = Some(Box::new(report));
+            }
+        }))
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
@@ -1076,8 +1105,9 @@ impl Component for MockWindow {
 }
 
 pub struct MockList {
-    mount: Box<dyn FnOnce(&mut SetupContext, MockView)>,
+    mount: Box<dyn FnOnce(&mut SetupContext, MockView, Option<ListState>)>,
     modifier: Modifier,
+    state: Option<ListState>,
 }
 
 impl WithModifier for MockList {
@@ -1101,14 +1131,52 @@ impl List for MockList {
     {
         let factory = row_factory(component_factory);
         Self {
-            mount: Box::new(move |ctx, container| {
+            mount: Box::new(move |ctx, container, state| {
                 let parent = ctx.component_id();
+                let scroll = state.and_then(|s| s.bind(ctx));
+                let item_count = Rc::new(std::cell::Cell::new(0usize));
+                let current_first = Rc::new(std::cell::Cell::new(0usize));
+                let current_offset = Rc::new(std::cell::Cell::new(0.0f32));
+                let report_position = {
+                    let scroll = scroll.clone();
+                    let current_first = current_first.clone();
+                    let current_offset = current_offset.clone();
+                    move |count: usize, start: usize, offset: f32| {
+                        let clamped = if count == 0 { 0 } else { start.min(count - 1) };
+                        current_first.set(clamped);
+                        current_offset.set(if count == 0 { 0.0 } else { offset });
+                        if let Some(scroll) = &scroll {
+                            let range = if count == 0 { 0..0 } else { clamped..count };
+                            scroll.report(
+                                count,
+                                range,
+                                if count == 0 { 0.0 } else { offset },
+                                false,
+                                clamped > 0,
+                                count > clamped + 1,
+                            );
+                        }
+                    }
+                };
+                if let Some(scroll) = scroll.clone() {
+                    let item_count = item_count.clone();
+                    let report_position = report_position.clone();
+                    ctx.create_effect(move |_, _| {
+                        scroll.watch();
+                        let count = item_count.get();
+                        if let Some(req) = scroll.take_request(count) {
+                            report_position(count, req.index, req.offset);
+                        }
+                    });
+                }
                 let mut rows: Vec<ListRow<MockView, I>> = Vec::new();
                 ctx.create_effect(move |scope, _| {
                     let items = ListItems::new(list_data.read());
+                    let count = items.count();
+                    item_count.set(count);
                     rows.clear();
                     container.borrow_mut().children.clear();
-                    for idx in 0..items.count() {
+                    for idx in 0..count {
                         if let Some(item) = items.get(idx) {
                             let row = ListRow::new(
                                 scope,
@@ -1123,9 +1191,17 @@ impl List for MockList {
                             rows.push(row);
                         }
                     }
+                    if let Some(scroll) = &scroll {
+                        if let Some(req) = scroll.take_request(count) {
+                            report_position(count, req.index, req.offset);
+                        } else {
+                            report_position(count, current_first.get(), current_offset.get());
+                        }
+                    }
                 });
             }),
             modifier: Modifier::default(),
+            state: None,
         }
     }
 
@@ -1133,14 +1209,19 @@ impl List for MockList {
         self
     }
 
-    fn state(self, _state: ListState) -> Self {
+    fn state(mut self, state: ListState) -> Self {
+        self.state = Some(state);
         self
     }
 }
 
 impl Component for MockList {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { mount, modifier } = *self;
+        let Self {
+            mount,
+            modifier,
+            state,
+        } = *self;
         let view = NativeView::from_parts(
             |_| MockView::new(MockKind::List),
             |v| v,
@@ -1149,7 +1230,7 @@ impl Component for MockList {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
-        mount(ctx, view);
+        mount(ctx, view, state);
     }
 }
 
@@ -1284,6 +1365,65 @@ impl NavigationPlatform for MockPlatform {
     }
 }
 
+impl DrawerPlatform for MockPlatform {
+    fn mount_drawer(ctx: &mut SetupContext, drawer: NavigationDrawer<Self>) {
+        let modifier = drawer.view_modifier();
+        let open = drawer.open;
+        let width = drawer.drawer_width;
+        let content = drawer.content;
+        let drawer_content = drawer.drawer;
+        NativeView::from_parts(
+            move |ctx| {
+                let container = MockView::new(MockKind::NavigationDrawer);
+                container.borrow_mut().drawer_width = Some(width);
+                let (content_host, drawer_host) =
+                    mount_drawer_panes::<Self>(ctx, content, drawer_content);
+                let content_view = content_host
+                    .view()
+                    .expect("drawer content Flex must register a root view");
+                let drawer_view = drawer_host
+                    .view()
+                    .expect("drawer pane Flex must register a root view");
+                let parent = ctx.component_id();
+                container
+                    .borrow_mut()
+                    .children
+                    .push((parent, content_view.clone()));
+                container
+                    .borrow_mut()
+                    .children
+                    .push((parent, drawer_view.clone()));
+                let open_for_dismiss = open.clone();
+                container.borrow_mut().dismiss_drawer = Some(Rc::new(move || {
+                    open_for_dismiss.update_if_changes(false);
+                }));
+                ctx.on_cleanup(move || {
+                    drop(drawer_host);
+                    drop(content_host);
+                });
+                {
+                    let container = container.clone();
+                    let content_view = content_view.clone();
+                    let drawer_view = drawer_view.clone();
+                    ctx.create_effect(move |_, _| {
+                        let is_open = open.read();
+                        container.borrow_mut().drawer_open = is_open;
+                        drawer_view.borrow_mut().visible = is_open;
+                        // Isolate background content while the modal drawer is open.
+                        content_view.borrow_mut().visible = !is_open;
+                    });
+                }
+                container
+            },
+            |v| v,
+            |_, _| {},
+            modifier,
+            &VIEW_REGISTRY_KEY,
+        )
+        .setup_in_component(ctx);
+    }
+}
+
 impl TabPlatform for MockPlatform {
     fn mount_tabs(ctx: &mut SetupContext, tabs: TabView<Self>) {
         let modifier = tabs.view_modifier();
@@ -1375,6 +1515,18 @@ impl SheetPlatform for MockPlatform {
         let Some(overlay_root) = ctx.use_context(&OVERLAY_ROOT_KEY).map(|s| s.read()) else {
             return;
         };
+        struct MockSheetHandle {
+            overlay_root: MockView,
+            component: ComponentId,
+            sheet_node: MockView,
+        }
+        impl Drop for MockSheetHandle {
+            fn drop(&mut self) {
+                self.overlay_root
+                    .remove_child(self.component, &self.sheet_node);
+            }
+        }
+        let options = sheet.options();
         let component = ctx.component_id();
         let overlay_present = overlay_root.clone();
         bind_sheet(
@@ -1382,16 +1534,21 @@ impl SheetPlatform for MockPlatform {
             sheet,
             move |view, on_native_dismiss| {
                 let sheet_node = MockView::new(MockKind::Sheet);
+                sheet_node.borrow_mut().sheet_options = Some(options);
                 sheet_node.borrow_mut().dismiss_sheet = Some(on_native_dismiss);
                 sheet_node.borrow_mut().children.push((component, view));
                 overlay_present
                     .borrow_mut()
                     .children
                     .push((component, sheet_node.clone()));
-                sheet_node
+                MockSheetHandle {
+                    overlay_root: overlay_present.clone(),
+                    component,
+                    sheet_node,
+                }
             },
-            move |sheet_node| {
-                overlay_root.remove_child(component, &sheet_node);
+            move |handle| {
+                drop(handle);
             },
         );
     }
@@ -1440,6 +1597,7 @@ pub struct TestHarness {
     layout_direction: StoredSignal<LayoutDirection>,
     lifecycle: StoredSignal<AppLifecycle>,
     content_bounds: StoredSignal<ContentBounds>,
+    shortcuts: Rc<ShortcutRegistry>,
 }
 
 impl TestHarness {
@@ -1454,6 +1612,8 @@ impl TestHarness {
         let layout_direction = root_ctx.provide_context(&LAYOUT_DIRECTION, LayoutDirection::Ltr);
         let lifecycle = root_ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Active);
         let content_bounds = root_ctx.provide_context(&CONTENT_BOUNDS, ContentBounds::ZERO);
+        let shortcuts = Rc::new(ShortcutRegistry::new());
+        root_ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         root_ctx.set_static_context(&MOCK_BOUNDS_SIGNAL, content_bounds.clone());
         root_ctx.provide_context(&WINDOW_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&CONTENT_INSETS, WindowInsets::default());
@@ -1478,6 +1638,7 @@ impl TestHarness {
             layout_direction,
             lifecycle,
             content_bounds,
+            shortcuts,
         };
         harness.tick();
         harness
@@ -1678,6 +1839,22 @@ impl TestHarness {
         }
     }
 
+    /// Returns the [`SheetOptions`](crate::widgets::SheetOptions) of the
+    /// currently open [`Sheet`], if any.
+    pub fn sheet_options(&self) -> Option<crate::widgets::SheetOptions> {
+        let mut options = None;
+        self.root_view.visit_visible(&mut |view| {
+            if options.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::Sheet {
+                options = node.sheet_options;
+            }
+        });
+        options
+    }
+
     /// Simulates a user-initiated dismissal of the currently open [`Sheet`].
     pub fn dismiss_sheet(&self) -> bool {
         let mut dismiss = None;
@@ -1697,6 +1874,60 @@ impl TestHarness {
         } else {
             false
         }
+    }
+
+    /// Returns whether a visible [`NavigationDrawer`] is currently open.
+    pub fn is_drawer_open(&self) -> bool {
+        let mut is_open = false;
+        self.root_view.visit_visible(&mut |view| {
+            let node = view.borrow();
+            if node.kind == MockKind::NavigationDrawer && node.drawer_open {
+                is_open = true;
+            }
+        });
+        is_open
+    }
+
+    /// Returns the configured drawer width of the first visible [`NavigationDrawer`].
+    pub fn drawer_width(&self) -> Option<f32> {
+        let mut width = None;
+        self.root_view.visit_visible(&mut |view| {
+            if width.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::NavigationDrawer {
+                width = node.drawer_width;
+            }
+        });
+        width
+    }
+
+    /// Simulates a user-initiated dismissal of an open [`NavigationDrawer`].
+    pub fn dismiss_drawer(&self) -> bool {
+        let mut dismiss = None;
+        self.root_view.visit_visible(&mut |view| {
+            if dismiss.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::NavigationDrawer && node.drawer_open {
+                dismiss = node.dismiss_drawer.clone();
+            }
+        });
+        if let Some(dismiss) = dismiss {
+            dismiss();
+            self.tick();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Simulates system Back with modal priority: closes an open drawer first,
+    /// then an open sheet, then pops a `NavigationStack` via its Back button.
+    pub fn press_back(&self) -> bool {
+        self.dismiss_drawer() || self.dismiss_sheet() || self.tap_button("Back")
     }
 
     /// Triggers an item from the first visible [`ContextMenu`] matching `title`.
@@ -1784,6 +2015,45 @@ impl TestHarness {
         self.content_bounds
             .update_if_changes(ContentBounds::sanitized(bounds.width, bounds.height));
         self.tick();
+    }
+
+    /// Dispatches a keyboard shortcut against the window's [`ShortcutRegistry`]
+    /// and ticks if a handler consumed it.
+    pub fn press_shortcut(&self, shortcut: KeyShortcut) -> bool {
+        let mut text_input_focused = false;
+        self.root_view.visit_visible(&mut |view| {
+            let node = view.borrow();
+            if matches!(node.kind, MockKind::TextInput | MockKind::SecureInput) && node.focused {
+                text_input_focused = true;
+            }
+        });
+        let handled = self.shortcuts.dispatch(shortcut, text_input_focused);
+        if handled {
+            self.tick();
+        }
+        handled
+    }
+
+    /// Triggers the return-key submit callback on the first visible enabled
+    /// [`TextInput`] or [`SecureInput`] and ticks.
+    pub fn submit_text(&self) -> bool {
+        let mut submit = None;
+        self.root_view.visit_visible(&mut |view| {
+            if submit.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if matches!(node.kind, MockKind::TextInput | MockKind::SecureInput) && node.enabled {
+                submit = node.on_submit.clone();
+            }
+        });
+        if let Some(cb) = submit {
+            cb();
+            self.tick();
+            true
+        } else {
+            false
+        }
     }
 
     pub fn dispose(self) {
@@ -2130,6 +2400,73 @@ mod tests {
         assert!(!harness.request_window_close());
         close_allowed.set(true);
         assert!(harness.request_window_close());
+    }
+
+    #[test]
+    fn sheet_options_and_single_dismiss_update() {
+        let transitions = Rc::new(RefCell::new(Vec::<bool>::new()));
+        let transitions_effect = transitions.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let open = ctx.create_signal(false);
+            {
+                let open = open.clone();
+                let transitions = transitions_effect.clone();
+                ctx.create_effect(move |_, _| {
+                    transitions.borrow_mut().push(open.read());
+                });
+            }
+            let open_btn = open.clone();
+            let open_close = open.clone();
+            let body = MockFlex::new(FlexProps::default().into_signal())
+                .with_child(move |_| {
+                    MockButton::new("Open", move || open_btn.update_if_changes(true))
+                })
+                .with_child(move |_| {
+                    Sheet::<MockPlatform>::new(open.clone(), move |_| {
+                        let close = open_close.clone();
+                        MockFlex::new(FlexProps::default().into_signal())
+                            .with_child(|_| MockLabel::new("Picker"))
+                            .with_child(move |_| {
+                                MockButton::new("Close", move || close.update_if_changes(false))
+                            })
+                    })
+                    .peek_height(280.0)
+                    .start_expanded(false)
+                    .draggable(true)
+                });
+            ctx.child(MockWindow::new("Sheet test", body, 400.0, 640.0));
+        });
+
+        assert_eq!(*transitions.borrow(), vec![false]);
+        assert!(harness.sheet_options().is_none());
+
+        assert!(harness.tap_button("Open"));
+        assert_eq!(*transitions.borrow(), vec![false, true]);
+        let opts = harness.sheet_options().expect("sheet should be open");
+        assert_eq!(opts.peek_height, Some(280.0));
+        assert!(!opts.should_start_expanded());
+        assert!(opts.draggable);
+
+        // Native dismissal updates `open` exactly once.
+        assert!(harness.dismiss_sheet());
+        assert_eq!(*transitions.borrow(), vec![false, true, false]);
+        assert!(!harness.dismiss_sheet());
+        assert_eq!(*transitions.borrow(), vec![false, true, false]);
+
+        // Re-opening and closing explicitly also produces a single false transition.
+        assert!(harness.tap_button("Open"));
+        assert!(harness.tap_button("Close"));
+        assert_eq!(*transitions.borrow(), vec![false, true, false, true, false]);
+
+        // Non-draggable sheets always start expanded even when a peek height is set
+        // so content below the peek height stays reachable.
+        let non_draggable = crate::widgets::SheetOptions {
+            peek_height: Some(120.0),
+            start_expanded: Some(false),
+            draggable: false,
+        };
+        assert!(non_draggable.should_start_expanded());
     }
 
     #[test]
@@ -2666,5 +3003,462 @@ mod tests {
                 color: Color::Accent,
             }
         );
+    }
+
+    #[test]
+    fn navigation_drawer_isolates_content_and_prioritizes_back_over_nav_stack() {
+        use crate::widgets::{NavRouteOptions, NavStack};
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Route {
+            Inbox,
+            Reader,
+        }
+
+        let nav_handle: Rc<RefCell<Option<NavStack<Route>>>> = Rc::new(RefCell::new(None));
+        let drawer_open: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let active_folder: Rc<RefCell<Option<StoredSignal<&'static str>>>> =
+            Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let nav_handle = nav_handle.clone();
+            let drawer_open = drawer_open.clone();
+            let active_folder = active_folder.clone();
+            move |ctx| {
+                let nav = NavStack::new(ctx, Route::Inbox);
+                let open = ctx.create_signal(false);
+                let folder = ctx.create_signal("Inbox");
+                *nav_handle.borrow_mut() = Some(nav.clone());
+                *drawer_open.borrow_mut() = Some(open.clone());
+                *active_folder.borrow_mut() = Some(folder.clone());
+
+                let open_for_drawer = open.clone();
+                let folder_for_drawer = folder.clone();
+                let open_for_bar = open.clone();
+                let nav_for_body = nav.clone();
+
+                ctx.child(
+                    NavigationDrawer::<MockPlatform>::new(
+                        open,
+                        move |_| {
+                            let folder_inbox = folder_for_drawer.clone();
+                            let folder_archive = folder_for_drawer.clone();
+                            let close_archive = open_for_drawer.clone();
+                            MockFlex::new(crate::widgets::FlexProps::default().into_signal())
+                                .with_child(move |_| {
+                                    let active = folder_inbox.clone();
+                                    MockPressable::new(|_| MockLabel::new("Inbox"), || {})
+                                        .selected(move || active.read() == "Inbox")
+                                })
+                                .with_child(move |_| {
+                                    let active = folder_archive.clone();
+                                    let choose = folder_archive.clone();
+                                    MockPressable::new(
+                                        |_| MockLabel::new("Archive"),
+                                        move || {
+                                            choose.update("Archive");
+                                            close_archive.update_if_changes(false);
+                                        },
+                                    )
+                                    .selected(move || active.read() == "Archive")
+                                })
+                        },
+                        move |_| {
+                            NavigationStack::<MockPlatform, Route>::new(
+                                nav_for_body.clone(),
+                                |route| match *route {
+                                    Route::Inbox => Box::new(MockLabel::new("Inbox list")),
+                                    Route::Reader => Box::new(MockLabel::new("Message reader")),
+                                },
+                            )
+                            .route_options(move |route| match route {
+                                Route::Inbox => NavRouteOptions::new("Inbox").leading(
+                                    NavBarAction::new("Folders", {
+                                        let open = open_for_bar.clone();
+                                        move || open.update_if_changes(true)
+                                    }),
+                                ),
+                                Route::Reader => NavRouteOptions::new("Message"),
+                            })
+                        },
+                    )
+                    .drawer_width(280.0),
+                );
+            }
+        });
+
+        assert!(!harness.is_drawer_open());
+        assert_eq!(harness.drawer_width(), Some(280.0));
+        assert!(harness.has_label("Inbox list"));
+        assert!(!harness.has_label("Archive"));
+
+        // Open drawer from toolbar button -> isolates background content and exposes selected folder.
+        assert!(harness.tap_button("Folders"));
+        assert!(harness.is_drawer_open());
+        assert!(harness.has_label("Archive"));
+        assert!(!harness.has_label("Inbox list"));
+
+        // Selecting a folder updates app state and closes the drawer.
+        assert!(harness.tap_pressable("Archive"));
+        assert!(!harness.is_drawer_open());
+        assert_eq!(active_folder.borrow().as_ref().unwrap().read(), "Archive");
+        assert!(harness.has_label("Inbox list"));
+
+        // Push Reader route, open drawer, then press Back -> closes drawer BEFORE popping Reader.
+        nav_handle.borrow().as_ref().unwrap().push(Route::Reader);
+        harness.tick();
+        assert!(harness.has_label("Message reader"));
+
+        drawer_open.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.is_drawer_open());
+
+        assert!(harness.press_back());
+        assert!(!harness.is_drawer_open());
+        assert!(harness.has_label("Message reader"));
+
+        // Pressing Back again now pops Reader back to Inbox.
+        assert!(harness.press_back());
+        assert!(harness.has_label("Inbox list"));
+    }
+
+    #[test]
+    fn navigation_drawer_prioritizes_back_over_later_mounted_nested_stack() {
+        use crate::widgets::{NavRouteOptions, NavStack};
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum OuterRoute {
+            Root,
+            NestedHost,
+        }
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum InnerRoute {
+            Start,
+            Detail,
+        }
+
+        let outer_nav_slot: Rc<RefCell<Option<NavStack<OuterRoute>>>> = Rc::new(RefCell::new(None));
+        let inner_nav_slot: Rc<RefCell<Option<NavStack<InnerRoute>>>> = Rc::new(RefCell::new(None));
+        let drawer_open_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let outer_nav_slot = outer_nav_slot.clone();
+            let inner_nav_slot = inner_nav_slot.clone();
+            let drawer_open_slot = drawer_open_slot.clone();
+            move |ctx| {
+                let outer_nav = NavStack::new(ctx, OuterRoute::Root);
+                let open = ctx.create_signal(false);
+                *outer_nav_slot.borrow_mut() = Some(outer_nav.clone());
+                *drawer_open_slot.borrow_mut() = Some(open.clone());
+
+                let inner_nav_slot = inner_nav_slot.clone();
+                ctx.child(NavigationDrawer::<MockPlatform>::new(
+                    open,
+                    |_| MockLabel::new("Drawer pane"),
+                    move |_| {
+                        NavigationStack::<MockPlatform, OuterRoute>::new(
+                            outer_nav.clone(),
+                            move |route| match *route {
+                                OuterRoute::Root => Box::new(MockLabel::new("Outer root")),
+                                OuterRoute::NestedHost => {
+                                    let inner_nav_slot = inner_nav_slot.clone();
+                                    Box::new(move |ctx: &mut SetupContext| {
+                                        let inner_nav = NavStack::new(ctx, InnerRoute::Start);
+                                        *inner_nav_slot.borrow_mut() = Some(inner_nav.clone());
+                                        ctx.child(
+                                            NavigationStack::<MockPlatform, InnerRoute>::new(
+                                                inner_nav,
+                                                |r| match *r {
+                                                    InnerRoute::Start => {
+                                                        Box::new(MockLabel::new("Inner start"))
+                                                    }
+                                                    InnerRoute::Detail => {
+                                                        Box::new(MockLabel::new("Inner detail"))
+                                                    }
+                                                },
+                                            )
+                                            .route_options(|r| match r {
+                                                InnerRoute::Start => NavRouteOptions::new("Start"),
+                                                InnerRoute::Detail => {
+                                                    NavRouteOptions::new("Detail")
+                                                }
+                                            }),
+                                        );
+                                    })
+                                }
+                            },
+                        )
+                    },
+                ));
+            }
+        });
+
+        // Push a route that dynamically mounts a nested NavigationStack AFTER the drawer.
+        outer_nav_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .push(OuterRoute::NestedHost);
+        harness.tick();
+        inner_nav_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .push(InnerRoute::Detail);
+        harness.tick();
+        assert!(harness.has_label("Inner detail"));
+
+        // Open drawer while the late-mounted inner stack can pop.
+        drawer_open_slot.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.is_drawer_open());
+
+        // Back must close the drawer first without popping the inner stack.
+        assert!(harness.press_back());
+        assert!(!harness.is_drawer_open());
+        assert!(harness.has_label("Inner detail"));
+
+        // Next Back pops the inner stack.
+        assert!(harness.press_back());
+        assert!(harness.has_label("Inner start"));
+    }
+
+    #[test]
+    fn shortcuts_respect_text_focus_and_lifo_cleanup() {
+        use crate::widgets::{Key, register_shortcut};
+        let search_focus_slot = Rc::new(RefCell::new(None::<FocusHandle>));
+        let search_focus_init = search_focus_slot.clone();
+        let show_overlay_slot = Rc::new(RefCell::new(None::<StoredSignal<bool>>));
+        let show_overlay_init = show_overlay_slot.clone();
+        let events = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let events_outer = events.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let editor = TextEditor::new(ctx, "");
+            let focus = FocusHandle::new(ctx);
+            *search_focus_init.borrow_mut() = Some(focus.clone());
+            let show_overlay = ctx.create_signal(false);
+            *show_overlay_init.borrow_mut() = Some(show_overlay.clone());
+
+            let focus_for_k = focus.clone();
+            let ev_k = events_outer.clone();
+            register_shortcut(ctx, KeyShortcut::primary(Key::Char('k')), move || {
+                ev_k.borrow_mut().push("primary+k");
+                focus_for_k.request_focus();
+                true
+            });
+
+            let focus_for_slash = focus.clone();
+            let ev_slash = events_outer.clone();
+            register_shortcut(ctx, KeyShortcut::plain(Key::Char('/')), move || {
+                ev_slash.borrow_mut().push("slash");
+                focus_for_slash.request_focus();
+                true
+            });
+
+            let focus_for_esc = focus.clone();
+            let ev_esc = events_outer.clone();
+            register_shortcut(ctx, KeyShortcut::plain(Key::Escape), move || {
+                if focus_for_esc.is_focused().read() {
+                    ev_esc.borrow_mut().push("outer-esc");
+                    focus_for_esc.blur();
+                    true
+                } else {
+                    false
+                }
+            });
+
+            let ev_submit = events_outer.clone();
+            let focus_submit = focus.clone();
+            ctx.child(
+                col()
+                    .with_child(move |_| {
+                        MockTextInput::new(editor)
+                            .single_line(true)
+                            .focus(focus)
+                            .return_key(ReturnKey::Search, move || {
+                                ev_submit.borrow_mut().push("submit");
+                                focus_submit.blur();
+                            })
+                    })
+                    .with_child(move |_| {
+                        let ev_overlay = events_outer.clone();
+                        let show_for_close = show_overlay.clone();
+                        reactive_core::Show::new(
+                            move || show_overlay.read(),
+                            move || {
+                                let ev = ev_overlay.clone();
+                                let close = show_for_close.clone();
+                                Box::new(move |ctx: &mut SetupContext| {
+                                    register_shortcut(
+                                        ctx,
+                                        KeyShortcut::plain(Key::Escape),
+                                        move || {
+                                            ev.borrow_mut().push("overlay-esc");
+                                            close.update(false);
+                                            true
+                                        },
+                                    );
+                                    ctx.child(MockLabel::new("Overlay"));
+                                })
+                            },
+                            || Box::new(()),
+                        )
+                    }),
+            );
+        });
+
+        let focus = search_focus_slot.borrow().clone().unwrap();
+        assert!(!focus.is_focused().read());
+
+        // Bare '/' works when text input is not focused and focuses it.
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Char('/'))));
+        assert!(focus.is_focused().read());
+        assert_eq!(*events.borrow(), vec!["slash"]);
+
+        // Bare '/' is ignored while text input is focused, whereas Primary+K still fires.
+        events.borrow_mut().clear();
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Char('/'))));
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert_eq!(*events.borrow(), vec!["primary+k"]);
+
+        // Overlay Escape takes LIFO priority over outer Escape, and cleans up on unmount.
+        events.borrow_mut().clear();
+        show_overlay_slot.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert_eq!(*events.borrow(), vec!["overlay-esc"]);
+        assert!(focus.is_focused().read());
+
+        // Now that overlay unmounted, Escape reaches outer handler and blurs search.
+        events.borrow_mut().clear();
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert_eq!(*events.borrow(), vec!["outer-esc"]);
+        assert!(!focus.is_focused().read());
+
+        // ReturnKey::Search submit triggers callback and blurs.
+        events.borrow_mut().clear();
+        focus.request_focus();
+        harness.tick();
+        assert!(focus.is_focused().read());
+        assert!(harness.submit_text());
+        assert_eq!(*events.borrow(), vec!["submit"]);
+        assert!(!focus.is_focused().read());
+    }
+
+    #[test]
+    fn shortcuts_skip_inactive_tabs_and_covered_navigation_pages() {
+        use crate::widgets::{Key, register_shortcut};
+
+        #[derive(Clone, Copy)]
+        enum Page {
+            Root,
+            Detail,
+        }
+
+        let selected_slot = Rc::new(RefCell::new(None::<StoredSignal<usize>>));
+        let selected_init = selected_slot.clone();
+        let nav_slot = Rc::new(RefCell::new(None::<NavStack<Page>>));
+        let nav_init = nav_slot.clone();
+        let hits = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let hits_setup = hits.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let selected = ctx.create_signal(0usize);
+            *selected_init.borrow_mut() = Some(selected.clone());
+            let nav = NavStack::new(ctx, Page::Root);
+            *nav_init.borrow_mut() = Some(nav.clone());
+
+            let hits_a = hits_setup.clone();
+            let hits_b = hits_setup.clone();
+            let nav_a = nav.clone();
+            ctx.child(
+                TabView::<MockPlatform>::new(selected)
+                    .tab("Tab A", move |ctx: &mut SetupContext| {
+                        let hits_root = hits_a.clone();
+                        let hits_detail = hits_a.clone();
+                        ctx.child(NavigationStack::<MockPlatform, _>::new(
+                            nav_a,
+                            move |route| match *route {
+                                Page::Root => {
+                                    let h = hits_root.clone();
+                                    let h_esc = hits_root.clone();
+                                    Box::new(move |ctx: &mut SetupContext| {
+                                        register_shortcut(
+                                            ctx,
+                                            KeyShortcut::primary(Key::Char('k')),
+                                            move || {
+                                                h.borrow_mut().push("tab-a-root-k");
+                                                true
+                                            },
+                                        );
+                                        register_shortcut(
+                                            ctx,
+                                            KeyShortcut::plain(Key::Escape),
+                                            move || {
+                                                h_esc.borrow_mut().push("tab-a-root-esc");
+                                                true
+                                            },
+                                        );
+                                        ctx.child(MockLabel::new("Root"));
+                                    })
+                                }
+                                Page::Detail => {
+                                    let h = hits_detail.clone();
+                                    Box::new(move |ctx: &mut SetupContext| {
+                                        register_shortcut(
+                                            ctx,
+                                            KeyShortcut::plain(Key::Escape),
+                                            move || {
+                                                h.borrow_mut().push("tab-a-detail-esc-declined");
+                                                false
+                                            },
+                                        );
+                                        ctx.child(MockLabel::new("Detail"));
+                                    })
+                                }
+                            },
+                        ));
+                    })
+                    .tab("Tab B", move |ctx: &mut SetupContext| {
+                        let h = hits_b.clone();
+                        register_shortcut(ctx, KeyShortcut::primary(Key::Char('k')), move || {
+                            h.borrow_mut().push("tab-b-k");
+                            true
+                        });
+                        ctx.child(MockLabel::new("Tab B"));
+                    }),
+            );
+        });
+
+        // Tab A (index 0) is selected: Tab B's later-registered Primary+K must NOT run.
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert_eq!(*hits.borrow(), vec!["tab-a-root-k"]);
+
+        // Push Detail on Tab A: Detail declines Escape, and covered Root must NOT handle it.
+        hits.borrow_mut().clear();
+        nav_slot.borrow().as_ref().unwrap().push(Page::Detail);
+        harness.tick();
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert_eq!(*hits.borrow(), vec!["tab-a-detail-esc-declined"]);
+        assert!(!harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+
+        // Switch to Tab B (index 1): Tab B's Primary+K runs, Tab A stays inactive.
+        hits.borrow_mut().clear();
+        selected_slot.borrow().as_ref().unwrap().update(1usize);
+        harness.tick();
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert_eq!(*hits.borrow(), vec!["tab-b-k"]);
+        assert!(!harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+
+        // Switch back to Tab A and pop Detail: Root's shortcuts become active again.
+        hits.borrow_mut().clear();
+        selected_slot.borrow().as_ref().unwrap().update(0usize);
+        nav_slot.borrow().as_ref().unwrap().pop();
+        harness.tick();
+        assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
+        assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
+        assert_eq!(*hits.borrow(), vec!["tab-a-root-k", "tab-a-root-esc"]);
     }
 }

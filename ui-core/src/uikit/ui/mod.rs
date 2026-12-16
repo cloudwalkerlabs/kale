@@ -9,6 +9,7 @@ pub mod button;
 pub mod canvas;
 mod controller_host;
 pub mod divider;
+mod drawer;
 pub mod flex;
 pub mod image;
 pub mod label;

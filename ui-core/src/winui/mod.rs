@@ -2,6 +2,7 @@ mod accessibility;
 mod button;
 mod canvas;
 mod divider;
+mod drawer;
 mod flex;
 mod image;
 mod label;

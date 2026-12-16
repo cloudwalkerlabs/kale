@@ -1,6 +1,6 @@
 # Navigation, Modals and Multi-Screen Flows
 
-Status: research, captured 2026-12-06. Not built yet; see the [roadmap](./roadmap.md).
+Status: **Implemented** across AppKit, UIKit, Android Views, GTK 4, WinUI 3, and `MockPlatform`. See the [navigation manual](./manual/04-navigation/navigation-and-tabs.md) and [modals manual](./manual/04-navigation/modals-and-menus.md) for usage and adaptive recipes.
 
 ## Problem
 
@@ -62,16 +62,21 @@ Each tab owns a persistent child `ComponentScope` created lazily on first visit 
 
 On AppKit and GTK, `Window` is already a `Component`: mounting a `Window` inside a `Show` (or `ForEach` over open documents) can open and close native windows reactively, provided `Window` exposes an `on_close_request: impl Fn() -> bool` hook so the app can intercept unsaved changes or update its signal when the user clicks the close button.
 
-## Per-platform mapping
+## Shipped Five-Backend Control Matrix
 
-| Feature | AppKit | UIKit | Android | GTK4 |
-|---|---|---|---|---|
-| **Back handling** | Escape / window toolbar back button | `UINavigationController` swipe-back & back bar item | `OnBackInvokedCallback` (API 33+) / `OnBackPressedDispatcher` via `ReactiveActivity` | Escape / `GtkHeaderBar` back button |
-| **NavigationStack** | `NSView` container or `NSPageController` + optional `NSToolbar` | `UINavigationController` with one `UIViewController` per route; delegate intercepts interactive pop | Custom `ReactiveLayout` stack (or `Fragment`-less View stack in `FrameLayout`) + transition animation + back callback | `GtkStack` (with slide transitions) + optional `GtkHeaderBar` |
-| **TabView** | `NSTabView` / `NSSegmentedControl` toolbar | `UITabBarController` | `LinearLayout` + bottom tab bar (or Material `BottomNavigationView` / custom bar) + View container | `GtkStack` + `GtkStackSwitcher` (or `GtkNotebook`) |
-| **Sheet / Modal** | `NSWindow.beginSheet:` (window-modal sheet) | `UIViewController.presentViewController:` with `UISheetPresentationController` (detents) | `Dialog` / `BottomSheetDialog` (or full-screen `Dialog` hosting a `FrameLayout`) | Modal `GtkWindow` (`set_transient_for`, `set_modal(true)`) |
-| **Alert** | `NSAlert` (`beginSheetModalForWindow:`) | `UIAlertController` (`.alert` / `.actionSheet`) | `AlertDialog.Builder` | `gtk4::AlertDialog` (GTK 4.10+) |
-| **Context menu** | `NSMenu` | `UIContextMenuInteraction` / `UIMenu` | `PopupMenu` | `GtkPopoverMenu` |
+This table records what each backend **actually ships today** (no unbuilt claims):
+
+| Control / Capability | AppKit (macOS) | UIKit (iOS) | Android Views | GTK 4 (Linux) | WinUI 3 (Windows) |
+| --- | --- | --- | --- | --- | --- |
+| **Back / Escape handling** | Header Back button on pushed routes; Escape closes `NavigationDrawer` and modal `Sheet` | `UINavigationController` swipe-back & back bar item | Scoped `OnBackPressedCallback` stack via `ReactiveActivity` (`NavigationDrawer` closes before `NavigationStack` pops; dialogs/sheets consume Back directly) | `gtk4::HeaderBar` Back button; Escape closes `NavigationDrawer` and modal `Sheet` | Header Back button; Escape / light-dismiss closes `SplitView` drawer and `ContentDialog` |
+| **`NavigationStack` & `NavBarAction`** | 44pt native header bar (`NSButton` leading/trailing actions with template-tinted vectors, centered title, Back button) + hosted route views | `UINavigationController` + `UINavigationItem` (`leftBarButtonItems` / `rightBarButtonItems`, interactive swipe-back) | Custom `NavBarLayout` header (`ImageButton`/`Button` 48dp touch targets, overflow `PopupMenu`, Back button) + `FrameLayout` route host | `gtk4::HeaderBar` (`pack_start` / `pack_end` flat `gtk4::Button`s, `go-previous-symbolic` Back) + `gtk4::Stack` | Fluent 2 `Grid` header bar (`SubtleButtonStyle` buttons, SVG vector icons, Back button) + hosted route views |
+| **`TabView`** | `NSTabView` | `UITabBarController` | `ReactiveTabView` (custom bottom tab bar + `FrameLayout`) | `gtk4::Stack` + `gtk4::StackSwitcher` | `NavigationView` (`PaneDisplayMode::Top`) |
+| **`NavigationDrawer`** | `ReactiveDrawerView` leading-edge overlay + dimmed scrim + RTL mirroring + Escape dismissal + `firstResponder` restoration | `ReactiveDrawerView` leading-edge overlay + dimmed scrim + RTL mirroring + swipe-to-close + VoiceOver `accessibilityViewIsModal`, `accessibilityPerformEscape`, & opener focus restoration | `ReactiveDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout`, `GravityCompat.START` RTL mirroring, edge-swipe, focus containment, TalkBack isolation, modal Back priority ahead of `NavigationStack`, focus restoration) | `gtk4::Overlay` with fixed-width translated pane (`get-child-position` narrow-host clamp & RTL mirroring) + scrim + Escape + focus isolation/restoration | Leading-edge `Grid` overlay (`Border` drawer pane + scrim `Button`, `FlowDirection` RTL mirroring, Escape `PreviewKeyDown` dismissal, narrow-host clamp, keyboard & incremental UIA subtree isolation) |
+| **`Sheet`** | Window-modal `NSWindow.beginSheet:` | `UIViewController.presentViewController:` with `UISheetPresentationController` | Material 3 `BottomSheetDialog` via `MaterialBottomSheetHost` (when Material is on classpath, honoring `SheetOptions` detents/drag) with platform `Dialog` fallback; `ReactiveSheetContainer` viewport + IME sizing | Modal `gtk4::Window` (`set_transient_for`, `set_modal(true)`) | `ContentDialog` with `SheetPanel` viewport-capped sizing |
+| **`Alert`** | `NSAlert` (`beginSheetModalForWindow:`) | `UIAlertController` (`.alert`) | `AlertDialog.Builder` (scrollable button list for >3 actions) | `gtk4::AlertDialog` (GTK 4.10+) | `ContentDialog` (primary/secondary/close buttons + overflow button list) |
+| **`ContextMenu`** | `NSMenu` | `UIContextMenuInteraction` / `UIMenu` | `PopupMenu` | `gtk4::PopoverMenu` | `MenuFlyout` |
+
+> **Adaptive sidebars & split views:** Persistent desktop/tablet sidebars (Apple `NSSplitViewController`/`UISplitViewController`, GTK `AdwOverlaySplitView`/`gtk4::Paned`, WinUI `NavigationView`) diverge in platform chrome. Drive both compact (`NavigationDrawer` + `NavigationStack`) and wide (persistent sidebar + list + detail) layouts from shared app signals above a `CONTENT_BOUNDS` breakpoint, or embed a native split host using the [adaptive recipes](./manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes).
 
 ## Integration into this repo
 

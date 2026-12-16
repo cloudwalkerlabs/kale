@@ -214,23 +214,44 @@ before adding new structural hosts.
 
 **Wave 4 — Native drawer, Android Material bottom sheet, and adaptive recipes**
 
-- [ ] **Android Material `BottomSheetDialog` host and sizing contract.** Fix
-  Android sheet viewport measurement so flex-growing scrollable sheets work
-  without fixed heights, provide a supported Material `BottomSheetDialog`
-  integration with expansion/dismissal/focus restoration, and document Material
-  dependency and theme setup.
-- [ ] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Add
-  Android leading-edge drawer integration (RTL, focus containment, background
-  isolation, Back priority) and document Apple sidebar/split-view, GTK, and
-  WinUI `NavigationView` recipes alongside an accurate backend control matrix
-  in [navigation-and-modals.md](./navigation-and-modals.md).
+- [x] **Android Material `BottomSheetDialog` host and sizing contract.** Added
+  `ReactiveSheetContainer` (viewport-capped natural sizing for flex-growing
+  scrollable sheets + `WindowInsetsCompat.Type.ime()` avoidance), switched
+  Android vertical `ScrollView` to `NestedScrollView` for nested sheet drag,
+  added `MaterialBottomSheetHost` (`BottomSheetDialog` when Material is on the
+  classpath with platform `Dialog` fallback, focus restoration, and single
+  dismissal updates), exposed `SheetOptions` (`peek_height`, `start_expanded`,
+  `draggable`), matched collapsed-`ScrollViewer` sizing in WinUI `SheetPanel`,
+  removed the fixed-height workarounds in `demos/jmap-client`, and documented
+  Material setup in [native-project-upgrades.md](./native-project-upgrades.md#material-components-and-bottom-sheets).
+- [x] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Added
+  `NavigationDrawer` (`DrawerPlatform`) across all five backends and
+  `MockPlatform`: Android `ReactiveDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout`
+  with `GravityCompat.START` RTL mirroring, focus containment, TalkBack isolation,
+  Back priority ahead of `NavigationStack`, and focus restoration), WinUI 3
+  leading-edge `Grid` overlay drawer, GTK 4 `Overlay` translated drawer, and AppKit/UIKit leading-edge
+  drawer hosts; adopted `NavigationDrawer` in `demos/jmap-client`; and published
+  the five-backend control matrix in [navigation-and-modals.md](./navigation-and-modals.md#shipped-five-backend-control-matrix)
+  plus Apple/GTK/WinUI/Android adaptive sidebar & split-view recipes in
+  [navigation-and-tabs.md](./manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes).
 
 **Wave 5 — Next mail-workflow probes (prototype in demo before standardizing)**
 
-- [ ] Prototype native search chrome and desktop shortcuts, keyed multi-selection
-  and undo/status banners, compose/IME/draft recovery, isolated HTML reader and
-  OS attachment handling, OS secret storage and offline recovery, and background
-  sync + notification deep-linking.
+- [x] **Search chrome and desktop shortcuts.** Added window-scoped keyboard
+  shortcuts (`Key`, `KeyModifiers`, `KeyShortcut`, `ShortcutRegistry`,
+  `register_shortcut`, and `TestHarness::press_shortcut`) with native dispatch
+  on AppKit, GTK 4, and WinUI 3 (LIFO scoping, automatic cleanup, layout-aware
+  character resolution, and text-input focus guarding; UIKit and Android provide
+  the registry context without hardware-keyboard dispatch yet), and prototyped
+  JMAP Mail search chrome (compact `NavigationStack` Search action + expandable
+  bar with `FocusHandle`, `ReturnKey::Search`, Clear/Cancel, and filter chips;
+  wide `⌘K`/`Ctrl+K` hint badge gated on `KeyShortcut::has_native_dispatch()`;
+  `Primary+K`/`Primary+F`/`/`/`Escape` scoped to visible messages + `Primary+R`
+  refresh; query, filter, and scroll retention across reader Back navigation).
+- [ ] Prototype keyed multi-selection and undo/status banners,
+  compose/IME/draft recovery, isolated HTML reader and OS attachment handling,
+  OS secret storage and offline recovery, and background sync + notification
+  deep-linking.
 
 ## Phase 5: Distribution
 

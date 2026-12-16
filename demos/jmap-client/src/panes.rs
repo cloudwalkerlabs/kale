@@ -268,14 +268,30 @@ pub fn folders(app: App, modifier: Modifier) -> Flex {
 }
 
 pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
-    column(8)
+    column(14)
         .surface_style(paint(NAVY, 0.).into_signal())
-        // Android measures the native sheet at wrap content.
-        .modifier(
-            Modifier::new()
-                .height(390_usize)
-                .paddings(EdgeInsets::all(14)),
-        )
+        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(20, 14)))
+        .with_child(|_| brand())
+        .with_child({
+            let sample = app.mail.is_sample.clone();
+            move |_| {
+                icon_row(7)
+                    .with_child(|_| {
+                        column(0)
+                            .modifier(Modifier::new().sized(8_usize, 8_usize))
+                            .surface_style(paint(MINT, 4.).into_signal())
+                    })
+                    .with_child(move |_| {
+                        Label::new(if sample.read() {
+                            "Sample mailbox"
+                        } else {
+                            "Connected account"
+                        })
+                        .font_size(13.)
+                        .color(FOG.into_signal())
+                    })
+            }
+        })
         .with_child({
             let close = open.clone();
             move |layout| {
@@ -486,7 +502,15 @@ pub fn messages(
     pane
         .with_child({
             let search = mail.search.clone();
-            move |_| filter::controls(search, compact)
+            move |_| {
+                let visible = search.clone();
+                let panel_search = search.clone();
+                Show::new(
+                    move || !compact || visible.is_open(),
+                    move || Box::new(filter::controls(panel_search.clone(), compact)),
+                    || Box::new(()),
+                )
+            }
         })
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
         .with_child({
