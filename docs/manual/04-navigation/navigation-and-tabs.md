@@ -187,7 +187,7 @@ ctx.child(
 );
 ```
 
-- **Back & dismissal priority:** On Android (`DrawerLayout` via `ReactiveDrawerLayout`), an open `NavigationDrawer` registers its scoped back handler above any nested `NavigationStack`, so pressing Back closes the drawer before popping a pushed detail route. Scrim taps, swipe gestures (Android edge-swipe / UIKit swipe-to-close), and Escape (AppKit, GTK 4, WinUI 3 `SplitView`) write `false` back to `open` once.
+- **Back & dismissal priority:** On Android (`DrawerLayout` via `ReactiveDrawerLayout`), an open `NavigationDrawer` registers its scoped back handler above any nested `NavigationStack`, so pressing Back closes the drawer before popping a pushed detail route. Scrim taps, swipe gestures (Android edge-swipe / UIKit swipe-to-close), and Escape (AppKit, GTK 4, WinUI 3) write `false` back to `open` once.
 - **RTL & accessibility:** All five backends mirror the drawer to the trailing edge under `LayoutDirection::Rtl`, isolate background content from pointer/focus/assistive-technology traversal while open, and restore focus to the trigger when dismissed.
 - **State preservation:** Both `drawer` and `content` subtrees stay mounted for the lifetime of the `NavigationDrawer` so edge-swipe gestures and drawer scroll position work seamlessly.
 
@@ -232,8 +232,8 @@ When an app wants platform-specific split chrome (collapsible desktop sidebars, 
   Create the native split view controller in your scene/window host and mount each column's Reactive subtree with `HostedView` (or `ui_core::uikit::mount_view` / `ui_core::appkit::mount_view`), passing the same `App` context signal (`provide_context` at root). Selection in the sidebar column updates the shared `folder` signal, and the detail column's `Show` / `NavigationStack` reacts immediately without rebuilding the sidebar.
 - **GTK 4 (`gtk4::Paned` or `AdwOverlaySplitView`):**
   In a native GTK host (see [Native Views](../06-native/native-views.md)), place a `gtk4::Paned` (for a user-resizable desktop divider) or libadwaita's `AdwOverlaySplitView` (for automatic collapsed-to-overlay sidebar transitions) as the root widget, and attach Reactive's sidebar and detail `gtk4::Widget`s to `start_child` / `end_child` (or `sidebar` / `content`) driven by the same `folder` and `selected` signals.
-- **WinUI 3 (`NavigationView` or `SplitView`):**
-  For a Fluent 2 collapsible left pane with built-in compact/expanded adaptive display modes (`NavigationViewPaneDisplayMode::Auto`), host a `NavigationView` (via `reactive::platform::winui`) whose `MenuItems` bind to your shared folder signal and whose `Content` hosts the Reactive message list + reader subtree. For an overlay-only leading drawer, `NavigationDrawer` already uses `Microsoft.UI.Xaml.Controls.SplitView` directly.
+- **WinUI 3 (`NavigationView`):**
+  For a Fluent 2 collapsible left pane with built-in compact/expanded adaptive display modes (`NavigationViewPaneDisplayMode::Auto`), host a `NavigationView` (via `reactive::platform::winui`) whose `MenuItems` bind to your shared folder signal and whose `Content` hosts the Reactive message list + reader subtree. For an overlay-only leading drawer, `NavigationDrawer` provides a leading-edge `Grid` overlay with scrim and Escape dismissal.
 - **Android (`DrawerLayout` + persistent pane):**
   On phones (`CONTENT_BOUNDS.width < 960`), `NavigationDrawer` mounts a native `androidx.drawerlayout.widget.DrawerLayout` with edge-swipe, scrim, TalkBack isolation, and Back priority. On tablets and foldables (`width >= 960`), the `Show` branch swaps to a persistent leading navigation rail/pane beside the list and reader using the same shared signals.
 
