@@ -26,7 +26,7 @@ use windows::System::VirtualKey;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyExW,
+    GetKeyState, GetKeyboardLayout, GetKeyboardState, HKL, MAPVK_VK_TO_VSC_EX, MapVirtualKeyExW,
     ToUnicodeEx, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -325,11 +325,7 @@ fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
     }
 }
 
-fn resolve_layout_char(
-    vkey: u32,
-    key_state: &[u8; 256],
-    hkl: windows::Win32::UI::TextServices::HKL,
-) -> Option<char> {
+fn resolve_layout_char(vkey: u32, key_state: &[u8; 256], hkl: HKL) -> Option<char> {
     let scancode = unsafe { MapVirtualKeyExW(vkey, MAPVK_VK_TO_VSC_EX, Some(hkl)) };
     // Clear Ctrl/Alt bits in our copy so ToUnicodeEx translates the logical
     // character under the active keyboard layout (including shifted punctuation
