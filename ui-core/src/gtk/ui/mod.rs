@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 mod accessibility;
 pub mod button;
+pub mod canvas;
 pub mod divider;
 pub mod flex;
 // mod gtk_view;

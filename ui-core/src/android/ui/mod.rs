@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 mod accessibility;
 pub mod button;
+pub mod canvas;
 pub mod divider;
 pub mod flex;
 pub mod image;
@@ -96,4 +97,6 @@ java_view_types! {
     ProgressBarView,
     /// `io.cloudwalkerlabs.reactive.ReactiveLayout` driven by [`stack::Stack`]
     StackLayoutView,
+    /// `io.cloudwalkerlabs.reactive.ReactiveCanvasView` showing a [`canvas::Canvas`]
+    CanvasView,
 }

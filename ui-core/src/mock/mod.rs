@@ -3,20 +3,21 @@
 
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
-    Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Color, ColorScheme,
-    CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu, ContextMenuPlatform, Divider,
-    DividerOrientation, Edit, FocusHandle, FontWeight, HostedView, Image, ImageCodec,
-    LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems,
-    ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider,
-    NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationPlatform,
-    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey, ScrollDirection,
-    ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform,
-    TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
-    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
+    Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
+    ColorScheme, CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu,
+    ContextMenuPlatform, Divider, DividerOrientation, DrawCommand, DrawContext, Edit, FocusHandle,
+    FontWeight, HostedView, Image, ImageCodec, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection,
+    List, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, MenuItem,
+    Modifier, NativeAccessibility, NativeDivider, NativePressable, NativeView, NativeViewRegistry,
+    NavBarAction, NavigationPlatform, NavigationStack, Picker, Platform, Pressable,
+    ProgressIndicator, RecordingDrawContext, ReturnKey, ScrollDirection, ScrollView, SecureInput,
+    Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform, TabView, TextAlignment,
+    TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
+    bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
 };
 use reactive_core::{
-    BoxedComponent, Component, ComponentId, ContextKey, ReactiveScope, ReadStoredSignal,
-    SetupContext, Signal, StoredSignal,
+    BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
+    ReadStoredSignal, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;
 use std::error::Error;
@@ -33,6 +34,7 @@ pub enum MockKind {
     Stack,
     Label,
     Button,
+    Canvas,
     Pressable,
     Divider,
     Image,
@@ -78,7 +80,9 @@ pub struct MockNode {
     pub tint: Option<Color>,
     pub content_fit: Option<ContentFit>,
     pub layout_invalidations: usize,
+    pub canvas_invalidations: usize,
     pub children: Vec<(ComponentId, MockView)>,
+    canvas_draw: Option<Rc<dyn Fn(CanvasSize) -> Vec<DrawCommand>>>,
     on_press: Option<Rc<dyn Fn()>>,
     on_toggle: Option<Rc<dyn Fn(bool)>>,
     on_select: Option<Rc<dyn Fn(usize)>>,
@@ -119,7 +123,9 @@ impl MockNode {
             tint: None,
             content_fit: None,
             layout_invalidations: 0,
+            canvas_invalidations: 0,
             children: Vec::new(),
+            canvas_draw: None,
             on_press: None,
             on_toggle: None,
             on_select: None,
@@ -157,6 +163,13 @@ impl MockView {
 
     pub fn borrow_mut(&self) -> std::cell::RefMut<'_, MockNode> {
         self.0.borrow_mut()
+    }
+
+    /// Runs a [`MockKind::Canvas`] view's draw callback at `size` and returns
+    /// the recorded [`DrawCommand`]s.
+    pub fn draw_canvas(&self, size: CanvasSize) -> Vec<DrawCommand> {
+        let draw = self.0.borrow().canvas_draw.clone();
+        draw.map(|f| f(size)).unwrap_or_default()
     }
 
     fn insert_child(&self, scope: &ReactiveScope, id: ComponentId, child: MockView) {
@@ -239,6 +252,7 @@ impl Platform for MockPlatform {
     type NativeViewHandle = MockView;
     type ImageCodec = MockImageCodec;
     type Button = MockButton;
+    type Canvas = MockCanvas;
     type Pressable = MockPressable;
     type Divider = MockDivider;
     type Label = MockLabel;
@@ -536,6 +550,37 @@ impl Divider for MockDivider {
                 &VIEW_REGISTRY_KEY,
             ),
             orientation,
+        )
+    }
+}
+
+mock_view_type!(MockCanvas);
+
+impl Canvas for MockCanvas {
+    fn new(draw: impl Fn(&mut dyn DrawContext, CanvasSize) + 'static) -> Self {
+        let draw: Rc<dyn Fn(&mut dyn DrawContext, CanvasSize)> = Rc::new(draw);
+        Self(
+            NativeView::from_parts(
+                |_| MockView::new(MockKind::Canvas),
+                |v| v,
+                |_, _| {},
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            )
+            .bind_setup(move |view, ctx| {
+                let weak = Rc::downgrade(&view.0);
+                let tracker: Rc<FunctionTracker> = Rc::new(ctx.create_fn_tracking(move || {
+                    if let Some(node) = weak.upgrade() {
+                        node.borrow_mut().canvas_invalidations += 1;
+                    }
+                }));
+                let draw = draw.clone();
+                view.borrow_mut().canvas_draw = Some(Rc::new(move |size| {
+                    let mut recorder = RecordingDrawContext::new();
+                    tracker.run_tracking(|| draw(&mut recorder, size));
+                    recorder.into_commands()
+                }));
+            }),
         )
     }
 }
@@ -2563,5 +2608,63 @@ mod tests {
             .update("Updated after pop");
         harness.tick();
         assert_eq!(reader_title_reads.get(), reads_before_pop);
+    }
+
+    #[test]
+    fn canvas_tracks_signals_and_invalidates_on_change() {
+        use crate::widgets::{Point, Rect};
+
+        let progress_handle: Rc<RefCell<Option<StoredSignal<f32>>>> = Rc::new(RefCell::new(None));
+        let progress_out = progress_handle.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let progress = ctx.create_signal(0.25f32);
+            *progress_out.borrow_mut() = Some(progress.clone());
+            ctx.child(MockCanvas::new(move |dc, size| {
+                let p = progress.read();
+                dc.fill_rect(
+                    Rect::new(0.0, 0.0, size.width * p, size.height),
+                    Color::Accent,
+                );
+                dc.draw_line(
+                    Point::new(0.0, 0.0),
+                    Point::new(size.width, size.height),
+                    Color::Label,
+                    &crate::widgets::StrokeStyle::new(2.0),
+                );
+            }));
+        });
+
+        let mut canvas = None;
+        harness.root().visit_visible(&mut |v| {
+            if v.borrow().kind == MockKind::Canvas {
+                canvas = Some(v.clone());
+            }
+        });
+        let canvas = canvas.expect("canvas view");
+
+        let commands = canvas.draw_canvas(CanvasSize::new(200.0, 100.0));
+        assert_eq!(commands.len(), 2);
+        assert_eq!(
+            commands[0],
+            DrawCommand::FillRect {
+                rect: Rect::new(0.0, 0.0, 50.0, 100.0),
+                color: Color::Accent,
+            }
+        );
+        assert_eq!(canvas.borrow().canvas_invalidations, 0);
+
+        progress_handle.borrow().as_ref().unwrap().update(0.75f32);
+        harness.tick();
+        assert_eq!(canvas.borrow().canvas_invalidations, 1);
+
+        let commands = canvas.draw_canvas(CanvasSize::new(200.0, 100.0));
+        assert_eq!(
+            commands[0],
+            DrawCommand::FillRect {
+                rect: Rect::new(0.0, 0.0, 150.0, 100.0),
+                color: Color::Accent,
+            }
+        );
     }
 }

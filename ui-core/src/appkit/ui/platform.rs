@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::canvas::Canvas;
 use super::divider::Divider;
 use super::image_codec::AppKitImageCodec;
 use super::image_view::ImageView;
@@ -28,6 +29,7 @@ impl Platform for AppKit {
 
     type ImageCodec = AppKitImageCodec;
     type Button = Button;
+    type Canvas = Canvas;
     type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;

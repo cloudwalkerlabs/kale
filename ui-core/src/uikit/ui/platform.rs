@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::canvas::Canvas;
 use super::divider::Divider;
 use super::flex::Flex;
 use super::image::{Image, UIImageCodec};
@@ -27,6 +28,7 @@ impl Platform for UIKit {
 
     type ImageCodec = UIImageCodec;
     type Button = Button;
+    type Canvas = Canvas;
     type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;

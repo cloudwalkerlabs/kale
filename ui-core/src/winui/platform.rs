@@ -1,5 +1,6 @@
 use super::NativeViewHandle;
 use super::button::Button;
+use super::canvas::Canvas;
 use super::divider::Divider;
 use super::flex::Flex;
 use super::image::{Image, WinImageCodec};
@@ -26,6 +27,7 @@ impl Platform for WinUI {
 
     type ImageCodec = WinImageCodec;
     type Button = Button;
+    type Canvas = Canvas;
     type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;

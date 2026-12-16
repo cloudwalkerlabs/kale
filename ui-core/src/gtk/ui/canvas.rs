@@ -1,0 +1,369 @@
+//! GTK 4 [`Canvas`](crate::widgets::Canvas) backed by `gtk4::DrawingArea`
+//! drawing into Cairo (`gtk4::cairo::Context`).
+
+use crate::widgets::{
+    self, COLOR_SCHEME, CanvasSize, Color, ColorScheme, DrawContext, LineCap, LineJoin, Modifier,
+    NativeView, Path, PathSegment, Point, Rect, StrokeStyle, WithModifier,
+};
+use gtk4::cairo;
+use gtk4::gdk;
+use gtk4::prelude::*;
+use reactive_core::{Component, SetupContext, Signal};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::rc::Rc;
+
+struct CairoDrawContext<'a> {
+    area: &'a gtk4::DrawingArea,
+    cr: &'a cairo::Context,
+    scheme: ColorScheme,
+}
+
+impl<'a> CairoDrawContext<'a> {
+    fn new(area: &'a gtk4::DrawingArea, cr: &'a cairo::Context, scheme: ColorScheme) -> Self {
+        Self { area, cr, scheme }
+    }
+
+    #[allow(deprecated)]
+    fn resolve_rgba(&self, color: Color) -> gdk::RGBA {
+        match color {
+            Color::Rgba { r, g, b, a } => gdk::RGBA::new(r, g, b, a),
+            Color::Label => match self.scheme {
+                ColorScheme::Dark => gdk::RGBA::new(0.95, 0.96, 0.98, 1.0),
+                ColorScheme::Light => gdk::RGBA::new(0.12, 0.14, 0.18, 1.0),
+            },
+            Color::SecondaryLabel => match self.scheme {
+                ColorScheme::Dark => gdk::RGBA::new(0.68, 0.72, 0.78, 1.0),
+                ColorScheme::Light => gdk::RGBA::new(0.40, 0.44, 0.50, 1.0),
+            },
+            Color::Background => match self.scheme {
+                ColorScheme::Dark => gdk::RGBA::new(0.11, 0.11, 0.12, 1.0),
+                ColorScheme::Light => gdk::RGBA::new(0.98, 0.98, 0.98, 1.0),
+            },
+            Color::SecondaryBackground => match self.scheme {
+                ColorScheme::Dark => gdk::RGBA::new(0.17, 0.17, 0.18, 1.0),
+                ColorScheme::Light => gdk::RGBA::new(0.93, 0.93, 0.94, 1.0),
+            },
+            Color::Accent | Color::Selection => self
+                .area
+                .style_context()
+                .lookup_color("theme_selected_bg_color")
+                .unwrap_or_else(|| gdk::RGBA::new(0.21, 0.52, 0.89, 1.0)),
+            Color::OnAccent | Color::OnSelection => self
+                .area
+                .style_context()
+                .lookup_color("theme_selected_fg_color")
+                .unwrap_or(gdk::RGBA::WHITE),
+            Color::InverseSurface => {
+                let mut fg = self
+                    .area
+                    .style_context()
+                    .lookup_color("theme_fg_color")
+                    .unwrap_or_else(|| self.resolve_rgba(Color::Label));
+                fg.set_alpha(1.0);
+                fg
+            }
+            Color::Destructive => gdk::RGBA::new(0.88, 0.11, 0.14, 1.0),
+            Color::Separator => match self.scheme {
+                ColorScheme::Dark => gdk::RGBA::new(1.0, 1.0, 1.0, 0.15),
+                ColorScheme::Light => gdk::RGBA::new(0.0, 0.0, 0.0, 0.15),
+            },
+        }
+    }
+
+    fn set_color(&self, color: Color) {
+        let rgba = self.resolve_rgba(color);
+        self.cr.set_source_rgba(
+            rgba.red() as f64,
+            rgba.green() as f64,
+            rgba.blue() as f64,
+            rgba.alpha() as f64,
+        );
+    }
+
+    fn apply_stroke(&self, color: Color, stroke: &StrokeStyle) {
+        self.set_color(color);
+        self.cr.set_line_width(stroke.width as f64);
+        self.cr.set_line_cap(match stroke.cap {
+            LineCap::Butt => cairo::LineCap::Butt,
+            LineCap::Round => cairo::LineCap::Round,
+            LineCap::Square => cairo::LineCap::Square,
+        });
+        self.cr.set_line_join(match stroke.join {
+            LineJoin::Miter => cairo::LineJoin::Miter,
+            LineJoin::Round => cairo::LineJoin::Round,
+            LineJoin::Bevel => cairo::LineJoin::Bevel,
+        });
+        self.cr.set_miter_limit(stroke.miter_limit as f64);
+        if stroke.dash.is_empty() {
+            self.cr.set_dash(&[], 0.0);
+        } else {
+            let dashes: Vec<f64> = stroke.dash.iter().map(|&v| v as f64).collect();
+            self.cr.set_dash(&dashes, stroke.dash_offset as f64);
+        }
+    }
+
+    fn append_path(&self, path: &Path) {
+        self.cr.new_path();
+        let mut current = Point::ZERO;
+        let mut subpath_start = Point::ZERO;
+        for segment in path.segments() {
+            match *segment {
+                PathSegment::MoveTo(p) => {
+                    self.cr.move_to(p.x as f64, p.y as f64);
+                    current = p;
+                    subpath_start = p;
+                }
+                PathSegment::LineTo(p) => {
+                    self.cr.line_to(p.x as f64, p.y as f64);
+                    current = p;
+                }
+                PathSegment::QuadTo { control, to } => {
+                    // Exact quadratic-to-cubic Bézier elevation.
+                    let c1x = current.x + (2.0 / 3.0) * (control.x - current.x);
+                    let c1y = current.y + (2.0 / 3.0) * (control.y - current.y);
+                    let c2x = to.x + (2.0 / 3.0) * (control.x - to.x);
+                    let c2y = to.y + (2.0 / 3.0) * (control.y - to.y);
+                    self.cr.curve_to(
+                        c1x as f64,
+                        c1y as f64,
+                        c2x as f64,
+                        c2y as f64,
+                        to.x as f64,
+                        to.y as f64,
+                    );
+                    current = to;
+                }
+                PathSegment::CubicTo { c1, c2, to } => {
+                    self.cr.curve_to(
+                        c1.x as f64,
+                        c1.y as f64,
+                        c2.x as f64,
+                        c2.y as f64,
+                        to.x as f64,
+                        to.y as f64,
+                    );
+                    current = to;
+                }
+                PathSegment::Close => {
+                    self.cr.close_path();
+                    current = subpath_start;
+                }
+            }
+        }
+    }
+
+    fn append_rounded_rect(&self, rect: Rect, radius: f32) {
+        let r = radius.max(0.0).min(rect.width * 0.5).min(rect.height * 0.5) as f64;
+        let x = rect.x as f64;
+        let y = rect.y as f64;
+        let w = rect.width as f64;
+        let h = rect.height as f64;
+        self.cr.new_sub_path();
+        if r <= 0.0 {
+            self.cr.rectangle(x, y, w, h);
+        } else {
+            self.cr.arc(x + w - r, y + r, r, -FRAC_PI_2, 0.0);
+            self.cr.arc(x + w - r, y + h - r, r, 0.0, FRAC_PI_2);
+            self.cr.arc(x + r, y + h - r, r, FRAC_PI_2, PI);
+            self.cr.arc(x + r, y + r, r, PI, 3.0 * FRAC_PI_2);
+            self.cr.close_path();
+        }
+    }
+}
+
+impl DrawContext for CairoDrawContext<'_> {
+    fn save(&mut self) {
+        let _ = self.cr.save();
+    }
+
+    fn restore(&mut self) {
+        let _ = self.cr.restore();
+    }
+
+    fn translate(&mut self, dx: f32, dy: f32) {
+        self.cr.translate(dx as f64, dy as f64);
+    }
+
+    fn scale(&mut self, sx: f32, sy: f32) {
+        self.cr.scale(sx as f64, sy as f64);
+    }
+
+    fn rotate(&mut self, radians: f32) {
+        self.cr.rotate(radians as f64);
+    }
+
+    fn clip_rect(&mut self, rect: Rect) {
+        self.cr.new_path();
+        self.cr.rectangle(
+            rect.x as f64,
+            rect.y as f64,
+            rect.width as f64,
+            rect.height as f64,
+        );
+        self.cr.clip();
+    }
+
+    fn clip_path(&mut self, path: &Path) {
+        self.append_path(path);
+        self.cr.clip();
+    }
+
+    fn draw_line(&mut self, from: Point, to: Point, color: Color, stroke: &StrokeStyle) {
+        let _ = self.cr.save();
+        self.apply_stroke(color, stroke);
+        self.cr.new_path();
+        self.cr.move_to(from.x as f64, from.y as f64);
+        self.cr.line_to(to.x as f64, to.y as f64);
+        let _ = self.cr.stroke();
+        let _ = self.cr.restore();
+    }
+
+    fn fill_rect(&mut self, rect: Rect, color: Color) {
+        self.set_color(color);
+        self.cr.new_path();
+        self.cr.rectangle(
+            rect.x as f64,
+            rect.y as f64,
+            rect.width as f64,
+            rect.height as f64,
+        );
+        let _ = self.cr.fill();
+    }
+
+    fn stroke_rect(&mut self, rect: Rect, color: Color, stroke: &StrokeStyle) {
+        let _ = self.cr.save();
+        self.apply_stroke(color, stroke);
+        self.cr.new_path();
+        self.cr.rectangle(
+            rect.x as f64,
+            rect.y as f64,
+            rect.width as f64,
+            rect.height as f64,
+        );
+        let _ = self.cr.stroke();
+        let _ = self.cr.restore();
+    }
+
+    fn fill_rounded_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.set_color(color);
+        self.cr.new_path();
+        self.append_rounded_rect(rect, radius);
+        let _ = self.cr.fill();
+    }
+
+    fn stroke_rounded_rect(&mut self, rect: Rect, radius: f32, color: Color, stroke: &StrokeStyle) {
+        let _ = self.cr.save();
+        self.apply_stroke(color, stroke);
+        self.cr.new_path();
+        self.append_rounded_rect(rect, radius);
+        let _ = self.cr.stroke();
+        let _ = self.cr.restore();
+    }
+
+    fn fill_oval(&mut self, rect: Rect, color: Color) {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        let _ = self.cr.save();
+        self.set_color(color);
+        self.cr.translate(
+            (rect.x + rect.width * 0.5) as f64,
+            (rect.y + rect.height * 0.5) as f64,
+        );
+        self.cr
+            .scale((rect.width * 0.5) as f64, (rect.height * 0.5) as f64);
+        self.cr.new_path();
+        self.cr.arc(0.0, 0.0, 1.0, 0.0, TAU);
+        let _ = self.cr.fill();
+        let _ = self.cr.restore();
+    }
+
+    fn stroke_oval(&mut self, rect: Rect, color: Color, stroke: &StrokeStyle) {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        let _ = self.cr.save();
+        self.apply_stroke(color, stroke);
+        self.cr.save().ok();
+        self.cr.translate(
+            (rect.x + rect.width * 0.5) as f64,
+            (rect.y + rect.height * 0.5) as f64,
+        );
+        self.cr
+            .scale((rect.width * 0.5) as f64, (rect.height * 0.5) as f64);
+        self.cr.new_path();
+        self.cr.arc(0.0, 0.0, 1.0, 0.0, TAU);
+        // Restore transform before stroking so stroke width is uniform in logical px.
+        let _ = self.cr.restore();
+        let _ = self.cr.stroke();
+        let _ = self.cr.restore();
+    }
+
+    fn fill_path(&mut self, path: &Path, color: Color) {
+        self.set_color(color);
+        self.append_path(path);
+        let _ = self.cr.fill();
+    }
+
+    fn stroke_path(&mut self, path: &Path, color: Color, stroke: &StrokeStyle) {
+        let _ = self.cr.save();
+        self.apply_stroke(color, stroke);
+        self.append_path(path);
+        let _ = self.cr.stroke();
+        let _ = self.cr.restore();
+    }
+}
+
+pub struct Canvas(NativeView<gtk4::Widget, gtk4::DrawingArea>);
+
+impl WithModifier for Canvas {
+    fn modifier(self, modifier: Modifier) -> Self {
+        Self(self.0.modifier(modifier))
+    }
+}
+
+impl Component for Canvas {
+    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        self.0.setup_in_component(ctx);
+    }
+}
+
+impl widgets::Canvas for Canvas {
+    fn new(draw: impl Fn(&mut dyn DrawContext, CanvasSize) + 'static) -> Self {
+        let draw: Rc<dyn Fn(&mut dyn DrawContext, CanvasSize)> = Rc::new(draw);
+        Self(
+            NativeView::from_parts(
+                |_| gtk4::DrawingArea::new(),
+                |area| area.upcast(),
+                |_, _| {},
+                Modifier::default(),
+                &super::VIEW_REGISTRY_KEY,
+            )
+            .bind_setup(move |area, ctx| {
+                let weak = area.downgrade();
+                let tracker = Rc::new(ctx.create_fn_tracking(move || {
+                    if let Some(area) = weak.upgrade() {
+                        area.queue_draw();
+                    }
+                }));
+                let color_scheme = ctx.use_context(&COLOR_SCHEME);
+                let draw = draw.clone();
+                area.set_draw_func(move |area, cr, width, height| {
+                    let size = CanvasSize::new(width as f32, height as f32);
+                    tracker.run_tracking(|| {
+                        let scheme = color_scheme
+                            .as_ref()
+                            .map(Signal::read)
+                            .unwrap_or(ColorScheme::Light);
+                        let mut dc = CairoDrawContext::new(area, cr, scheme);
+                        draw(&mut dc, size);
+                    });
+                });
+                let area_cleanup = area.clone();
+                ctx.on_cleanup(move || {
+                    area_cleanup.unset_draw_func();
+                });
+            }),
+        )
+    }
+}
