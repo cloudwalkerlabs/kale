@@ -173,7 +173,6 @@ impl ReactiveDrawerView {
         self.ivars().scrim.setHidden(!should_open);
         self.ivars().drawer_container.setHidden(!should_open);
         self.setNeedsLayout();
-        self.layoutIfNeeded();
         unsafe {
             if should_open {
                 UIAccessibilityPostNotification(

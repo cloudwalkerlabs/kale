@@ -167,7 +167,6 @@ impl ReactiveDrawerView {
             self.ivars().scrim.setHidden(false);
             self.ivars().drawer.setHidden(false);
             self.setNeedsLayout(true);
-            self.layoutSubtreeIfNeeded();
             if let Some(window) = self.window() {
                 let target: &NSResponder = unsafe { self.ivars().drawer.nextValidKeyView() }
                     .map(|_| self.ivars().drawer.as_ref())
