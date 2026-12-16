@@ -8,9 +8,10 @@
 use super::java::{self, JavaObject};
 use super::ui::{ACTIVITY, ContentFrame, TICK_WAKER, window::install_registry};
 use crate::widgets::{AppLifecycle, COLOR_SCHEME, ColorScheme, HostLifecycle, MobileLifecycle};
-use jni::objects::JObject;
+use jni::objects::{JObject, JString, JValue};
+use jni::strings::JNIString;
 use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jint, jlong};
-use jni::{JNIEnv, JavaVM, NativeMethod};
+use jni::{Env, EnvUnowned, JavaVM, NativeMethod};
 use reactive_core::{ComponentId, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -147,29 +148,23 @@ pub fn mount_view(
             &[],
         )
         .map(|obj| {
-            let mut env = java::env();
-            let s = env.get_string(obj.as_obj().into());
-            java::check(&env, s, "currentLocale").into()
+            java::with_env(|env| {
+                let string =
+                    java::check(env, env.as_cast::<JString>(obj.as_obj()), "currentLocale");
+                java::check(env, string.try_to_string(env), "currentLocale")
+            })
         })
         .unwrap_or_else(|| "en-US".to_string());
-        let rtl = {
-            let mut env = java::env();
-            let res = match java::app_class("io/cloudwalkerlabs/reactive/ReactiveDialogs") {
-                Some(cls) => env.call_static_method(
-                    <&jni::objects::JClass>::from(cls.as_obj()),
-                    "isRtl",
-                    "(Landroid/app/Activity;)Z",
-                    &[jni::objects::JValue::Object(activity.as_obj())],
-                ),
-                None => env.call_static_method(
-                    "io/cloudwalkerlabs/reactive/ReactiveDialogs",
-                    "isRtl",
-                    "(Landroid/app/Activity;)Z",
-                    &[jni::objects::JValue::Object(activity.as_obj())],
-                ),
-            };
-            java::check(&env, res, "isRtl").z().unwrap_or(false)
-        };
+        let rtl = java::with_env(|env| {
+            let res = java::static_method(
+                env,
+                "io/cloudwalkerlabs/reactive/ReactiveDialogs",
+                "isRtl",
+                "(Landroid/app/Activity;)Z",
+                &[JValue::Object(activity.as_obj())],
+            );
+            java::check(env, res, "isRtl").z().unwrap_or(false)
+        });
         ctx.provide_context(&crate::widgets::LOCALE, locale);
         ctx.provide_context(
             &crate::widgets::LAYOUT_DIRECTION,
@@ -277,63 +272,61 @@ pub unsafe fn on_load_with_state(vm: *mut jni::sys::JavaVM, state: Setup, view: 
 }
 
 unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> jint {
-    let vm = unsafe { JavaVM::from_raw(vm) }.expect("valid JavaVM");
-    let mut env = vm.get_env().expect("JNI_OnLoad runs on an attached thread");
+    let vm = unsafe { JavaVM::from_raw(vm) };
+    vm.with_top_local_frame(|env| {
+        register(
+            env,
+            "io/cloudwalkerlabs/reactive/ReactiveActivity",
+            &[
+                ("nativeCreate", "()J", native_create as *mut c_void),
+                ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
+                ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
+                ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
+                (
+                    "nativeThemeChanged",
+                    "(JI)V",
+                    native_theme_changed as *mut c_void,
+                ),
+            ],
+        );
+        super::ui::layout::register_natives(env);
+        super::callback::register_natives(env);
+        super::ui::list::register_natives(env);
+        super::ui::drawer::register_class(env);
+        super::ui::overlay::register_class(env);
+        super::ui::picker::register_class(env);
+        super::ui::pressable::register_class(env);
+        super::ui::text_input::register_natives(env);
+        super::ui::tab_view::register_class(env);
+        super::ui::window::register_natives(env);
 
-    register(
-        &mut env,
-        "io/cloudwalkerlabs/reactive/ReactiveActivity",
-        &[
-            ("nativeCreate", "()J", native_create as *mut c_void),
-            ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
-            ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
-            ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
-            (
-                "nativeThemeChanged",
-                "(JI)V",
-                native_theme_changed as *mut c_void,
-            ),
-        ],
-    );
-    super::ui::layout::register_natives(&mut env);
-    super::callback::register_natives(&mut env);
-    super::ui::list::register_natives(&mut env);
-    super::ui::drawer::register_class(&mut env);
-    super::ui::overlay::register_class(&mut env);
-    super::ui::picker::register_class(&mut env);
-    super::ui::pressable::register_class(&mut env);
-    super::ui::text_input::register_natives(&mut env);
-    super::ui::tab_view::register_class(&mut env);
-    super::ui::window::register_natives(&mut env);
-
-    java::init_vm(vm);
+        Ok::<_, jni::errors::Error>(())
+    })
+    .expect("JNI_OnLoad runs on an attached thread");
     let _ = SETUP.set((state, view));
     JNI_VERSION_1_6
 }
 
-pub(crate) fn register(
-    env: &mut JNIEnv,
-    class: &'static str,
-    methods: &[(&str, &str, *mut c_void)],
-) {
-    let methods: Vec<_> = methods
+pub(crate) fn register(env: &mut Env, class: &'static str, methods: &[(&str, &str, *mut c_void)]) {
+    let descriptors: Vec<_> = methods
         .iter()
-        .map(|&(name, sig, fn_ptr)| NativeMethod {
-            name: name.into(),
-            sig: sig.into(),
-            fn_ptr,
-        })
+        .map(|&(name, sig, function)| (JNIString::new(name), JNIString::new(sig), function))
         .collect();
-    let found = env.find_class(class);
+    // Each call site supplies the descriptor and its matching JNI callback.
+    let methods: Vec<_> = descriptors
+        .iter()
+        .map(|(name, sig, function)| unsafe { NativeMethod::from_raw_parts(name, sig, *function) })
+        .collect();
+    let found = env.find_class(jni::strings::JNIString::new(class));
     let found = java::check(env, found, class);
-    let result = env.register_native_methods(&found, &methods);
+    let result = unsafe { env.register_native_methods(&found, &methods) };
     java::check(env, result, class);
     java::keep_app_class(env, class, &found);
 }
 
-extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
+extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
     let &(setup_state, setup_view) = SETUP.get().expect("android_main! setup function");
-    let activity = JavaObject::new(&env, &activity);
+    let activity = java::with_env(|env| JavaObject::new(env, &activity));
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
     let back = Rc::new(ActivityBack {
         activity: activity.clone(),
@@ -351,29 +344,23 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
             &[],
         )
         .map(|obj| {
-            let mut env = java::env();
-            let s = env.get_string(obj.as_obj().into());
-            java::check(&env, s, "currentLocale").into()
+            java::with_env(|env| {
+                let string =
+                    java::check(env, env.as_cast::<JString>(obj.as_obj()), "currentLocale");
+                java::check(env, string.try_to_string(env), "currentLocale")
+            })
         })
         .unwrap_or_else(|| "en-US".to_string());
-        let rtl = {
-            let mut env = java::env();
-            let res = match java::app_class("io/cloudwalkerlabs/reactive/ReactiveDialogs") {
-                Some(cls) => env.call_static_method(
-                    <&jni::objects::JClass>::from(cls.as_obj()),
-                    "isRtl",
-                    "(Landroid/app/Activity;)Z",
-                    &[jni::objects::JValue::Object(activity.as_obj())],
-                ),
-                None => env.call_static_method(
-                    "io/cloudwalkerlabs/reactive/ReactiveDialogs",
-                    "isRtl",
-                    "(Landroid/app/Activity;)Z",
-                    &[jni::objects::JValue::Object(activity.as_obj())],
-                ),
-            };
-            java::check(&env, res, "isRtl").z().unwrap_or(false)
-        };
+        let rtl = java::with_env(|env| {
+            let res = java::static_method(
+                env,
+                "io/cloudwalkerlabs/reactive/ReactiveDialogs",
+                "isRtl",
+                "(Landroid/app/Activity;)Z",
+                &[JValue::Object(activity.as_obj())],
+            );
+            java::check(env, res, "isRtl").z().unwrap_or(false)
+        });
         ctx.provide_context(&crate::widgets::LOCALE, locale);
         ctx.provide_context(
             &crate::widgets::LAYOUT_DIRECTION,
@@ -411,31 +398,37 @@ fn color_scheme(ui_mode: i32) -> ColorScheme {
 }
 
 fn activity_color_scheme(activity: &JavaObject) -> ColorScheme {
-    let mut env = java::env();
-    let resources = activity
-        .call("getResources", "()Landroid/content/res/Resources;", &[])
-        .l()
-        .expect("activity resources");
-    let configuration = env
-        .call_method(
-            &resources,
-            "getConfiguration",
-            "()Landroid/content/res/Configuration;",
-            &[],
-        )
-        .and_then(|value| value.l());
-    let configuration = java::check(&env, configuration, "activity configuration");
-    let mode = env
-        .get_field(&configuration, "uiMode", "I")
-        .and_then(|value| value.i());
-    let mode = java::check(&env, mode, "configuration UI mode");
-    let _ = env.delete_local_ref(configuration);
-    let _ = env.delete_local_ref(resources);
-    color_scheme(mode)
+    java::with_env(|env| {
+        let resources = activity
+            .call(
+                env,
+                "getResources",
+                "()Landroid/content/res/Resources;",
+                &[],
+            )
+            .l()
+            .expect("activity resources");
+        let configuration = env
+            .call_method(
+                &resources,
+                jni::jni_str!("getConfiguration"),
+                jni::jni_sig!("()Landroid/content/res/Configuration;"),
+                &[],
+            )
+            .and_then(|value| value.l());
+        let configuration = java::check(env, configuration, "activity configuration");
+        let mode = env
+            .get_field(&configuration, jni::jni_str!("uiMode"), jni::jni_sig!("I"))
+            .and_then(|value| value.i());
+        let mode = java::check(env, mode, "configuration UI mode");
+        env.delete_local_ref(configuration);
+        env.delete_local_ref(resources);
+        color_scheme(mode)
+    })
 }
 
 extern "system" fn native_theme_changed(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _activity: JObject,
     handle: jlong,
     ui_mode: jint,
@@ -495,7 +488,7 @@ fn start_app(setup: Setup) -> Rc<AppState> {
 }
 
 extern "system" fn native_lifecycle(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _activity: JObject,
     handle: jlong,
     lifecycle: jint,
@@ -523,28 +516,28 @@ extern "system" fn native_lifecycle(
     }
 }
 
-extern "system" fn native_on_back(_env: JNIEnv, _activity: JObject, handle: jlong) -> jboolean {
+extern "system" fn native_on_back(_env: EnvUnowned, _activity: JObject, handle: jlong) -> jboolean {
     let back = unsafe { &*(handle as *const ActivityState) }.back.clone();
     let modal_scoped = back.modal_scoped.borrow().clone();
     if modal_scoped.iter().rev().any(|handler| handler()) {
-        return 1;
+        return true;
     }
     let scoped = back.scoped.borrow().clone();
     if scoped.iter().rev().any(|handler| handler()) {
-        return 1;
+        return true;
     }
     let Some(mut handler) = back.handler.take() else {
-        return 0;
+        return false;
     };
     let handled = handler();
     // A running callback can replace itself. Keep that replacement.
     if back.handler.borrow().is_none() {
         back.handler.replace(Some(handler));
     }
-    handled.into()
+    handled
 }
 
-extern "system" fn native_destroy(_env: JNIEnv, _activity: JObject, handle: jlong) {
+extern "system" fn native_destroy(_env: EnvUnowned, _activity: JObject, handle: jlong) {
     let state = unsafe { Box::from_raw(handle as *mut ActivityState) };
     state.app.scope.dispose_component(state.root);
 }
@@ -567,11 +560,12 @@ unsafe extern "C" fn on_tick(_fd: c_int, _events: c_int, data: *mut c_void) -> c
 
     // This callback is not a JNI call, so local references created during the
     // tick would never be freed without an explicit frame.
-    let mut env = java::env();
-    let _ = env.with_local_frame(64, |_| -> jni::errors::Result<()> {
-        tick_now(&state.scope, &state.waker);
-        Ok(())
-    });
+    let _ = jni::JavaVM::singleton()
+        .expect("JavaVM initialised")
+        .with_local_frame(64, |_| -> jni::errors::Result<()> {
+            tick_now(&state.scope, &state.waker);
+            Ok(())
+        });
 
     1
 }

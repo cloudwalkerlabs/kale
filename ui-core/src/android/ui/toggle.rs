@@ -13,7 +13,7 @@ pub type Toggle = NativeView<JavaObject, SwitchView>;
 
 static ENABLED: Prop<Toggle, SwitchView, bool> = Prop::new(|view, enabled| {
     view.0
-        .call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled.into())])
+        .call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled)])
 });
 
 const LISTENER: &str = "setOnCheckedChangeListener";
@@ -33,7 +33,7 @@ impl widgets::Toggle for Toggle {
                     let updating = updating.clone();
                     move || {
                         if !updating.get() {
-                            on_change(view.call("isChecked", "()Z", &[]).z().expect("boolean"));
+                            on_change(view.call_bool("isChecked"));
                         }
                     }
                 });
@@ -51,7 +51,7 @@ impl widgets::Toggle for Toggle {
                 ctx.create_effect(move |_, _| {
                     let checked = checked.read();
                     let was_updating = updating.replace(true);
-                    current.call_void("setChecked", "(Z)V", &[JValue::Bool(checked.into())]);
+                    current.call_void("setChecked", "(Z)V", &[JValue::Bool(checked)]);
                     updating.set(was_updating);
                 });
                 SwitchView(view)

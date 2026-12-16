@@ -4,7 +4,8 @@
 
 use super::flex::display_density;
 use super::layout::{
-    ViewGroupLayout, attach, layout_view, measure_spec, measure_view, new_layout_view, resolve_size,
+    ViewGroupLayout, attach, layout_view, measure_spec, measure_view, new_layout_view,
+    request_layout, resolve_size,
 };
 use super::{StackLayoutView, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
@@ -116,22 +117,18 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
             );
         }
         let index = next.map_or(-1, |next| {
-            state
-                .view
-                .call(
-                    "indexOfChild",
-                    "(Landroid/view/View;)I",
-                    &[JValue::Object(next.as_obj())],
-                )
-                .i()
-                .expect("int return")
+            state.view.call_int_with_args(
+                "indexOfChild",
+                "(Landroid/view/View;)I",
+                &[JValue::Object(next.as_obj())],
+            )
         });
         state.view.call_void(
             "addView",
             "(Landroid/view/View;I)V",
             &[JValue::Object(view.as_obj()), JValue::Int(index)],
         );
-        state.view.call_void("requestLayout", "()V", &[]);
+        request_layout(&state.view);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: JavaObject) {
@@ -184,7 +181,7 @@ impl Component for Stack {
         let view = StackLayoutView(new_layout_view(ctx));
         let tracker = ctx.create_fn_tracking({
             let view = view.clone();
-            move || view.call_void("requestLayout", "()V", &[])
+            move || request_layout(&view)
         });
         let state = Rc::new(StackState {
             layout: RefCell::new(StackLayout::new(ctx.scope())),
@@ -214,7 +211,7 @@ impl Component for Stack {
             let state = state.clone();
             ctx.create_effect(move |_, _| {
                 state.layout.borrow_mut().set_alignment(alignment.read());
-                state.view.call_void("requestLayout", "()V", &[]);
+                request_layout(&state.view);
             });
         }
 

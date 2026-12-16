@@ -9,7 +9,7 @@ The backend drives the classic `android.view.View` system from Rust through JNI.
 | Where | What |
 |---|---|
 | `ui-core/src/android/app.rs` | `JNI_OnLoad` handling, activity create/destroy, tick loop, panic hook |
-| `ui-core/src/android/java.rs` | `JavaObject` (`GlobalRef` wrapper) and JNI call helpers |
+| `ui-core/src/android/java.rs` | `JavaObject` (shared JNI global reference) and JNI call helpers |
 | `ui-core/src/android/callback.rs` | `NativeCallback` trampoline: Java listener → Rust closure |
 | `ui-core/src/android/ui/` | Widgets: `label`, `image`, `button`, `flex`, `list`, `window`, `unsupported`, `platform`; `layout` for custom `ViewGroup` layouts |
 | `android-lib/` | Java support classes: `ReactiveActivity`, `ReactiveLayout`, `ReactiveListAdapter`, `NativeCallback` |
@@ -35,8 +35,9 @@ Run the demo with `cargo reactive run --target android -p flex-demo` from the re
 
 **Views.**
 - Each widget is a `NativeView<JavaObject, X>`. `X` is a typed newtype (`TextView`, `ImageView`, …) so each widget is a distinct type, as in the GTK backend.
-- Props are plain `Prop` setters calling methods by name and signature.
-- `JavaObject` equality compares references. Clones of one `GlobalRef` compare equal, which is all the view registries need.
+- Most props call Java methods by name and signature. The hot `View` layout methods and list adapter updates use `jni::bind_java_type!`, whose bindings cache the class and member IDs for the process. The adapter binding loads its class from the class reference retained at `JNI_OnLoad`.
+- `JavaObject::call` and `try_call` take a mutable `jni::Env` so a local result is tied to its JNI frame. Use `call_object` when keeping an object result beyond that frame.
+- `JavaObject` clones share the same JNI global reference and compare equal, which is all the view registries need.
 
 **Custom layouts.**
 - `ReactiveLayout` is a generic `ViewGroup`. Its `onMeasure` and `onLayout` call `nativeMeasure` and `nativeLayout` with a handle held in a Java field. The class has no layout logic of its own.

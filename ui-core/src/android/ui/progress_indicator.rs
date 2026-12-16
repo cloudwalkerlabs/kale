@@ -35,7 +35,7 @@ impl widgets::ProgressIndicator for ProgressIndicator {
                             JValue::Int(PROGRESS_BAR_STYLE_HORIZONTAL),
                         ],
                     ));
-                    bar.call_void("setIndeterminate", "(Z)V", &[JValue::Bool(0)]);
+                    bar.call_void("setIndeterminate", "(Z)V", &[JValue::Bool(false)]);
                     bar.call_void("setMax", "(I)V", &[JValue::Int(100)]);
                     bar
                 },

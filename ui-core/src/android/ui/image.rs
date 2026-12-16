@@ -32,44 +32,44 @@ pub static PROP_CONTENT_DESCRIPTION: Prop<Image, ImageView, Option<String>> =
     });
 
 static PROP_FIT: Prop<Image, ImageView, ContentFit> = Prop::new(|view, fit| {
-    let mut env = java::env();
-    let name = match fit {
-        ContentFit::Contain => "FIT_CENTER",
-        ContentFit::Cover => "CENTER_CROP",
-        ContentFit::Fill => "FIT_XY",
-    };
-    let scale = env
-        .get_static_field(
-            "android/widget/ImageView$ScaleType",
-            name,
-            "Landroid/widget/ImageView$ScaleType;",
-        )
-        .and_then(|value| value.l());
-    let scale = java::check(&env, scale, "image scale type");
-    view.call_void(
-        "setScaleType",
-        "(Landroid/widget/ImageView$ScaleType;)V",
-        &[JValue::Object(&scale)],
-    );
-    let _ = env.delete_local_ref(scale);
+    java::with_env(|env| {
+        let name = match fit {
+            ContentFit::Contain => "FIT_CENTER",
+            ContentFit::Cover => "CENTER_CROP",
+            ContentFit::Fill => "FIT_XY",
+        };
+        let scale = env
+            .get_static_field(
+                jni::jni_str!("android/widget/ImageView$ScaleType"),
+                jni::strings::JNIString::new(name),
+                jni::jni_sig!("Landroid/widget/ImageView$ScaleType;"),
+            )
+            .and_then(|value| value.l());
+        let scale = java::check(env, scale, "image scale type");
+        view.call_void(
+            "setScaleType",
+            "(Landroid/widget/ImageView$ScaleType;)V",
+            &[JValue::Object(&scale)],
+        );
+        env.delete_local_ref(scale);
+    })
 });
 
 pub(super) fn load_vector_drawable(activity: &JavaObject, asset_name: &str) -> Option<JavaObject> {
-    let mut env = java::env();
-    env.with_local_frame(12, |env| -> jni::errors::Result<Option<JavaObject>> {
+    jni::JavaVM::singleton().expect("JavaVM initialised").with_local_frame(12, |env| -> jni::errors::Result<Option<JavaObject>> {
         let resources = env
             .call_method(
                 activity.as_obj(),
-                "getResources",
-                "()Landroid/content/res/Resources;",
+                jni::jni_str!("getResources"),
+                jni::jni_sig!("()Landroid/content/res/Resources;"),
                 &[],
             )?
             .l()?;
         let pkg = env
             .call_method(
                 activity.as_obj(),
-                "getPackageName",
-                "()Ljava/lang/String;",
+                jni::jni_str!("getPackageName"),
+                jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
             )?
             .l()?;
@@ -78,8 +78,8 @@ pub(super) fn load_vector_drawable(activity: &JavaObject, asset_name: &str) -> O
         let res_id = env
             .call_method(
                 &resources,
-                "getIdentifier",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                jni::jni_str!("getIdentifier"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
                 &[
                     JValue::Object(&j_name),
                     JValue::Object(&j_type),
@@ -93,16 +93,16 @@ pub(super) fn load_vector_drawable(activity: &JavaObject, asset_name: &str) -> O
         let theme = env
             .call_method(
                 activity.as_obj(),
-                "getTheme",
-                "()Landroid/content/res/Resources$Theme;",
+                jni::jni_str!("getTheme"),
+                jni::jni_sig!("()Landroid/content/res/Resources$Theme;"),
                 &[],
             )?
             .l()?;
         let drawable = env
             .call_method(
                 &resources,
-                "getDrawable",
-                "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",
+                jni::jni_str!("getDrawable"),
+                jni::jni_sig!("(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;"),
                 &[JValue::Int(res_id), JValue::Object(&theme)],
             )?
             .l()?;
@@ -116,21 +116,20 @@ pub(super) fn load_vector_drawable(activity: &JavaObject, asset_name: &str) -> O
 }
 
 fn apply_vector_drawable(view: &ImageView, activity: &JavaObject, asset_name: &str) {
-    let mut env = java::env();
-    let _ = env.with_local_frame(12, |env| -> jni::errors::Result<()> {
+    let _ = jni::JavaVM::singleton().expect("JavaVM initialised").with_local_frame(12, |env| -> jni::errors::Result<()> {
         let resources = env
             .call_method(
                 activity.as_obj(),
-                "getResources",
-                "()Landroid/content/res/Resources;",
+                jni::jni_str!("getResources"),
+                jni::jni_sig!("()Landroid/content/res/Resources;"),
                 &[],
             )?
             .l()?;
         let pkg = env
             .call_method(
                 activity.as_obj(),
-                "getPackageName",
-                "()Ljava/lang/String;",
+                jni::jni_str!("getPackageName"),
+                jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
             )?
             .l()?;
@@ -139,8 +138,8 @@ fn apply_vector_drawable(view: &ImageView, activity: &JavaObject, asset_name: &s
         let res_id = env
             .call_method(
                 &resources,
-                "getIdentifier",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                jni::jni_str!("getIdentifier"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
                 &[
                     JValue::Object(&j_name),
                     JValue::Object(&j_type),
@@ -152,33 +151,33 @@ fn apply_vector_drawable(view: &ImageView, activity: &JavaObject, asset_name: &s
             let theme = env
                 .call_method(
                     activity.as_obj(),
-                    "getTheme",
-                    "()Landroid/content/res/Resources$Theme;",
+                    jni::jni_str!("getTheme"),
+                    jni::jni_sig!("()Landroid/content/res/Resources$Theme;"),
                     &[],
                 )?
                 .l()?;
             let drawable = env
                 .call_method(
                     &resources,
-                    "getDrawable",
-                    "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",
+                    jni::jni_str!("getDrawable"),
+                    jni::jni_sig!("(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;"),
                     &[JValue::Int(res_id), JValue::Object(&theme)],
                 )?
                 .l()?;
             if !drawable.is_null() {
                 let _ = env.call_method(
                     view.0.as_obj(),
-                    "setImageDrawable",
-                    "(Landroid/graphics/drawable/Drawable;)V",
+                    jni::jni_str!("setImageDrawable"),
+                    jni::jni_sig!("(Landroid/graphics/drawable/Drawable;)V"),
                     &[JValue::Object(&drawable)],
                 )?;
-                let _ = env.call_method(view.0.as_obj(), "requestLayout", "()V", &[])?;
+                let _ = env.call_method(view.0.as_obj(), jni::jni_str!("requestLayout"), jni::jni_sig!("()V"), &[])?;
             }
         } else {
             let _ = env.call_method(
                 view.0.as_obj(),
-                "setImageDrawable",
-                "(Landroid/graphics/drawable/Drawable;)V",
+                jni::jni_str!("setImageDrawable"),
+                jni::jni_sig!("(Landroid/graphics/drawable/Drawable;)V"),
                 &[JValue::Object(&JObject::null())],
             )?;
         }
@@ -187,37 +186,38 @@ fn apply_vector_drawable(view: &ImageView, activity: &JavaObject, asset_name: &s
 }
 
 fn apply_tint(view: &ImageView, color: Option<Color>) {
-    let mut env = java::env();
-    let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
-        match color {
-            Some(color) => {
-                let argb = super::label::native_color(&view.0, color) as i32;
-                let csl = env
-                    .call_static_method(
-                        "android/content/res/ColorStateList",
-                        "valueOf",
-                        "(I)Landroid/content/res/ColorStateList;",
-                        &[JValue::Int(argb)],
-                    )?
-                    .l()?;
-                let _ = env.call_method(
-                    view.0.as_obj(),
-                    "setImageTintList",
-                    "(Landroid/content/res/ColorStateList;)V",
-                    &[JValue::Object(&csl)],
-                )?;
+    let _ = jni::JavaVM::singleton()
+        .expect("JavaVM initialised")
+        .with_local_frame(8, |env| -> jni::errors::Result<()> {
+            match color {
+                Some(color) => {
+                    let argb = super::label::native_color(&view.0, color) as i32;
+                    let csl = env
+                        .call_static_method(
+                            jni::jni_str!("android/content/res/ColorStateList"),
+                            jni::jni_str!("valueOf"),
+                            jni::jni_sig!("(I)Landroid/content/res/ColorStateList;"),
+                            &[JValue::Int(argb)],
+                        )?
+                        .l()?;
+                    let _ = env.call_method(
+                        view.0.as_obj(),
+                        jni::jni_str!("setImageTintList"),
+                        jni::jni_sig!("(Landroid/content/res/ColorStateList;)V"),
+                        &[JValue::Object(&csl)],
+                    )?;
+                }
+                None => {
+                    let _ = env.call_method(
+                        view.0.as_obj(),
+                        jni::jni_str!("setImageTintList"),
+                        jni::jni_sig!("(Landroid/content/res/ColorStateList;)V"),
+                        &[JValue::Object(&JObject::null())],
+                    )?;
+                }
             }
-            None => {
-                let _ = env.call_method(
-                    view.0.as_obj(),
-                    "setImageTintList",
-                    "(Landroid/content/res/ColorStateList;)V",
-                    &[JValue::Object(&JObject::null())],
-                )?;
-            }
-        }
-        Ok(())
-    });
+            Ok(())
+        });
 }
 
 impl widgets::Image for Image {
@@ -230,7 +230,7 @@ impl widgets::Image for Image {
         NativeView::from_parts(
             |ctx| {
                 let view = ImageView(super::new_view(ctx, "android/widget/ImageView"));
-                view.call_void("setAdjustViewBounds", "(Z)V", &[JValue::Bool(1)]);
+                view.call_void("setAdjustViewBounds", "(Z)V", &[JValue::Bool(true)]);
                 view
             },
             Into::into,
@@ -283,7 +283,7 @@ impl widgets::Image for Image {
                 let view = ImageView(super::new_view(ctx, "android/widget/ImageView"));
                 // Keep the measured size in the drawable's aspect ratio when
                 // only one dimension is constrained.
-                view.call_void("setAdjustViewBounds", "(Z)V", &[JValue::Bool(1)]);
+                view.call_void("setAdjustViewBounds", "(Z)V", &[JValue::Bool(true)]);
                 view
             },
             Into::into,
@@ -305,14 +305,13 @@ pub struct BitmapCodec;
 
 impl BitmapCodec {
     fn decode(data: &[u8]) -> Result<Drawable, Box<dyn Error + Send + Sync>> {
-        let mut env = java::vm().attach_current_thread()?;
-        env.with_local_frame(8, |env| {
+        jni::JavaVM::singleton()?.attach_current_thread(|env| {
             let bytes = env.byte_array_from_slice(data)?;
             let bitmap = env
                 .call_static_method(
-                    "android/graphics/BitmapFactory",
-                    "decodeByteArray",
-                    "([BII)Landroid/graphics/Bitmap;",
+                    jni::jni_str!("android/graphics/BitmapFactory"),
+                    jni::jni_str!("decodeByteArray"),
+                    jni::jni_sig!("([BII)Landroid/graphics/Bitmap;"),
                     &[
                         JValue::Object(&bytes),
                         JValue::Int(0),
@@ -332,9 +331,9 @@ impl BitmapCodec {
 
             let resources = env
                 .call_static_method(
-                    "android/content/res/Resources",
-                    "getSystem",
-                    "()Landroid/content/res/Resources;",
+                    jni::jni_str!("android/content/res/Resources"),
+                    jni::jni_str!("getSystem"),
+                    jni::jni_sig!("()Landroid/content/res/Resources;"),
                     &[],
                 )
                 .and_then(|v| v.l());
@@ -347,8 +346,8 @@ impl BitmapCodec {
             };
 
             let drawable = env.new_object(
-                "android/graphics/drawable/BitmapDrawable",
-                "(Landroid/content/res/Resources;Landroid/graphics/Bitmap;)V",
+                jni::jni_str!("android/graphics/drawable/BitmapDrawable"),
+                jni::jni_sig!("(Landroid/content/res/Resources;Landroid/graphics/Bitmap;)V"),
                 &[JValue::Object(&resources), JValue::Object(&bitmap)],
             );
             match drawable {

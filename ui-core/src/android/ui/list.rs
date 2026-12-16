@@ -15,16 +15,16 @@ use super::flex::Flex;
 use super::{RecyclerView, TICK_WAKER, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::android::app::{register, tick_now};
-use crate::android::java::{check, env};
+use crate::android::java::{check, with_env};
 use crate::widgets::list_state::{ListScroll, ScrollRequest};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, ListUpdate,
     Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
     sequential_updates,
 };
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong};
+use jni::{Env, EnvUnowned, bind_java_type};
 use reactive_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
 };
@@ -34,7 +34,26 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::task::Waker;
 
-const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveListAdapter";
+const ADAPTER_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveListAdapter";
+
+bind_java_type! {
+    ListAdapter => io.cloudwalkerlabs.reactive.ReactiveListAdapter,
+    hooks = {
+        load_class = |env, _context, _initialize| {
+            let class = crate::android::java::app_class(ADAPTER_CLASS).expect("ReactiveListAdapter registered");
+            env.new_local_ref(&**class)
+        },
+    },
+    methods {
+        fn notify_item_range_removed(index: jint, count: jint),
+        fn notify_item_range_inserted(index: jint, count: jint),
+        fn notify_item_moved(from: jint, to: jint),
+        fn notify_content_changed(index: jint, count: jint),
+    },
+    fields {
+        item_count: jint,
+    },
+}
 
 type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 
@@ -214,7 +233,7 @@ impl<I: 'static, Comp> Adapter<I, Comp> {
             &[
                 JValue::Int(request.index as i32),
                 JValue::Int(align),
-                JValue::Bool(request.animated.into()),
+                JValue::Bool(request.animated),
                 JValue::Float(request.offset),
             ],
         );
@@ -227,12 +246,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
     /// layout: it rejects adapter changes then, and a bind ticks the scope
     /// in the middle of one.
     fn update(&self, next: ListItems<I>) -> bool {
-        if self
-            .recycler
-            .call("isComputingLayout", "()Z", &[])
-            .z()
-            .expect("boolean return")
-        {
+        if self.recycler.call_bool("isComputingLayout") {
             return false;
         }
 
@@ -249,25 +263,32 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
         };
 
         let count = self.items.borrow().len();
-        set_int_field(&self.adapter, "itemCount", count as i32);
-
-        let call = |method: &str, a: usize, b: usize| {
-            self.adapter.call_void(
-                method,
-                "(II)V",
-                &[JValue::Int(a as i32), JValue::Int(b as i32)],
-            )
-        };
-        for update in updates {
-            match update {
-                ListUpdate::Remove { index, count } => call("notifyItemRangeRemoved", index, count),
-                ListUpdate::Insert { index, count } => {
-                    call("notifyItemRangeInserted", index, count)
-                }
-                ListUpdate::Move { from, to } => call("notifyItemMoved", from, to),
-                ListUpdate::Change { index, count } => call("notifyContentChanged", index, count),
+        with_env(|env| {
+            let adapter = check(
+                env,
+                env.as_cast::<ListAdapter>(self.adapter.as_obj()),
+                "cast to ReactiveListAdapter",
+            );
+            let result = adapter.set_item_count(env, count as jint);
+            check(env, result, "ReactiveListAdapter.itemCount");
+            for update in updates {
+                let result = match update {
+                    ListUpdate::Remove { index, count } => {
+                        adapter.notify_item_range_removed(env, index as jint, count as jint)
+                    }
+                    ListUpdate::Insert { index, count } => {
+                        adapter.notify_item_range_inserted(env, index as jint, count as jint)
+                    }
+                    ListUpdate::Move { from, to } => {
+                        adapter.notify_item_moved(env, from as jint, to as jint)
+                    }
+                    ListUpdate::Change { index, count } => {
+                        adapter.notify_content_changed(env, index as jint, count as jint)
+                    }
+                };
+                check(env, result, "notify RecyclerView adapter");
             }
-        }
+        });
         if let Some(request) = self
             .scroll
             .as_ref()
@@ -277,12 +298,6 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
         }
         true
     }
-}
-
-fn set_int_field(object: &JavaObject, name: &str, value: i32) {
-    let mut env = env();
-    let result = env.set_field(object.as_obj(), name, "I", JValue::Int(value));
-    check(&env, result, name);
 }
 
 fn setup_list<I, L, Comp>(
@@ -299,7 +314,7 @@ fn setup_list<I, L, Comp>(
     Comp: ListComparator<I> + 'static,
 {
     let horizontal = orientation == ListOrientation::Horizontal;
-    let adapter = JavaObject::construct(CLASS, "(Z)V", &[JValue::Bool(horizontal.into())]);
+    let adapter = JavaObject::construct(ADAPTER_CLASS, "(Z)V", &[JValue::Bool(horizontal)]);
     let recycler = RecyclerView(
         adapter
             .call_object(
@@ -342,19 +357,20 @@ fn setup_list<I, L, Comp>(
     });
 
     if let Some(scroll) = scroll {
-        let mut env = env();
-        let result = env.set_field(
-            adapter.as_obj(),
-            "reportScroll",
-            "Z",
-            JValue::Bool(true.into()),
-        );
-        check(&env, result, "reportScroll");
-        let adapter = adapter.clone();
-        ctx.create_effect(move |_, _: Option<()>| {
-            scroll.watch();
-            adapter.call_void("scheduleScrollReport", "()V", &[]);
-        });
+        with_env(|env| {
+            let result = env.set_field(
+                adapter.as_obj(),
+                jni::jni_str!("reportScroll"),
+                jni::jni_sig!("Z"),
+                JValue::Bool(true),
+            );
+            check(env, result, "reportScroll");
+            let adapter = adapter.clone();
+            ctx.create_effect(move |_, _: Option<()>| {
+                scroll.watch();
+                adapter.call_void("scheduleScrollReport", "()V", &[]);
+            });
+        })
     }
 
     // Bumped when an update has to wait for the RecyclerView's layout to end,
@@ -377,10 +393,10 @@ fn setup_list<I, L, Comp>(
     .setup_in_component(ctx);
 }
 
-pub(crate) fn register_natives(env: &mut JNIEnv) {
+pub(crate) fn register_natives(env: &mut Env) {
     register(
         env,
-        CLASS,
+        ADAPTER_CLASS,
         &[
             (
                 "nativeBind",
@@ -400,7 +416,7 @@ unsafe fn host_from_handle<'a>(handle: jlong) -> &'a dyn AdapterHost {
 }
 
 extern "system" fn native_bind(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     row: jlong,
@@ -410,12 +426,12 @@ extern "system" fn native_bind(
     unsafe { host_from_handle(handle) }.bind(row, &frame, position as usize)
 }
 
-extern "system" fn native_release(_env: JNIEnv, _class: JClass, handle: jlong, row: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong, row: jlong) {
     unsafe { host_from_handle(handle) }.release(row);
 }
 
 extern "system" fn native_scroll(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     count: jint,
@@ -432,9 +448,9 @@ extern "system" fn native_scroll(
             first,
             last,
             offset,
-            scrolling: scrolling != 0,
-            back: back != 0,
-            forward: forward != 0,
+            scrolling,
+            back,
+            forward,
         },
     );
 }

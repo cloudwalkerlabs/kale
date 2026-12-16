@@ -4,9 +4,9 @@
 
 use super::app::register;
 use super::java::JavaObject;
-use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
 use jni::sys::jlong;
+use jni::{Env, EnvUnowned};
 use std::ffi::c_void;
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ pub(crate) fn new_callback(f: impl Fn() + 'static) -> JavaObject {
     JavaObject::construct(CLASS, "(J)V", &[JValue::Long(handle as jlong)])
 }
 
-pub(crate) fn register_natives(env: &mut JNIEnv) {
+pub(crate) fn register_natives(env: &mut Env) {
     register(
         env,
         CLASS,
@@ -31,13 +31,13 @@ pub(crate) fn register_natives(env: &mut JNIEnv) {
     );
 }
 
-extern "system" fn native_invoke(_env: JNIEnv, _class: JClass, handle: jlong) {
+extern "system" fn native_invoke(_env: EnvUnowned, _class: JClass, handle: jlong) {
     // Clone the Rc so the closure stays alive even if it calls `release()`
     // on its own NativeCallback during execution.
     let callback = unsafe { (&*(handle as *const Callback)).clone() };
     callback();
 }
 
-extern "system" fn native_release(_env: JNIEnv, _class: JClass, handle: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong) {
     drop(unsafe { Box::from_raw(handle as *mut Callback) });
 }

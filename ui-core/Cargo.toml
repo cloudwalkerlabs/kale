@@ -184,7 +184,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = { version = "0.21.1", optional = true }
+jni = { version = "0.22.4", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 naui-winui3 = { version = "0.20.1", optional = true }

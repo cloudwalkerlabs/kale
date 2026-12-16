@@ -1,6 +1,7 @@
 use super::image::load_vector_drawable;
 use super::layout::{
-    ViewGroupLayout, attach, layout_view, measure_spec, measure_view, new_layout_view, resolve_size,
+    ViewGroupLayout, attach, layout_view, measure_spec, measure_view, new_layout_view,
+    request_layout, resolve_size,
 };
 use crate::android::callback::new_callback;
 use crate::android::{ACTIVITY, JavaObject, java};
@@ -21,27 +22,29 @@ const WINDOW_LAYOUT_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveWindowLay
 const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
 
 fn density(activity: &JavaObject) -> f32 {
-    let mut env = java::env();
-    env.with_local_frame(8, |env| -> jni::errors::Result<f32> {
-        let res = env
-            .call_method(
-                activity.as_obj(),
-                "getResources",
-                "()Landroid/content/res/Resources;",
-                &[],
-            )?
-            .l()?;
-        let metrics = env
-            .call_method(
-                &res,
-                "getDisplayMetrics",
-                "()Landroid/util/DisplayMetrics;",
-                &[],
-            )?
-            .l()?;
-        env.get_field(&metrics, "density", "F")?.f()
-    })
-    .unwrap_or(1.0)
+    jni::JavaVM::singleton()
+        .expect("JavaVM initialised")
+        .with_local_frame(8, |env| -> jni::errors::Result<f32> {
+            let res = env
+                .call_method(
+                    activity.as_obj(),
+                    jni::jni_str!("getResources"),
+                    jni::jni_sig!("()Landroid/content/res/Resources;"),
+                    &[],
+                )?
+                .l()?;
+            let metrics = env
+                .call_method(
+                    &res,
+                    jni::jni_str!("getDisplayMetrics"),
+                    jni::jni_sig!("()Landroid/util/DisplayMetrics;"),
+                    &[],
+                )?
+                .l()?;
+            env.get_field(&metrics, jni::jni_str!("density"), jni::jni_sig!("F"))?
+                .f()
+        })
+        .unwrap_or(1.0)
 }
 
 fn dp(px_per_dp: f32, value: f32) -> i32 {
@@ -49,63 +52,64 @@ fn dp(px_per_dp: f32, value: f32) -> i32 {
 }
 
 fn linear_params(width: i32, height: i32, weight: f32) -> JavaObject {
-    let mut env = java::env();
-    let obj = env.new_object(
-        "android/widget/LinearLayout$LayoutParams",
-        "(IIF)V",
-        &[
-            JValue::Int(width),
-            JValue::Int(height),
-            JValue::Float(weight),
-        ],
-    );
-    let obj = java::check(&env, obj, "new LinearLayout.LayoutParams");
-    let global = JavaObject::new(&env, &obj);
-    let _ = env.delete_local_ref(obj);
-    global
+    java::with_env(|env| {
+        let obj = env.new_object(
+            jni::jni_str!("android/widget/LinearLayout$LayoutParams"),
+            jni::jni_sig!("(IIF)V"),
+            &[
+                JValue::Int(width),
+                JValue::Int(height),
+                JValue::Float(weight),
+            ],
+        );
+        let obj = java::check(env, obj, "new LinearLayout.LayoutParams");
+        let global = JavaObject::new(env, &obj);
+        env.delete_local_ref(obj);
+        global
+    })
 }
 
 fn frame_params(width: i32, height: i32) -> JavaObject {
-    let mut env = java::env();
-    let obj = env.new_object(
-        "android/widget/FrameLayout$LayoutParams",
-        "(II)V",
-        &[JValue::Int(width), JValue::Int(height)],
-    );
-    let obj = java::check(&env, obj, "new FrameLayout.LayoutParams");
-    let global = JavaObject::new(&env, &obj);
-    let _ = env.delete_local_ref(obj);
-    global
+    java::with_env(|env| {
+        let obj = env.new_object(
+            jni::jni_str!("android/widget/FrameLayout$LayoutParams"),
+            jni::jni_sig!("(II)V"),
+            &[JValue::Int(width), JValue::Int(height)],
+        );
+        let obj = java::check(env, obj, "new FrameLayout.LayoutParams");
+        let global = JavaObject::new(env, &obj);
+        env.delete_local_ref(obj);
+        global
+    })
 }
 
 fn show_overflow_menu(anchor: &JavaObject, actions: &[NavBarAction]) {
     if actions.is_empty() {
         return;
     }
-    let mut env = java::env();
-    let _ = env.with_local_frame(16 + (actions.len() as i32) * 3, |env| {
-        let str_class = env.find_class("java/lang/String")?;
-        let cb_class = env.find_class("io/cloudwalkerlabs/reactive/NativeCallback")?;
+    let _ = jni::JavaVM::singleton().expect("JavaVM initialised").with_local_frame(16 + actions.len() * 3, |env| {
+        let str_class = env.find_class(jni::jni_str!("java/lang/String"))?;
+        let cb_class = env.find_class(jni::jni_str!("io/cloudwalkerlabs/reactive/NativeCallback"))?;
         let labels = env.new_object_array(actions.len() as i32, str_class, JObject::null())?;
-        let enabled = env.new_boolean_array(actions.len() as i32)?;
+        let enabled = env.new_boolean_array(actions.len())?;
         let callbacks = env.new_object_array(actions.len() as i32, cb_class, JObject::null())?;
         let mut enabled_flags = Vec::with_capacity(actions.len());
 
         for (i, action) in actions.iter().enumerate() {
             let label = env.new_string(action.resolved_accessibility_label())?;
-            env.set_object_array_element(&labels, i as i32, label)?;
-            enabled_flags.push(u8::from(action.enabled.read()));
+            labels.set_element(env, i, label)?;
+            enabled_flags.push(action.enabled.read());
             let act = action.clone();
             let cb = new_callback(move || act.invoke());
-            env.set_object_array_element(&callbacks, i as i32, cb.as_obj())?;
+            callbacks.set_element(env, i, cb.as_obj())?;
         }
-        env.set_boolean_array_region(&enabled, 0, &enabled_flags)?;
+        enabled.set_region(env, 0, &enabled_flags)?;
 
-        let class = env.find_class(DIALOGS_CLASS)?;
+        let class = env.find_class(jni::strings::JNIString::new(DIALOGS_CLASS))?;
         env.call_static_method(
             class,
-            "showPopupMenu",
-            "(Landroid/view/View;[Ljava/lang/String;[Z[Lio/cloudwalkerlabs/reactive/NativeCallback;)V",
+            jni::jni_str!("showPopupMenu"),
+            jni::jni_sig!("(Landroid/view/View;[Ljava/lang/String;[Z[Lio/cloudwalkerlabs/reactive/NativeCallback;)V"),
             &[
                 JValue::Object(anchor.as_obj()),
                 JValue::Object(&labels),
@@ -448,7 +452,7 @@ fn make_bar_button(
                     &[JValue::Object(drawable.as_obj())],
                 );
             }
-            bar_layout.call_void("requestLayout", "()V", &[]);
+            request_layout(&bar_layout);
         });
         btn
     } else {
@@ -458,7 +462,7 @@ fn make_bar_button(
             "(Landroid/graphics/drawable/Drawable;)V",
             &[JValue::Object(&JObject::null())],
         );
-        btn.call_void("setAllCaps", "(Z)V", &[JValue::Bool(0)]);
+        btn.call_void("setAllCaps", "(Z)V", &[JValue::Bool(false)]);
         btn.call_void("setMinWidth", "(I)V", &[JValue::Int(touch)]);
         btn.call_void("setMinimumWidth", "(I)V", &[JValue::Int(touch)]);
         btn.call_void("setMinHeight", "(I)V", &[JValue::Int(touch)]);
@@ -468,7 +472,7 @@ fn make_bar_button(
         let title = action.title.clone();
         route_ctx.create_effect(move |_, _| {
             btn_for_title.set_text("setText", &title.read());
-            bar_layout.call_void("requestLayout", "()V", &[]);
+            request_layout(&bar_layout);
         });
         btn
     };
@@ -478,7 +482,7 @@ fn make_bar_button(
         let enabled = action.enabled.clone();
         route_ctx.create_effect(move |_, _| {
             let is_enabled = enabled.read();
-            view_for_enabled.call_void("setEnabled", "(Z)V", &[JValue::Bool(is_enabled.into())]);
+            view_for_enabled.call_void("setEnabled", "(Z)V", &[JValue::Bool(is_enabled)]);
             view_for_enabled.call_void(
                 "setAlpha",
                 "(F)V",
@@ -519,7 +523,7 @@ fn make_overflow_button(
         "(Landroid/graphics/drawable/Drawable;)V",
         &[JValue::Object(&JObject::null())],
     );
-    btn.call_void("setAllCaps", "(Z)V", &[JValue::Bool(0)]);
+    btn.call_void("setAllCaps", "(Z)V", &[JValue::Bool(false)]);
     btn.call_void("setMinWidth", "(I)V", &[JValue::Int(touch)]);
     btn.call_void("setMinimumWidth", "(I)V", &[JValue::Int(touch)]);
     btn.call_void("setMinHeight", "(I)V", &[JValue::Int(touch)]);
@@ -555,7 +559,7 @@ fn make_back_button(
         "(Landroid/graphics/drawable/Drawable;)V",
         &[JValue::Object(&JObject::null())],
     );
-    btn.call_void("setAllCaps", "(Z)V", &[JValue::Bool(0)]);
+    btn.call_void("setAllCaps", "(Z)V", &[JValue::Bool(false)]);
     btn.call_void("setMinWidth", "(I)V", &[JValue::Int(touch)]);
     btn.call_void("setMinimumWidth", "(I)V", &[JValue::Int(touch)]);
     btn.call_void("setMinHeight", "(I)V", &[JValue::Int(touch)]);
@@ -586,13 +590,7 @@ impl NavigationPlatform for super::platform::Android {
                 crate::android::app::register_scoped_back_handler(ctx, {
                     let frame = frame.clone();
                     let state = state.clone();
-                    move || {
-                        frame
-                            .call("isShown", "()Z", &[])
-                            .z()
-                            .expect("View.isShown returns boolean")
-                            && state.pop().is_some()
-                    }
+                    move || frame.call_bool("isShown") && state.pop().is_some()
                 });
                 bind_routes(
                     ctx,
@@ -618,7 +616,7 @@ impl NavigationPlatform for super::platform::Android {
                                 inset_host.call_void(
                                     "connectPage",
                                     "(JZ)V",
-                                    &[JValue::Long(0), JValue::Bool(edge_to_edge.into())],
+                                    &[JValue::Long(0), JValue::Bool(edge_to_edge)],
                                 );
                                 {
                                     let inset_host = inset_host.clone();
@@ -702,7 +700,11 @@ impl NavigationPlatform for super::platform::Android {
                                     "(F)V",
                                     &[JValue::Float(TITLE_TEXT_SIZE_SP)],
                                 );
-                                title_view.call_void("setSingleLine", "(Z)V", &[JValue::Bool(1)]);
+                                title_view.call_void(
+                                    "setSingleLine",
+                                    "(Z)V",
+                                    &[JValue::Bool(true)],
+                                );
                                 let title_pad = dp(px_per_dp, 8.0);
                                 title_view.call_void(
                                     "setPadding",
@@ -720,7 +722,7 @@ impl NavigationPlatform for super::platform::Android {
                                     let title = options.title.clone();
                                     route_ctx.create_effect(move |_, _| {
                                         title_view.set_text("setText", &title.read());
-                                        bar_layout.call_void("requestLayout", "()V", &[]);
+                                        request_layout(&bar_layout);
                                     });
                                 }
                                 bar_layout.call_void(
@@ -772,7 +774,7 @@ impl NavigationPlatform for super::platform::Android {
                                                 if is_rtl { "→" } else { "←" },
                                             );
                                         }
-                                        bar_layout.call_void("requestLayout", "()V", &[]);
+                                        request_layout(&bar_layout);
                                     });
                                 }
 

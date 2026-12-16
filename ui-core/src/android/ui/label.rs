@@ -62,89 +62,87 @@ static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
 
 static PROP_MAX_LINES: Prop<Label, TextView, Option<usize>> = Prop::new(|view, lines| {
     use jni::objects::JObject;
-    let mut env = crate::android::java::env();
-    let truncate = if lines.is_some() {
-        let value = env
-            .get_static_field(
-                "android/text/TextUtils$TruncateAt",
-                "END",
-                "Landroid/text/TextUtils$TruncateAt;",
-            )
-            .and_then(|value| value.l());
-        crate::android::java::check(&env, value, "trailing ellipsis")
-    } else {
-        JObject::null()
-    };
-    view.call_void(
-        "setMaxLines",
-        "(I)V",
-        &[JValue::Int(lines.map_or(i32::MAX, |lines| {
-            lines.clamp(1, i32::MAX as usize) as i32
-        }))],
-    );
-    view.call_void(
-        "setEllipsize",
-        "(Landroid/text/TextUtils$TruncateAt;)V",
-        &[JValue::Object(&truncate)],
-    );
-    let _ = env.delete_local_ref(truncate);
+    crate::android::java::with_env(|env| {
+        let truncate = if lines.is_some() {
+            let value = env
+                .get_static_field(
+                    jni::jni_str!("android/text/TextUtils$TruncateAt"),
+                    jni::jni_str!("END"),
+                    jni::jni_sig!("Landroid/text/TextUtils$TruncateAt;"),
+                )
+                .and_then(|value| value.l());
+            crate::android::java::check(env, value, "trailing ellipsis")
+        } else {
+            JObject::null()
+        };
+        view.call_void(
+            "setMaxLines",
+            "(I)V",
+            &[JValue::Int(lines.map_or(i32::MAX, |lines| {
+                lines.clamp(1, i32::MAX as usize) as i32
+            }))],
+        );
+        view.call_void(
+            "setEllipsize",
+            "(Landroid/text/TextUtils$TruncateAt;)V",
+            &[JValue::Object(&truncate)],
+        );
+        env.delete_local_ref(truncate);
+    })
 });
 
 static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight| {
-    use crate::android::java::{check, env};
+    use crate::android::java::{check, with_env};
     use jni::objects::JObject;
-    let mut env = env();
-    let version = env
-        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
-        .and_then(|value| value.i());
-    if check(&env, version, "Android SDK version") < 28 {
+    with_env(|env| {
+        let version = env
+            .get_static_field(
+                jni::jni_str!("android/os/Build$VERSION"),
+                jni::jni_str!("SDK_INT"),
+                jni::jni_sig!("I"),
+            )
+            .and_then(|value| value.i());
+        if check(env, version, "Android SDK version") < 28 {
+            view.call_void(
+                "setTypeface",
+                "(Landroid/graphics/Typeface;I)V",
+                &[
+                    JValue::Object(&JObject::null()),
+                    JValue::Int(i32::from(matches!(
+                        weight,
+                        FontWeight::Semibold | FontWeight::Bold
+                    ))),
+                ],
+            );
+            return;
+        }
+        let typeface = env
+            .call_static_method(
+                jni::jni_str!("android/graphics/Typeface"),
+                jni::jni_str!("create"),
+                jni::jni_sig!("(Landroid/graphics/Typeface;IZ)Landroid/graphics/Typeface;"),
+                &[
+                    JValue::Object(&JObject::null()),
+                    JValue::Int(weight as i32),
+                    JValue::Bool(false),
+                ],
+            )
+            .and_then(|value| value.l());
+        let typeface = check(env, typeface, "create font with weight");
         view.call_void(
             "setTypeface",
-            "(Landroid/graphics/Typeface;I)V",
-            &[
-                JValue::Object(&JObject::null()),
-                JValue::Int(i32::from(matches!(
-                    weight,
-                    FontWeight::Semibold | FontWeight::Bold
-                ))),
-            ],
+            "(Landroid/graphics/Typeface;)V",
+            &[JValue::Object(&typeface)],
         );
-        return;
-    }
-    let typeface = env
-        .call_static_method(
-            "android/graphics/Typeface",
-            "create",
-            "(Landroid/graphics/Typeface;IZ)Landroid/graphics/Typeface;",
-            &[
-                JValue::Object(&JObject::null()),
-                JValue::Int(weight as i32),
-                JValue::Bool(0),
-            ],
-        )
-        .and_then(|value| value.l());
-    let typeface = check(&env, typeface, "create font with weight");
-    view.call_void(
-        "setTypeface",
-        "(Landroid/graphics/Typeface;)V",
-        &[JValue::Object(&typeface)],
-    );
-    let _ = env.delete_local_ref(typeface);
+        env.delete_local_ref(typeface);
+    })
 });
 
 static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectable| {
-    view.call_void(
-        "setTextIsSelectable",
-        "(Z)V",
-        &[JValue::Bool(u8::from(selectable))],
-    );
+    view.call_void("setTextIsSelectable", "(Z)V", &[JValue::Bool(selectable)]);
     // Prevent an enclosing ScrollView from jumping to the TextView's edge when
     // a tall selectable label gains touch focus to start a text selection.
-    view.call_void(
-        "setRevealOnFocusHint",
-        "(Z)V",
-        &[JValue::Bool(u8::from(!selectable))],
-    );
+    view.call_void("setRevealOnFocusHint", "(Z)V", &[JValue::Bool(!selectable)]);
 });
 
 impl widgets::Label for Label {
@@ -221,46 +219,52 @@ impl widgets::Label for Label {
 }
 
 pub(super) fn semantic_color(view: &JavaObject, attribute: &str, fallback: u32) -> u32 {
-    use crate::android::java::{check, env};
-    let mut env = env();
-    let attr = env
-        .get_static_field("android/R$attr", attribute, "I")
-        .and_then(|value| value.i());
-    let attr = check(&env, attr, attribute);
-    let attrs = check(&env, env.new_int_array(1), "color attribute array");
-    check(
-        &env,
-        env.set_int_array_region(&attrs, 0, &[attr]),
-        "set color attribute",
-    );
-    let context = view
-        .call("getContext", "()Landroid/content/Context;", &[])
-        .l()
-        .expect("view context");
-    let typed = env
-        .call_method(
-            &context,
-            "obtainStyledAttributes",
-            "([I)Landroid/content/res/TypedArray;",
-            &[JValue::Object(&attrs)],
-        )
-        .and_then(|typed| typed.l());
-    let typed = check(&env, typed, "obtain color attributes");
-    let value = env
-        .call_method(
-            &typed,
-            "getColor",
-            "(II)I",
-            &[JValue::Int(0), JValue::Int(fallback as i32)],
-        )
-        .and_then(|value| value.i());
-    let value = check(&env, value, "read themed color");
-    let recycled = env.call_method(&typed, "recycle", "()V", &[]);
-    check(&env, recycled, "recycle color attributes");
-    for object in [context, typed, attrs.into()] {
-        let _ = env.delete_local_ref(object);
-    }
-    value as u32
+    use crate::android::java::{check, with_env};
+    with_env(|env| {
+        let attr = env
+            .get_static_field(
+                jni::jni_str!("android/R$attr"),
+                jni::strings::JNIString::new(attribute),
+                jni::jni_sig!("I"),
+            )
+            .and_then(|value| value.i());
+        let attr = check(env, attr, attribute);
+        let attrs = env.new_int_array(1);
+        let attrs = check(env, attrs, "color attribute array");
+        check(
+            env,
+            attrs.set_region(env, 0, &[attr]),
+            "set color attribute",
+        );
+        let context = view
+            .call(env, "getContext", "()Landroid/content/Context;", &[])
+            .l()
+            .expect("view context");
+        let typed = env
+            .call_method(
+                &context,
+                jni::jni_str!("obtainStyledAttributes"),
+                jni::jni_sig!("([I)Landroid/content/res/TypedArray;"),
+                &[JValue::Object(&attrs)],
+            )
+            .and_then(|typed| typed.l());
+        let typed = check(env, typed, "obtain color attributes");
+        let value = env
+            .call_method(
+                &typed,
+                jni::jni_str!("getColor"),
+                jni::jni_sig!("(II)I"),
+                &[JValue::Int(0), JValue::Int(fallback as i32)],
+            )
+            .and_then(|value| value.i());
+        let value = check(env, value, "read themed color");
+        let recycled = env.call_method(&typed, jni::jni_str!("recycle"), jni::jni_sig!("()V"), &[]);
+        check(env, recycled, "recycle color attributes");
+        for object in [context, typed, attrs.into()] {
+            env.delete_local_ref(object);
+        }
+        value as u32
+    })
 }
 
 pub(super) fn native_color(view: &JavaObject, color: Color) -> u32 {
@@ -297,7 +301,7 @@ pub(super) fn apply_color_state_list(
     argb: u32,
     disabled_alpha_scale: f32,
 ) {
-    use crate::android::java::{check, env};
+    use crate::android::java::{check, with_env};
     use jni::objects::JObject;
 
     let [a, r, g, b] = argb.to_be_bytes();
@@ -306,49 +310,56 @@ pub(super) fn apply_color_state_list(
         .clamp(0.0, 255.0) as u8;
     let disabled_argb = u32::from_be_bytes([disabled_a, r, g, b]);
 
-    let mut env = env();
-    let state_enabled = env
-        .get_static_field("android/R$attr", "state_enabled", "I")
-        .and_then(|v| v.i());
-    let state_enabled = check(&env, state_enabled, "android.R.attr.state_enabled");
+    with_env(|env| {
+        let state_enabled = env
+            .get_static_field(
+                jni::jni_str!("android/R$attr"),
+                jni::jni_str!("state_enabled"),
+                jni::jni_sig!("I"),
+            )
+            .and_then(|v| v.i());
+        let state_enabled = check(env, state_enabled, "android.R.attr.state_enabled");
 
-    let disabled_row = check(&env, env.new_int_array(1), "disabled state row");
-    check(
-        &env,
-        env.set_int_array_region(&disabled_row, 0, &[-state_enabled]),
-        "set disabled state",
-    );
-    let default_row = check(&env, env.new_int_array(0), "default state row");
-    let states = env.new_object_array(2, "[I", JObject::null());
-    let states = check(&env, states, "state matrix");
-    let res = env.set_object_array_element(&states, 0, &disabled_row);
-    check(&env, res, "set disabled state row");
-    let res = env.set_object_array_element(&states, 1, &default_row);
-    check(&env, res, "set default state row");
+        let disabled_row = env.new_int_array(1);
+        let disabled_row = check(env, disabled_row, "disabled state row");
+        check(
+            env,
+            disabled_row.set_region(env, 0, &[-state_enabled]),
+            "set disabled state",
+        );
+        let default_row = env.new_int_array(0);
+        let default_row = check(env, default_row, "default state row");
+        let states = env.new_object_array(2, jni::jni_str!("[I"), JObject::null());
+        let states = check(env, states, "state matrix");
+        let res = states.set_element(env, 0, &disabled_row);
+        check(env, res, "set disabled state row");
+        let res = states.set_element(env, 1, &default_row);
+        check(env, res, "set default state row");
 
-    let colors = env.new_int_array(2);
-    let colors = check(&env, colors, "state colors");
-    let res = env.set_int_array_region(&colors, 0, &[disabled_argb as i32, argb as i32]);
-    check(&env, res, "set state colors");
+        let colors = env.new_int_array(2);
+        let colors = check(env, colors, "state colors");
+        let res = colors.set_region(env, 0, &[disabled_argb as i32, argb as i32]);
+        check(env, res, "set state colors");
 
-    let list = env.new_object(
-        "android/content/res/ColorStateList",
-        "([[I[I)V",
-        &[JValue::Object(&states), JValue::Object(&colors)],
-    );
-    let list = check(&env, list, "ColorStateList");
-    view.call_void(
-        method,
-        "(Landroid/content/res/ColorStateList;)V",
-        &[JValue::Object(&list)],
-    );
-    for obj in [
-        list,
-        colors.into(),
-        states.into(),
-        default_row.into(),
-        disabled_row.into(),
-    ] {
-        let _ = env.delete_local_ref(obj);
-    }
+        let list = env.new_object(
+            jni::jni_str!("android/content/res/ColorStateList"),
+            jni::jni_sig!("([[I[I)V"),
+            &[JValue::Object(&states), JValue::Object(&colors)],
+        );
+        let list = check(env, list, "ColorStateList");
+        view.call_void(
+            method,
+            "(Landroid/content/res/ColorStateList;)V",
+            &[JValue::Object(&list)],
+        );
+        for obj in [
+            list,
+            colors.into(),
+            states.into(),
+            default_row.into(),
+            disabled_row.into(),
+        ] {
+            env.delete_local_ref(obj);
+        }
+    })
 }

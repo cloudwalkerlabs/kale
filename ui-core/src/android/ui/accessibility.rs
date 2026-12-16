@@ -24,36 +24,37 @@ impl NativeAccessibility for JavaObject {
                 Some(AccessibilityRole::SearchField) => 5,
                 Some(AccessibilityRole::Summary) => 6,
             };
-            let env = java::env();
-            let j_label = a11y
-                .label
-                .as_deref()
-                .map(|s| java::check(&env, env.new_string(s), "a11y label"));
-            let j_hint = a11y
-                .hint
-                .as_deref()
-                .map(|s| java::check(&env, env.new_string(s), "a11y hint"));
-            let null = JObject::null();
-            let label_obj: &JObject = j_label.as_deref().unwrap_or(&null);
-            let hint_obj: &JObject = j_hint.as_deref().unwrap_or(&null);
-            java::call_static_void(
-                CLASS,
-                "applyAccessibility",
-                "(Landroid/view/View;Ljava/lang/String;Ljava/lang/String;IZ)V",
-                &[
-                    JValue::Object(view.as_obj()),
-                    JValue::Object(label_obj),
-                    JValue::Object(hint_obj),
-                    JValue::Int(role),
-                    JValue::Bool(u8::from(a11y.hidden)),
-                ],
-            );
-            if let Some(s) = j_label {
-                let _ = env.delete_local_ref(s);
-            }
-            if let Some(s) = j_hint {
-                let _ = env.delete_local_ref(s);
-            }
+            java::with_env(|env| {
+                let j_label = a11y.label.as_deref().map(|s| {
+                    let string = env.new_string(s);
+                    java::check(env, string, "a11y label")
+                });
+                let j_hint = a11y.hint.as_deref().map(|s| {
+                    let string = env.new_string(s);
+                    java::check(env, string, "a11y hint")
+                });
+                let null = JObject::null();
+                let label_obj: &JObject = j_label.as_deref().unwrap_or(&null);
+                let hint_obj: &JObject = j_hint.as_deref().unwrap_or(&null);
+                java::call_static_void(
+                    CLASS,
+                    "applyAccessibility",
+                    "(Landroid/view/View;Ljava/lang/String;Ljava/lang/String;IZ)V",
+                    &[
+                        JValue::Object(view.as_obj()),
+                        JValue::Object(label_obj),
+                        JValue::Object(hint_obj),
+                        JValue::Int(role),
+                        JValue::Bool(a11y.hidden),
+                    ],
+                );
+                if let Some(s) = j_label {
+                    env.delete_local_ref(s);
+                }
+                if let Some(s) = j_hint {
+                    env.delete_local_ref(s);
+                }
+            })
         });
     }
 }

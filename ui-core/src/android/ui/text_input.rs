@@ -16,16 +16,16 @@
 use super::{EditTextView, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::android::app::register;
-use crate::android::java::env;
+use crate::android::java::with_env;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
     Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
     TextEditor, WithModifier,
 };
-use jni::JNIEnv;
 use jni::objects::{JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
+use jni::{Env, EnvUnowned};
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
@@ -211,32 +211,29 @@ impl Shared {
 }
 
 fn apply_edit(view: &EditTextView, range: Range<usize>, text: &str) {
-    let env = env();
-    let string = crate::android::java::check(&env, env.new_string(text), "new_string");
-    view.call_void(
-        "applyEdit",
-        "(IILjava/lang/String;)V",
-        &[
-            JValue::Int(range.start as jint),
-            JValue::Int(range.end as jint),
-            JValue::Object(&string),
-        ],
-    );
-    let _ = env.delete_local_ref(string);
+    with_env(|env| {
+        let string = env.new_string(text);
+        let string = crate::android::java::check(env, string, "new_string");
+        view.call_void(
+            "applyEdit",
+            "(IILjava/lang/String;)V",
+            &[
+                JValue::Int(range.start as jint),
+                JValue::Int(range.end as jint),
+                JValue::Object(&string),
+            ],
+        );
+        env.delete_local_ref(string);
+    })
 }
 
 fn view_text(view: &EditTextView) -> String {
     let text = view
         .call_object("getText", "()Landroid/text/Editable;", &[])
         .expect("an EditText always has text");
-    let string = text
-        .call_object("toString", "()Ljava/lang/String;", &[])
-        .expect("toString is never null");
-    let mut env = env();
-    let string = JString::from(env.new_local_ref(string.as_obj()).expect("local ref"));
-    let result: String = env.get_string(&string).expect("Java string").into();
-    let _ = env.delete_local_ref(string);
-    result
+    text.try_call_string("toString")
+        .expect("Java string")
+        .expect("toString is never null")
 }
 
 fn utf16_len(text: &str) -> usize {
@@ -265,7 +262,7 @@ fn ordered(start: jint, end: jint) -> Range<usize> {
 }
 
 extern "system" fn native_replace(
-    mut env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     start: jint,
@@ -273,13 +270,13 @@ extern "system" fn native_replace(
     text: JString,
     composing: jboolean,
 ) -> jboolean {
-    let text: String = env.get_string(&text).expect("Java string").into();
+    let text = with_env(|env| text.try_to_string(env).expect("Java string"));
     let shared = unsafe { shared_from_handle(handle) };
-    shared.replace(ordered(start, end), text, composing != 0) as jboolean
+    shared.replace(ordered(start, end), text, composing)
 }
 
 extern "system" fn native_selection_changed(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     start: jint,
@@ -292,36 +289,36 @@ extern "system" fn native_selection_changed(
 }
 
 extern "system" fn native_end_batch_edit(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     composing: jboolean,
 ) {
-    unsafe { shared_from_handle(handle) }.end_batch_edit(composing != 0);
+    unsafe { shared_from_handle(handle) }.end_batch_edit(composing);
 }
 
 extern "system" fn native_focus_changed(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     focused: jboolean,
 ) {
     if let Some(report) = unsafe { shared_from_handle(handle) }.report_focus.get() {
-        report(focused != 0);
+        report(focused);
     }
 }
 
-extern "system" fn native_submit(_env: JNIEnv, _class: JClass, handle: jlong) {
+extern "system" fn native_submit(_env: EnvUnowned, _class: JClass, handle: jlong) {
     if let Some(submit) = &unsafe { shared_from_handle(handle) }.submit {
         submit();
     }
 }
 
-extern "system" fn native_release(_env: JNIEnv, _class: JClass, handle: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong) {
     drop(unsafe { Box::from_raw(handle as *mut Rc<Shared>) });
 }
 
-pub(crate) fn register_natives(env: &mut JNIEnv) {
+pub(crate) fn register_natives(env: &mut Env) {
     register(
         env,
         CLASS,
@@ -445,7 +442,7 @@ impl Component for TextInput {
                 view.call_void(
                     "setInputAccess",
                     "(ZZ)V",
-                    &[JValue::Bool(enabled.into()), JValue::Bool(read_only.into())],
+                    &[JValue::Bool(enabled), JValue::Bool(read_only)],
                 );
             });
         }
@@ -453,9 +450,9 @@ impl Component for TextInput {
         if let Some(focus) = focus {
             let focus_view = view.clone();
             if let Some(report) = focus.bind(ctx, move |focused| {
-                focus_view.call_void("setInputFocused", "(Z)V", &[JValue::Bool(focused.into())]);
+                focus_view.call_void("setInputFocused", "(Z)V", &[JValue::Bool(focused)]);
             }) {
-                report(view.call("hasFocus", "()Z", &[]).z().expect("boolean"));
+                report(view.call_bool("hasFocus"));
                 let _ = shared.report_focus.set(Box::new(report));
             }
         }

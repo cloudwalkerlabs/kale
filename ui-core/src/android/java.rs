@@ -1,36 +1,48 @@
 //! Thin helpers over the `jni` crate.
-//!
-//! All UI work happens on the Android main thread, which is always attached to
-//! the JVM, so [`env`] is a cheap `GetEnv` call rather than an attach.
 
-use jni::errors::{Error, Result};
-use jni::objects::{GlobalRef, JClass, JObject, JValue, JValueOwned};
-use jni::{JNIEnv, JavaVM};
+use jni::errors::{Error, JniError, Result};
+use jni::objects::{JClass, JObject, JString};
+use jni::refs::{Global, IntoAuto, Reference};
+use jni::signature::RuntimeMethodSignature;
+use jni::strings::JNIString;
+use jni::{Env, JValue, JValueOwned, JavaVM};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
-static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
-static APP_CLASSES: LazyLock<Mutex<HashMap<&'static str, GlobalRef>>> =
+type AppClass = Arc<Global<JClass<'static>>>;
+
+static APP_CLASSES: LazyLock<Mutex<HashMap<&'static str, AppClass>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) fn keep_app_class(env: &JNIEnv, name: &'static str, class: &JClass) {
+pub(crate) fn keep_app_class(env: &Env, name: &'static str, class: &JClass) {
     let class = check(env, env.new_global_ref(class), name);
-    APP_CLASSES.lock().unwrap().insert(name, class);
+    APP_CLASSES.lock().unwrap().insert(name, Arc::new(class));
 }
 
-pub(crate) fn app_class(name: &str) -> Option<GlobalRef> {
+pub(crate) fn app_class(name: &str) -> Option<AppClass> {
     APP_CLASSES.lock().unwrap().get(name).cloned()
 }
 
+pub(crate) fn static_method<'local>(
+    env: &mut Env<'local>,
+    class: &str,
+    name: &str,
+    sig: &str,
+    args: &[JValue],
+) -> Result<JValueOwned<'local>> {
+    let name = JNIString::new(name);
+    let sig = RuntimeMethodSignature::from_str(sig)?;
+    match app_class(class) {
+        Some(class) => env.call_static_method(&**class, name, sig.method_signature(), args),
+        None => env.call_static_method(JNIString::new(class), name, sig.method_signature(), args),
+    }
+}
+
 pub(crate) fn call_static_void(class: &str, name: &str, sig: &str, args: &[JValue]) {
-    let mut env = env();
-    let result = match app_class(class) {
-        Some(app_class) => {
-            env.call_static_method(<&JClass>::from(app_class.as_obj()), name, sig, args)
-        }
-        None => env.call_static_method(class, name, sig, args),
-    };
-    check(&env, result, name);
+    with_env(|env| {
+        let result = static_method(env, class, name, sig, args);
+        check(env, result, name);
+    });
 }
 
 pub(crate) fn call_static_object(
@@ -39,46 +51,34 @@ pub(crate) fn call_static_object(
     sig: &str,
     args: &[JValue],
 ) -> Option<JavaObject> {
-    let mut env = env();
-    let result = match app_class(class) {
-        Some(app_class) => {
-            env.call_static_method(<&JClass>::from(app_class.as_obj()), name, sig, args)
+    with_env(|env| {
+        let result = static_method(env, class, name, sig, args);
+        let object = check(env, result, name).l().expect("object return");
+        JavaObject::from_local(env, object)
+    })
+}
+
+/// Borrows the current JNI frame, attaching the thread if needed.
+pub(crate) fn with_env<T>(f: impl FnOnce(&mut Env) -> T) -> T {
+    let vm = JavaVM::singleton().expect("JavaVM not initialised");
+    let mut f = Some(f);
+    let result = vm.with_top_local_frame(|env| Ok(f.take().unwrap()(env)));
+    match result {
+        Err(Error::JniCall(JniError::ThreadDetached)) => {
+            vm.attach_current_thread(|env| Ok(f.unwrap()(env)))
         }
-        None => env.call_static_method(class, name, sig, args),
-    };
-    let obj = check(&env, result, name).l().expect("object return");
-    if obj.is_null() {
-        return None;
+        result => result,
     }
-    let wrapped = JavaObject::new(&env, &obj);
-    let _ = env.delete_local_ref(obj);
-    Some(wrapped)
-}
-
-pub(crate) fn init_vm(vm: JavaVM) {
-    let _ = JAVA_VM.set(vm);
-}
-
-pub(crate) fn vm() -> &'static JavaVM {
-    JAVA_VM
-        .get()
-        .expect("JavaVM not initialised: was `android_main!` used?")
-}
-
-/// The JNI environment for the current thread, attaching it if necessary.
-pub(crate) fn env() -> JNIEnv<'static> {
-    vm().get_env()
-        .or_else(|_| vm().attach_current_thread_permanently())
-        .expect("attach current thread to the JVM")
+    .expect("get current thread JNI environment")
 }
 
 /// Unwraps a JNI result. A pending Java exception is printed to logcat and
 /// cleared before panicking, so it never leaks into unrelated JNI calls.
-pub(crate) fn check<T>(env: &JNIEnv, result: Result<T>, what: &str) -> T {
+pub(crate) fn check<T>(env: &Env, result: Result<T>, what: &str) -> T {
     clear_exception(env, result).unwrap_or_else(|err| panic!("JNI call failed ({what}): {err}"))
 }
 
-fn clear_exception<T>(env: &JNIEnv, result: Result<T>) -> Result<T> {
+fn clear_exception<T>(env: &Env, result: Result<T>) -> Result<T> {
     if matches!(result, Err(Error::JavaException)) {
         let _ = env.exception_describe();
         let _ = env.exception_clear();
@@ -88,122 +88,173 @@ fn clear_exception<T>(env: &JNIEnv, result: Result<T>) -> Result<T> {
 
 /// A global reference to a Java object.
 ///
-/// Equality is reference identity of the underlying `GlobalRef`: clones of the
+/// Equality is reference identity of the underlying global: clones of the
 /// same `JavaObject` compare equal, two separately created global refs to the
-/// same Java object do not. This is all the view registries need and avoids a
-/// JNI round-trip per comparison.
+/// same Java object do not.
 #[derive(Clone, Debug)]
-pub struct JavaObject(GlobalRef);
+pub struct JavaObject(Arc<Global<JObject<'static>>>);
 
 impl PartialEq for JavaObject {
     fn eq(&self, other: &Self) -> bool {
-        self.0.as_obj().as_raw() == other.0.as_obj().as_raw()
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
 impl Eq for JavaObject {}
 
 impl JavaObject {
-    pub fn new(env: &JNIEnv, obj: &JObject) -> Self {
-        Self(check(env, env.new_global_ref(obj), "new_global_ref"))
+    pub fn new(env: &Env, obj: &JObject) -> Self {
+        Self(Arc::new(check(
+            env,
+            env.new_global_ref(obj),
+            "new_global_ref",
+        )))
+    }
+
+    fn from_local(env: &Env, object: JObject) -> Option<Self> {
+        if object.is_null() {
+            return None;
+        }
+        let object = object.auto();
+        Some(Self::new(env, &object))
     }
 
     /// Instantiates `class` with the given constructor.
     pub fn construct(class: &str, sig: &str, args: &[JValue]) -> Self {
-        let mut env = env();
-        // A layout or tick can construct widgets outside a Java native-method
-        // frame, where FindClass only sees the boot class loader.
-        let app_class = APP_CLASSES.lock().unwrap().get(class).cloned();
-        let obj = match app_class {
-            Some(app_class) => env.new_object(&app_class, sig, args),
-            None => env.new_object(class, sig, args),
-        };
-        let obj = check(&env, obj, class);
-        let this = Self::new(&env, &obj);
-        let _ = env.delete_local_ref(obj);
-        this
+        with_env(|env| {
+            let sig = check(env, RuntimeMethodSignature::from_str(sig), class);
+            // Looper callbacks can run outside a Java native-method frame.
+            let obj = match app_class(class) {
+                Some(class) => env.new_object(&**class, sig.method_signature(), args),
+                None => env.new_object(JNIString::new(class), sig.method_signature(), args),
+            };
+            let obj = check(env, obj, class).auto();
+            Self::new(env, &obj)
+        })
     }
 
     pub fn as_obj(&self) -> &JObject<'static> {
-        self.0.as_obj()
+        &self.0
     }
 
-    pub fn call(&self, name: &str, sig: &str, args: &[JValue]) -> JValueOwned<'static> {
-        self.try_call(name, sig, args)
+    /// Calls a Java method and returns its value in the supplied JNI frame.
+    /// Use `call_object` to keep an object result past the frame.
+    pub fn call<'local>(
+        &self,
+        env: &mut Env<'local>,
+        name: &str,
+        sig: &str,
+        args: &[JValue],
+    ) -> JValueOwned<'local> {
+        self.try_call(env, name, sig, args)
             .unwrap_or_else(|err| panic!("JNI call failed ({name}): {err}"))
     }
 
-    /// Calls a Java method whose failure the caller can handle. A pending Java
-    /// exception is logged and cleared before returning the error.
-    pub fn try_call(&self, name: &str, sig: &str, args: &[JValue]) -> Result<JValueOwned<'static>> {
-        let mut env = env();
-        let result = env.call_method(self.as_obj(), name, sig, args);
-        clear_exception(&env, result)
+    /// Calls a method in the supplied JNI frame. Java exceptions are logged
+    /// and cleared before returning the error.
+    pub fn try_call<'local>(
+        &self,
+        env: &mut Env<'local>,
+        name: &str,
+        sig: &str,
+        args: &[JValue],
+    ) -> Result<JValueOwned<'local>> {
+        let result = env.call_method(
+            self.as_obj(),
+            JNIString::new(name),
+            RuntimeMethodSignature::from_str(sig)?.method_signature(),
+            args,
+        );
+        clear_exception(env, result)
     }
 
     pub fn call_void(&self, name: &str, sig: &str, args: &[JValue]) {
-        self.call(name, sig, args);
+        with_env(|env| {
+            self.call(env, name, sig, args);
+        });
+    }
+
+    pub fn call_bool(&self, name: &str) -> bool {
+        with_env(|env| {
+            self.call(env, name, "()Z", &[])
+                .z()
+                .expect("boolean return")
+        })
     }
 
     pub fn call_int(&self, name: &str) -> i32 {
-        self.call(name, "()I", &[]).i().expect("int return")
+        self.call_int_with_args(name, "()I", &[])
+    }
+
+    pub(crate) fn call_int_with_args(&self, name: &str, sig: &str, args: &[JValue]) -> i32 {
+        with_env(|env| self.call(env, name, sig, args).i().expect("int return"))
     }
 
     /// Calls a method returning an object and wraps it in a global ref.
     pub fn call_object(&self, name: &str, sig: &str, args: &[JValue]) -> Option<JavaObject> {
-        let obj = self.call(name, sig, args).l().expect("object return");
-        if obj.is_null() {
-            return None;
-        }
-        let env = env();
-        let result = Self::new(&env, &obj);
-        let _ = env.delete_local_ref(obj);
-        Some(result)
+        with_env(|env| {
+            let obj = self.call(env, name, sig, args).l().expect("object return");
+            Self::from_local(env, obj)
+        })
     }
 
-    /// Calls a Java method returning a nullable String.
+    /// Calls a method returning a nullable String.
     pub fn try_call_string(&self, name: &str) -> Result<Option<String>> {
-        let object = self.try_call(name, "()Ljava/lang/String;", &[])?.l()?;
-        if object.is_null() {
-            return Ok(None);
-        }
-        let mut env = env();
-        let string = jni::objects::JString::from(object);
-        let result = env.get_string(&string).map(String::from);
-        let result = clear_exception(&env, result);
-        let _ = env.delete_local_ref(string);
-        result.map(Some)
+        with_env(|env| {
+            let object = self.try_call(env, name, "()Ljava/lang/String;", &[])?.l()?;
+            if object.is_null() {
+                return Ok(None);
+            }
+            let object = object.auto();
+            let result = env
+                .as_cast::<JString>(&*object)
+                .and_then(|value| value.try_to_string(env));
+            clear_exception(env, result).map(Some)
+        })
     }
 
     pub fn set_long_field(&self, name: &str, value: i64) {
-        let mut env = env();
-        let result = env.set_field(self.as_obj(), name, "J", JValue::Long(value));
-        check(&env, result, name);
+        with_env(|env| {
+            let result = env.set_field(
+                self.as_obj(),
+                JNIString::new(name),
+                jni::jni_sig!("J"),
+                JValue::Long(value),
+            );
+            check(env, result, name);
+        });
     }
 
     pub fn is_same(&self, other: &JObject) -> bool {
-        let env = env();
-        let result = env.is_same_object(self.as_obj(), other);
-        check(&env, result, "is_same_object")
+        with_env(|env| {
+            check(
+                env,
+                env.is_same_object(self.as_obj(), other),
+                "is_same_object",
+            )
+        })
     }
 
     /// Calls a `(CharSequence)V` setter such as `TextView.setText`.
     pub fn set_text(&self, method: &str, text: &str) {
-        let env = env();
-        let string = check(&env, env.new_string(text), "new_string");
-        self.call_void(
-            method,
-            "(Ljava/lang/CharSequence;)V",
-            &[JValue::Object(&string)],
-        );
-        let _ = env.delete_local_ref(string);
+        with_env(|env| {
+            let result = env.new_string(text);
+            let string = check(env, result, "new_string").auto();
+            self.call(
+                env,
+                method,
+                "(Ljava/lang/CharSequence;)V",
+                &[JValue::Object(&*string)],
+            );
+        });
     }
-}
 
-impl JavaObject {
     pub fn get_float_field(&self, name: &str) -> f32 {
-        let mut env = env();
-        let result = env.get_field(self.as_obj(), name, "F").and_then(|v| v.f());
-        check(&env, result, name)
+        with_env(|env| {
+            let result = env
+                .get_field(self.as_obj(), JNIString::new(name), jni::jni_sig!("F"))
+                .and_then(|v| v.f());
+            check(env, result, name)
+        })
     }
 }
