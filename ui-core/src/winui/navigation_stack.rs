@@ -1351,17 +1351,16 @@ mod tests {
         let (dw1, pw1) = cache.resolve_measure_widths(f32::INFINITY);
         assert_eq!(dw1, initial_pref);
         assert_eq!(pw1, initial_pref);
-        commit_all(&mut cache, &cache.plan(pw1, false));
+        let plan1 = cache.plan(pw1, false);
+        commit_all(&mut cache, &plan1);
         assert_eq!(cache.vis_overflow, Some(false));
 
         // 2. Temporary narrow arrange at 140 DIP triggers overflow and schedules sync.
         let narrow_plan = cache.plan(140.0, false);
         assert!(narrow_plan.overflow.is_some());
         assert!(cache.record_arrange(140.0, &narrow_plan));
-        commit_all(
-            &mut cache,
-            &cache.plan(cache.pending_reconcile_width().unwrap(), false),
-        );
+        let sync1 = cache.plan(cache.pending_reconcile_width().unwrap(), false);
+        commit_all(&mut cache, &sync1);
         assert_eq!(cache.vis_overflow, Some(true));
 
         // 3. An action label grows (+80 DIP) while the measure constraint stays unconstrained.
@@ -1375,16 +1374,15 @@ mod tests {
         let (dw2, pw2) = cache.resolve_measure_widths(f32::INFINITY);
         assert_eq!(dw2, grown_pref);
         assert_eq!(pw2, 140.0);
-        commit_all(&mut cache, &cache.plan(pw2, false));
+        let plan2 = cache.plan(pw2, false);
+        commit_all(&mut cache, &plan2);
 
         // 4. Parent releases the temporary width limit and arranges at the reported desired width.
         let released_plan = cache.plan(dw2, false);
         assert!(released_plan.overflow.is_none());
         assert!(cache.record_arrange(dw2, &released_plan));
-        commit_all(
-            &mut cache,
-            &cache.plan(cache.pending_reconcile_width().unwrap(), false),
-        );
+        let sync2 = cache.plan(cache.pending_reconcile_width().unwrap(), false);
+        commit_all(&mut cache, &sync2);
         assert_eq!(cache.vis_overflow, Some(false));
         assert!(cache.vis_trailing.iter().all(|v| *v == Some(true)));
 
@@ -1393,8 +1391,10 @@ mod tests {
             let (dw, pw) = cache.resolve_measure_widths(f32::INFINITY);
             assert_eq!(dw, grown_pref);
             assert_eq!(pw, grown_pref);
-            assert_eq!(commit_all(&mut cache, &cache.plan(pw, false)), 0);
-            assert!(!cache.record_arrange(grown_pref, &cache.plan(grown_pref, false)));
+            let mp = cache.plan(pw, false);
+            assert_eq!(commit_all(&mut cache, &mp), 0);
+            let ap = cache.plan(grown_pref, false);
+            assert!(!cache.record_arrange(grown_pref, &ap));
         }
     }
 }
