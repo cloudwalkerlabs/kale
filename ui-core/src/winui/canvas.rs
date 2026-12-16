@@ -19,6 +19,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;
 use windows::Storage::Streams::IBuffer;
+use windows::Win32::Foundation::{E_BOUNDS, E_INVALIDARG};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
@@ -38,10 +39,8 @@ use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmap, IWICImagingFactory,
     WICBitmapCacheOnLoad, WICBitmapLockRead, WICRect,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
-use windows::Win32::System::WinRT::{
-    IActivationFactory, IBufferByteAccess, RoGetActivationFactory,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::WinRT::{IBufferByteAccess, RoGetActivationFactory};
 use windows_core::{
     GUID, HRESULT, IInspectable, IInspectable_Vtbl, IUnknown, Interface, Result as WinResult, Type,
 };
@@ -496,6 +495,10 @@ impl DrawContext for D2dDrawContext<'_> {
     }
 }
 
+// Exact Windows App SDK (WinUI 3) IID for
+// `Microsoft.UI.Xaml.Media.Imaging.IWriteableBitmapFactory`.
+const IID_IWRITEABLE_BITMAP_FACTORY: GUID = GUID::from_u128(0x26E861D9_B080_512B_96C4_80050E7E08D1);
+
 #[repr(C)]
 struct IWriteableBitmapFactoryVtbl {
     base: IInspectable_Vtbl,
@@ -510,34 +513,14 @@ struct IWriteableBitmapVtbl {
     invalidate: unsafe extern "system" fn(*mut c_void) -> HRESULT,
 }
 
-fn find_first_interface(obj: &IInspectable, skip: Option<GUID>) -> WinResult<IUnknown> {
-    let mut count = 0u32;
-    let mut iids: *mut GUID = std::ptr::null_mut();
-    unsafe {
-        (Interface::vtable(obj).GetIids)(obj.as_raw(), &mut count, &mut iids).ok()?;
-        let result = (|| {
-            let slice = std::slice::from_raw_parts(iids, count as usize);
-            let iid = slice
-                .iter()
-                .copied()
-                .find(|id| Some(*id) != skip)
-                .ok_or_else(|| windows_core::Error::from_hresult(HRESULT(-2147467262)))?;
-            let mut out: *mut c_void = std::ptr::null_mut();
-            obj.query(&iid, &mut out).ok()?;
-            Ok(IUnknown::from_raw(out))
-        })();
-        CoTaskMemFree(Some(iids as *const c_void));
-        result
-    }
-}
-
 /// Thin WinRT interop wrapper over `Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap`
 /// (omitted from `naui-winui3` 0.20.1 bindings). Stores premultiplied BGRA8
 /// pixels directly with zero PNG/BMP serialization on redraw.
 struct WriteableBitmapHandle {
-    obj: IInspectable,
+    /// Owns the `IWriteableBitmap` interface pointer returned directly by
+    /// `IWriteableBitmapFactory::CreateInstanceWithDimensions`.
     iface: IUnknown,
-    _pixel_buffer: IBuffer,
+    pixel_buffer: IBuffer,
     byte_access: IBufferByteAccess,
 }
 
@@ -545,15 +528,26 @@ impl WriteableBitmapHandle {
     fn new(px_w: i32, px_h: i32) -> WinResult<Self> {
         let class_name = super::hstring("Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap");
         let factory_insp: IInspectable = unsafe { RoGetActivationFactory(&class_name)? };
-        let factory_iface = find_first_interface(&factory_insp, Some(IActivationFactory::IID))?;
-        let obj: IInspectable = unsafe {
+        let factory_iface = unsafe {
+            let mut raw: *mut c_void = std::ptr::null_mut();
+            factory_insp
+                .query(&IID_IWRITEABLE_BITMAP_FACTORY, &mut raw)
+                .ok()?;
+            if raw.is_null() {
+                return Err(windows_core::Error::from_hresult(E_INVALIDARG));
+            }
+            IUnknown::from_raw(raw)
+        };
+        let iface = unsafe {
             let vtbl = &*(*(factory_iface.as_raw() as *const *const IWriteableBitmapFactoryVtbl));
             let mut raw: *mut c_void = std::ptr::null_mut();
             (vtbl.create_instance_with_dimensions)(factory_iface.as_raw(), px_w, px_h, &mut raw)
                 .ok()?;
-            IInspectable::from_abi(raw)?
+            if raw.is_null() {
+                return Err(windows_core::Error::from_hresult(E_INVALIDARG));
+            }
+            IUnknown::from_raw(raw)
         };
-        let iface = find_first_interface(&obj, None)?;
         let pixel_buffer: IBuffer = unsafe {
             let vtbl = &*(*(iface.as_raw() as *const *const IWriteableBitmapVtbl));
             let mut buf_raw: *mut c_void = std::ptr::null_mut();
@@ -562,18 +556,20 @@ impl WriteableBitmapHandle {
         };
         let byte_access: IBufferByteAccess = pixel_buffer.cast()?;
         Ok(Self {
-            obj,
             iface,
-            _pixel_buffer: pixel_buffer,
+            pixel_buffer,
             byte_access,
         })
     }
 
     fn image_source(&self) -> WinResult<ImageSource> {
-        self.obj.cast::<ImageSource>()
+        self.iface.cast::<ImageSource>()
     }
 
     fn copy_from_wic(&self, wic_bitmap: &IWICBitmap, px_w: u32, px_h: u32) -> WinResult<()> {
+        if px_w == 0 || px_h == 0 {
+            return Ok(());
+        }
         let lock_rect = WICRect {
             X: 0,
             Y: 0,
@@ -587,10 +583,27 @@ impl WriteableBitmapHandle {
         unsafe { lock.GetDataPointer(&mut src_len, &mut src_ptr)? };
 
         let dst_ptr = unsafe { self.byte_access.Buffer()? };
-        let row_bytes = (px_w as usize) * 4;
+        let row_bytes = (px_w as usize)
+            .checked_mul(4)
+            .ok_or_else(|| windows_core::Error::from_hresult(E_INVALIDARG))?;
         let height_rows = px_h as usize;
-        debug_assert!(stride >= row_bytes);
-        debug_assert!((src_len as usize) >= stride.saturating_mul(height_rows));
+        let dst_required = height_rows
+            .checked_mul(row_bytes)
+            .ok_or_else(|| windows_core::Error::from_hresult(E_INVALIDARG))?;
+        let src_required = (height_rows - 1)
+            .checked_mul(stride)
+            .and_then(|offset| offset.checked_add(row_bytes))
+            .ok_or_else(|| windows_core::Error::from_hresult(E_INVALIDARG))?;
+        let dst_capacity = self.pixel_buffer.Capacity()? as usize;
+
+        if src_ptr.is_null()
+            || dst_ptr.is_null()
+            || stride < row_bytes
+            || (src_len as usize) < src_required
+            || dst_capacity < dst_required
+        {
+            return Err(windows_core::Error::from_hresult(E_BOUNDS));
+        }
         unsafe {
             for row in 0..height_rows {
                 std::ptr::copy_nonoverlapping(
