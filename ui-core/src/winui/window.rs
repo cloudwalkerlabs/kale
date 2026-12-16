@@ -162,6 +162,8 @@ struct BoundsWatch {
 thread_local! {
     static THEME_WATCHES: RefCell<HashMap<usize, StoredSignal<ColorScheme>>> = RefCell::new(HashMap::new());
     static NEXT_THEME_WATCH: Cell<usize> = const { Cell::new(0) };
+    static SHORTCUT_REGISTRIES: RefCell<HashMap<usize, Rc<ShortcutRegistry>>> = RefCell::new(HashMap::new());
+    static NEXT_SHORTCUT_REGISTRY: Cell<usize> = const { Cell::new(0) };
     static BOUNDS_WATCHES: RefCell<HashMap<usize, Rc<BoundsWatch>>> = RefCell::new(HashMap::new());
     static NEXT_BOUNDS_WATCH: Cell<usize> = const { Cell::new(0) };
     static CLOSE_HANDLERS: RefCell<HashMap<usize, Rc<dyn Fn() -> bool>>> = RefCell::new(HashMap::new());
@@ -426,6 +428,8 @@ impl Component for Window {
 
         let shortcuts = Rc::new(ShortcutRegistry::new());
         ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+        let shortcut_id = NEXT_SHORTCUT_REGISTRY.with(|next| next.replace(next.get() + 1));
+        SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().insert(shortcut_id, shortcuts));
         let key_token = root.KeyDown(&KeyEventHandler::new(move |_, args| {
             let Some(args) = args.as_ref() else {
                 return Ok(());
@@ -442,7 +446,10 @@ impl Component for Window {
             let text_input_focused = args.OriginalSource().ok().is_some_and(|source| {
                 source.cast::<TextBox>().is_ok() || source.cast::<PasswordBox>().is_ok()
             });
-            if shortcuts.dispatch(shortcut, text_input_focused) {
+            let handled = SHORTCUT_REGISTRIES
+                .with(|map| map.borrow().get(&shortcut_id).cloned())
+                .is_some_and(|registry| registry.dispatch(shortcut, text_input_focused));
+            if handled {
                 super::ignore_error(args.SetHandled(true));
             }
             Ok(())
@@ -453,6 +460,7 @@ impl Component for Window {
                 if let Ok(token) = key_token {
                     super::ignore_error(root.RemoveKeyDown(token));
                 }
+                SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().remove(&shortcut_id));
             }
         });
 
