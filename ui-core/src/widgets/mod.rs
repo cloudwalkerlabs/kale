@@ -24,7 +24,8 @@ mod list_diff;
         feature = "appkit",
         feature = "gtk",
         feature = "uikit",
-        feature = "winui"
+        feature = "winui",
+        feature = "test-utils"
     )),
     allow(dead_code)
 )]
@@ -41,6 +42,7 @@ mod progress_indicator;
 pub(crate) mod scroll_view;
 pub(crate) mod secure_input;
 mod sheet;
+mod shortcut;
 mod slider;
 mod stack;
 pub(crate) mod surface;
@@ -130,6 +132,9 @@ pub use secure_input::SecureInput;
 ))]
 pub(crate) use sheet::bind_sheet;
 pub use sheet::{Sheet, SheetOptions, SheetPlatform};
+pub use shortcut::{
+    Key, KeyModifiers, KeyShortcut, SHORTCUT_REGISTRY, ShortcutRegistry, register_shortcut,
+};
 pub use slider::Slider;
 pub use stack::*;
 pub use surface::SurfaceStyle;

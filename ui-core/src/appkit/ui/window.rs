@@ -1,7 +1,7 @@
 use crate::apple_view_props;
 use crate::widgets::{
-    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, Modifier, NativeView,
-    NativeViewRegistry,
+    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, Key, KeyModifiers,
+    KeyShortcut, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -90,6 +90,8 @@ struct MountState {
     appearance: OnceCell<StoredSignal<Retained<objc2_app_kit::NSAppearance>>>,
     content_bounds: OnceCell<StoredSignal<ContentBounds>>,
     pending_bounds: Cell<Option<ContentBounds>>,
+    shortcuts: OnceCell<Rc<ShortcutRegistry>>,
+    last_dispatched_key: Cell<Option<(f64, u16)>>,
 }
 
 define_class!(
@@ -129,6 +131,55 @@ define_class!(
                 signal.update_if_changes(bounds);
             }
         }
+
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            let flags = event.modifierFlags();
+            let has_shortcut_modifier = flags.contains(NSEventModifierFlags::Command)
+                || flags.contains(NSEventModifierFlags::Option);
+            if has_shortcut_modifier && self.dispatch_shortcut_once(event) {
+                true
+            } else {
+                unsafe { msg_send![super(self), performKeyEquivalent: event] }
+            }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if self.dispatch_shortcut_once(event) {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![super(self), keyDown: event];
+            }
+        }
+
+        #[unsafe(method(cancelOperation:))]
+        fn cancel_operation(&self, sender: Option<&AnyObject>) {
+            let mtm = MainThreadMarker::new().expect("cancelOperation on main thread");
+            let current_key = NSApplication::sharedApplication(mtm)
+                .currentEvent()
+                .map(|event| (event.timestamp(), event.keyCode()));
+            if let Some(key) = current_key
+                && self.ivars().last_dispatched_key.get() == Some(key)
+            {
+                unsafe {
+                    let _: () = msg_send![super(self), cancelOperation: sender];
+                }
+                return;
+            }
+            if let Some(key) = current_key {
+                self.ivars().last_dispatched_key.set(Some(key));
+            }
+            if let Some(registry) = self.ivars().shortcuts.get()
+                && registry.dispatch(KeyShortcut::plain(Key::Escape), self.text_input_focused())
+            {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![super(self), cancelOperation: sender];
+            }
+        }
     }
 );
 
@@ -147,6 +198,37 @@ impl MountHost {
             ..MountState::default()
         });
         unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    fn provide_shortcuts(&self, ctx: &SetupContext) {
+        let registry = Rc::new(ShortcutRegistry::new());
+        let _ = self.ivars().shortcuts.set(registry.clone());
+        ctx.set_static_context(&SHORTCUT_REGISTRY, registry);
+    }
+
+    fn text_input_focused(&self) -> bool {
+        let Some(window) = self.window() else {
+            return false;
+        };
+        let Some(responder) = window.firstResponder() else {
+            return false;
+        };
+        responder.isKindOfClass(<NSText as objc2::ClassType>::class())
+    }
+
+    fn dispatch_shortcut_once(&self, event: &NSEvent) -> bool {
+        let key = (event.timestamp(), event.keyCode());
+        if self.ivars().last_dispatched_key.get() == Some(key) {
+            return false;
+        }
+        self.ivars().last_dispatched_key.set(Some(key));
+        let Some(registry) = self.ivars().shortcuts.get() else {
+            return false;
+        };
+        let Some(shortcut) = shortcut_from_ns_event(event) else {
+            return false;
+        };
+        registry.dispatch(shortcut, self.text_input_focused())
     }
 
     fn schedule_bounds(&self, size: NSSize) {
@@ -261,6 +343,34 @@ impl MountHost {
 
 pub use crate::apple::app_loop::MountedView;
 
+fn shortcut_from_ns_event(event: &NSEvent) -> Option<KeyShortcut> {
+    let flags = event.modifierFlags();
+    if flags.contains(NSEventModifierFlags::Control) {
+        return None;
+    }
+    let modifiers = KeyModifiers {
+        primary: flags.contains(NSEventModifierFlags::Command),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        alt: flags.contains(NSEventModifierFlags::Option),
+    };
+    let key = match event.keyCode() {
+        53 => Key::Escape,
+        36 | 76 => Key::Enter,
+        51 => Key::Backspace,
+        48 => Key::Tab,
+        _ => {
+            let chars = event.charactersIgnoringModifiers()?.to_string();
+            let mut iter = chars.chars();
+            let ch = iter.next()?;
+            if iter.next().is_some() || !ch.is_ascii() || ch.is_ascii_control() {
+                return None;
+            }
+            Key::char(ch)
+        }
+    };
+    Some(KeyShortcut::new(key, modifiers))
+}
+
 fn provide_locale(ctx: &SetupContext, mtm: MainThreadMarker) {
     let locale = NSLocale::currentLocale()
         .localeIdentifier()
@@ -298,6 +408,7 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             ContentBounds::sanitized(initial_size.width as f32, initial_size.height as f32),
         );
         let current_view = ctx.create_signal(None);
+        host.provide_shortcuts(ctx);
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,
             Rc::new(WindowViewRegistry {
@@ -448,6 +559,7 @@ impl Component for Window {
             ctx,
             ContentBounds::sanitized(initial_width, initial_height),
         );
+        host.provide_shortcuts(ctx);
 
         let current_view = ctx.create_signal(None);
         let registry = WindowViewRegistry {

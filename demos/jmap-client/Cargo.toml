@@ -25,6 +25,7 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 resources-build = { path = "../../resources-build" }
 
 [dev-dependencies]
+reactive = { workspace = true, features = ["test-utils"] }
 tempfile = "3"
 
 [package.metadata.reactive]

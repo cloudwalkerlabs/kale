@@ -502,7 +502,15 @@ pub fn messages(
     pane
         .with_child({
             let search = mail.search.clone();
-            move |_| filter::controls(search, compact)
+            move |_| {
+                let visible = search.clone();
+                let panel_search = search.clone();
+                Show::new(
+                    move || !compact || visible.is_open(),
+                    move || Box::new(filter::controls(panel_search.clone(), compact)),
+                    || Box::new(()),
+                )
+            }
         })
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
         .with_child({
