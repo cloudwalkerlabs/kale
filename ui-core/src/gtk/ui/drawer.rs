@@ -45,6 +45,35 @@ fn ease_out_cubic(t: f64) -> f64 {
     1.0 - inv * inv * inv
 }
 
+fn should_animate_slide(is_mapped: bool, enable_animations: bool, reduced_motion: bool) -> bool {
+    is_mapped && enable_animations && !reduced_motion
+}
+
+/// Checks GTK 4.22+'s `gtk-interface-reduced-motion` setting via GObject
+/// property introspection so we honor reduced motion whenever the runtime GTK
+/// version exposes it without requiring a newer `gtk4` crate feature.
+fn settings_requests_reduced_motion(settings: &gtk4::Settings) -> bool {
+    let Some(pspec) = settings.find_property("gtk-interface-reduced-motion") else {
+        return false;
+    };
+    let val = settings.property_value("gtk-interface-reduced-motion");
+    if let Some(enum_class) = glib::EnumClass::with_type(pspec.value_type()) {
+        // SAFETY: `val` was returned for `pspec` whose type is this `GEnum`.
+        let raw = unsafe { glib::gobject_ffi::g_value_get_enum(val.as_ptr()) };
+        return enum_class.value(raw).is_some_and(|v| v.nick() == "reduce");
+    }
+    val.get::<bool>().unwrap_or(false)
+}
+
+fn animations_enabled(widget: &impl IsA<gtk4::Widget>) -> bool {
+    let settings = widget.settings();
+    should_animate_slide(
+        true,
+        settings.is_gtk_enable_animations(),
+        settings_requests_reduced_motion(&settings),
+    )
+}
+
 fn install_scrim_css() {
     thread_local! {
         static INSTALLED: Cell<bool> = const { Cell::new(false) };
@@ -115,6 +144,9 @@ impl DrawerPlatform for super::platform::Gtk {
                 pane.set_hexpand(true);
                 pane.set_vexpand(true);
                 pane.set_visible(false);
+                pane.set_can_target(false);
+                pane.set_can_focus(false);
+                pane.set_sensitive(false);
                 drawer_view.set_hexpand(true);
                 drawer_view.set_vexpand(true);
                 pane.append(&drawer_view);
@@ -225,10 +257,16 @@ impl DrawerPlatform for super::platform::Gtk {
                             content_eff.set_can_target(false);
                             content_eff.set_sensitive(false);
                             scrim_eff.set_visible(true);
+                            pane_eff.set_can_target(true);
+                            pane_eff.set_can_focus(true);
+                            pane_eff.set_sensitive(true);
                             pane_eff.set_visible(true);
                             drawer_eff.child_focus(gtk4::DirectionType::TabForward);
                         } else {
                             scrim_eff.set_visible(false);
+                            pane_eff.set_can_target(false);
+                            pane_eff.set_can_focus(false);
+                            pane_eff.set_sensitive(false);
                             content_eff.set_can_target(true);
                             content_eff.set_sensitive(true);
                             if let Some(prev) =
@@ -240,7 +278,7 @@ impl DrawerPlatform for super::platform::Gtk {
                             }
                         }
 
-                        if !overlay_eff.is_mapped() {
+                        if !overlay_eff.is_mapped() || !animations_enabled(&overlay_eff) {
                             progress_eff.set(target);
                             if !is_open {
                                 pane_eff.set_visible(false);
@@ -301,7 +339,7 @@ impl DrawerPlatform for super::platform::Gtk {
 
 #[cfg(test)]
 mod tests {
-    use super::drawer_allocation_rect;
+    use super::{drawer_allocation_rect, should_animate_slide};
 
     #[test]
     fn narrow_host_clamps_drawer_width_and_leaves_tappable_scrim() {
@@ -346,5 +384,13 @@ mod tests {
             drawer_allocation_rect(280, 780, 680, true, 1.0),
             (500, 0, 280, 680)
         );
+    }
+
+    #[test]
+    fn slide_animation_respects_mapped_animations_and_reduced_motion() {
+        assert!(should_animate_slide(true, true, false));
+        assert!(!should_animate_slide(false, true, false));
+        assert!(!should_animate_slide(true, false, false));
+        assert!(!should_animate_slide(true, true, true));
     }
 }
