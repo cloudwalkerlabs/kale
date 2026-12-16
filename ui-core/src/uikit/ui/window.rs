@@ -4,8 +4,8 @@
 
 use crate::widgets::{
     COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, ColorScheme, CommonModifiers, CommonWindow,
-    ContentBounds, EdgeInsets, Modifier, NativeView, NativeViewRegistry, WINDOW_INSETS,
-    WindowInsets,
+    ContentBounds, EdgeInsets, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY,
+    ShortcutRegistry, WINDOW_INSETS, WindowInsets,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
@@ -463,6 +463,7 @@ impl Component for Window {
             ContentBounds::sanitized(initial_size.width as f32, initial_size.height as f32),
         );
         let current_view = install_registry(ctx);
+        ctx.set_static_context(&SHORTCUT_REGISTRY, Rc::new(ShortcutRegistry::new()));
         ctx.boxed_child(child);
         bind_root_view(ctx, root_view, current_view);
 

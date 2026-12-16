@@ -68,6 +68,7 @@ fn setup_view(ctx: &mut SetupContext) {
 
 fn mailbox(ctx: &mut SetupContext, app: App) {
     app.mail.dialogs.mount(ctx, app.mail.clone());
+    register_mailbox_shortcuts(ctx, &app.mail);
     let bounds = ctx.use_context(&CONTENT_BOUNDS);
     ctx.child(
         column(0)
@@ -180,19 +181,30 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
                 .route_options(move |route| match route {
                     Route::Messages => {
                         let folder = mail_for_bar.folder.clone();
+                        let search_title = mail_for_bar.search.clone();
+                        let search_action = mail_for_bar.search.clone();
                         let drawer = drawer_for_bar.clone();
                         let refresh = mail_for_bar.clone();
                         let refresh_enabled = mail_for_bar.clone();
                         NavRouteOptions::new(move || {
-                            folder
-                                .read()
-                                .map(|f| f.name)
-                                .unwrap_or_else(|| "Mailboxes".into())
+                            if search_title.is_open() {
+                                "Search".into()
+                            } else {
+                                folder
+                                    .read()
+                                    .map(|f| f.name)
+                                    .unwrap_or_else(|| "Mailboxes".into())
+                            }
                         })
                         .leading(
                             NavBarAction::new("Folders", move || drawer.update_if_changes(true))
                                 .icon(assets::icons::MENU.into_signal())
                                 .accessibility_label("Folders"),
+                        )
+                        .trailing(
+                            NavBarAction::new("Search", move || search_action.toggle_compact())
+                                .icon(assets::icons::SEARCH.into_signal())
+                                .accessibility_label("Search messages"),
                         )
                         .trailing(
                             NavBarAction::new("Refresh", move || refresh.refresh())
@@ -212,6 +224,38 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
         .drawer_width(280.0)
         .modifier(modifier),
     );
+}
+
+fn register_mailbox_shortcuts(ctx: &SetupContext, mail: &Mail) {
+    for shortcut in [
+        KeyShortcut::primary(Key::Char('k')),
+        KeyShortcut::primary(Key::Char('f')),
+        KeyShortcut::plain(Key::Char('/')),
+    ] {
+        let search = mail.search.clone();
+        register_shortcut(ctx, shortcut, move || {
+            search.open_and_focus();
+            true
+        });
+    }
+
+    let search = mail.search.clone();
+    register_shortcut(ctx, KeyShortcut::plain(Key::Escape), move || {
+        search.handle_escape()
+    });
+
+    let refresh = mail.clone();
+    register_shortcut(ctx, KeyShortcut::primary(Key::Char('r')), move || {
+        if refresh.folder.read().is_some()
+            && !refresh.mutating.read()
+            && !refresh.loading.read()
+        {
+            refresh.refresh();
+            true
+        } else {
+            false
+        }
+    });
 }
 
 fn column(gap: usize) -> Flex {

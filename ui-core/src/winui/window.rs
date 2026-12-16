@@ -1,12 +1,14 @@
 use crate::Prop;
 use crate::widgets::{
-    AppLifecycle, COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds, Modifier,
-    NativeView, NativeViewRegistry,
+    AppLifecycle, COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds, Key,
+    KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY,
+    ShortcutRegistry,
 };
 use naui_winui3::IWindowNative;
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
-use naui_winui3::Microsoft::UI::Xaml::Controls::Border;
+use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, PasswordBox, TextBox};
+use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::Media::Brush;
 use naui_winui3::Microsoft::UI::Xaml::{
     Application, ApplicationTheme, ElementTheme, FrameworkElement, SizeChangedEventHandler,
@@ -20,8 +22,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::SizeInt32;
+use windows::System::VirtualKey;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, WM_ACTIVATEAPP,
@@ -316,6 +320,35 @@ fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
     }
 }
 
+fn shortcut_from_virtual_key(vkey: VirtualKey) -> Option<KeyShortcut> {
+    let pressed = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
+        GetKeyState(vk.0 as i32) < 0
+    };
+    let modifiers = KeyModifiers {
+        primary: pressed(VK_CONTROL),
+        shift: pressed(VK_SHIFT),
+        alt: pressed(VK_MENU),
+    };
+    let key = match vkey {
+        VirtualKey::Escape => Key::Escape,
+        VirtualKey::Enter => Key::Enter,
+        VirtualKey::Back => Key::Backspace,
+        VirtualKey::Tab => Key::Tab,
+        other if (VirtualKey::A.0..=VirtualKey::Z.0).contains(&other.0) => {
+            let ch = (b'a' + (other.0 - VirtualKey::A.0) as u8) as char;
+            Key::Char(ch)
+        }
+        other if (VirtualKey::Number0.0..=VirtualKey::Number9.0).contains(&other.0) => {
+            let ch = (b'0' + (other.0 - VirtualKey::Number0.0) as u8) as char;
+            Key::Char(ch)
+        }
+        // VK_OEM_2 ('/' on US layouts when Shift is not held)
+        other if other.0 == 191 && !modifiers.shift => Key::Char('/'),
+        _ => return None,
+    };
+    Some(KeyShortcut::new(key, modifiers))
+}
+
 impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
@@ -390,6 +423,38 @@ impl Component for Window {
         ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         watch_color_scheme(ctx, &root);
         watch_content_bounds(ctx, &root, ContentBounds::sanitized(width, height));
+
+        let shortcuts = Rc::new(ShortcutRegistry::new());
+        ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+        let key_token = root.KeyDown(&KeyEventHandler::new(move |_, args| {
+            let Some(args) = args.as_ref() else {
+                return Ok(());
+            };
+            if args.Handled().unwrap_or(false) {
+                return Ok(());
+            }
+            let Ok(vkey) = args.Key() else {
+                return Ok(());
+            };
+            let Some(shortcut) = shortcut_from_virtual_key(vkey) else {
+                return Ok(());
+            };
+            let text_input_focused = args.OriginalSource().ok().is_some_and(|source| {
+                source.cast::<TextBox>().is_ok() || source.cast::<PasswordBox>().is_ok()
+            });
+            if shortcuts.dispatch(shortcut, text_input_focused) {
+                super::ignore_error(args.SetHandled(true));
+            }
+            Ok(())
+        }));
+        ctx.on_cleanup({
+            let root = root.clone();
+            move || {
+                if let Ok(token) = key_token {
+                    super::ignore_error(root.RemoveKeyDown(token));
+                }
+            }
+        });
 
         ctx.create_effect({
             let window = window.clone();

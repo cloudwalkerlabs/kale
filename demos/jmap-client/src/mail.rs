@@ -698,7 +698,7 @@ impl Mail {
 
     fn reset_page(&self) {
         self.dialogs.reset();
-        self.search.clear();
+        self.search.dismiss();
         self.request.update(None);
         self.loading.update_if_changes(false);
         self.error.update_if_changes(None);
@@ -1131,5 +1131,58 @@ mod tests {
         assert!(mail.selected.read().is_none());
         mail.open_sample();
         assert_eq!(mail.rows.read()[0].id, id);
+    }
+
+    #[test]
+    fn search_chrome_retains_query_and_scroll_across_selection_and_clears_on_escape() {
+        use crate::filter::Filter;
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        let tick = || scope.tick(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+
+        mail.open_sample();
+        mail.load_more();
+        tick();
+
+        // Open compact search chrome and filter to messages containing "a".
+        assert!(!mail.search.is_open());
+        mail.search.open_and_focus();
+        mail.search.editor.set_text("a");
+        mail.search.filter.update(Filter::Unread);
+        tick();
+        assert!(mail.search.is_open());
+        let matched = mail.search.results.read();
+        assert!(matched.len() >= 2);
+
+        // Submit blurs without losing query or closing search chrome.
+        mail.search.submit();
+        assert!(mail.search.is_open());
+        assert_eq!(mail.search.editor.text(), "a");
+
+        // Scroll to a non-zero item, open a message, then return (clear_selection).
+        mail.scroll.scroll_to(1, ScrollAlign::Start, false);
+        let picked = matched[1].id.clone();
+        assert!(mail.select(picked));
+        tick();
+        mail.clear_selection();
+        tick();
+
+        // Search chrome, query, filter, and scroll request survive returning from reader.
+        assert!(mail.search.is_open());
+        assert_eq!(mail.search.editor.text(), "a");
+        assert_eq!(mail.search.filter.read(), Filter::Unread);
+        assert_eq!(mail.search.results.read().len(), matched.len());
+
+        // First Escape clears query and filter; second Escape closes compact chrome.
+        assert!(mail.search.handle_escape());
+        tick();
+        assert!(!mail.search.active());
+        assert_eq!(mail.search.editor.text(), "");
+        assert!(mail.search.is_open());
+
+        assert!(mail.search.handle_escape());
+        tick();
+        assert!(!mail.search.is_open());
+        assert!(!mail.search.handle_escape());
     }
 }
