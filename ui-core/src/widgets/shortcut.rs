@@ -112,6 +112,17 @@ impl KeyShortcut {
         matches!(self.key, Key::Escape) || self.modifiers.primary || self.modifiers.alt
     }
 
+    /// Returns `true` on backends that wire native key events into
+    /// [`SHORTCUT_REGISTRY`] (AppKit, GTK 4, and WinUI 3). Mobile backends
+    /// provide the registry context without hardware-keyboard dispatch yet.
+    pub const fn has_native_dispatch() -> bool {
+        cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "windows"
+        ))
+    }
+
     /// Human-readable label for UI hints using platform conventions
     /// (`⌘K` on Apple targets, `Ctrl+K` on Linux, Windows, and Android).
     pub fn display_label(&self) -> String {

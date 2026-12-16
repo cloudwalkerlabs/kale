@@ -1061,8 +1061,9 @@ impl Component for MockWindow {
 }
 
 pub struct MockList {
-    mount: Box<dyn FnOnce(&mut SetupContext, MockView)>,
+    mount: Box<dyn FnOnce(&mut SetupContext, MockView, Option<ListState>)>,
     modifier: Modifier,
+    state: Option<ListState>,
 }
 
 impl WithModifier for MockList {
@@ -1086,14 +1087,52 @@ impl List for MockList {
     {
         let factory = row_factory(component_factory);
         Self {
-            mount: Box::new(move |ctx, container| {
+            mount: Box::new(move |ctx, container, state| {
                 let parent = ctx.component_id();
+                let scroll = state.and_then(|s| s.bind(ctx));
+                let item_count = Rc::new(std::cell::Cell::new(0usize));
+                let current_first = Rc::new(std::cell::Cell::new(0usize));
+                let current_offset = Rc::new(std::cell::Cell::new(0.0f32));
+                let report_position = {
+                    let scroll = scroll.clone();
+                    let current_first = current_first.clone();
+                    let current_offset = current_offset.clone();
+                    move |count: usize, start: usize, offset: f32| {
+                        let clamped = if count == 0 { 0 } else { start.min(count - 1) };
+                        current_first.set(clamped);
+                        current_offset.set(if count == 0 { 0.0 } else { offset });
+                        if let Some(scroll) = &scroll {
+                            let range = if count == 0 { 0..0 } else { clamped..count };
+                            scroll.report(
+                                count,
+                                range,
+                                if count == 0 { 0.0 } else { offset },
+                                false,
+                                clamped > 0,
+                                count > clamped + 1,
+                            );
+                        }
+                    }
+                };
+                if let Some(scroll) = scroll.clone() {
+                    let item_count = item_count.clone();
+                    let report_position = report_position.clone();
+                    ctx.create_effect(move |_, _| {
+                        scroll.watch();
+                        let count = item_count.get();
+                        if let Some(req) = scroll.take_request(count) {
+                            report_position(count, req.index, req.offset);
+                        }
+                    });
+                }
                 let mut rows: Vec<ListRow<MockView, I>> = Vec::new();
                 ctx.create_effect(move |scope, _| {
                     let items = ListItems::new(list_data.read());
+                    let count = items.count();
+                    item_count.set(count);
                     rows.clear();
                     container.borrow_mut().children.clear();
-                    for idx in 0..items.count() {
+                    for idx in 0..count {
                         if let Some(item) = items.get(idx) {
                             let row = ListRow::new(
                                 scope,
@@ -1108,9 +1147,17 @@ impl List for MockList {
                             rows.push(row);
                         }
                     }
+                    if let Some(scroll) = &scroll {
+                        if let Some(req) = scroll.take_request(count) {
+                            report_position(count, req.index, req.offset);
+                        } else {
+                            report_position(count, current_first.get(), current_offset.get());
+                        }
+                    }
                 });
             }),
             modifier: Modifier::default(),
+            state: None,
         }
     }
 
@@ -1118,14 +1165,19 @@ impl List for MockList {
         self
     }
 
-    fn state(self, _state: ListState) -> Self {
+    fn state(mut self, state: ListState) -> Self {
+        self.state = Some(state);
         self
     }
 }
 
 impl Component for MockList {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { mount, modifier } = *self;
+        let Self {
+            mount,
+            modifier,
+            state,
+        } = *self;
         let view = NativeView::from_parts(
             |_| MockView::new(MockKind::List),
             |v| v,
@@ -1134,7 +1186,7 @@ impl Component for MockList {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
-        mount(ctx, view);
+        mount(ctx, view, state);
     }
 }
 

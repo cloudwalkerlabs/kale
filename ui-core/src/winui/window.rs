@@ -25,7 +25,10 @@ use windows::Graphics::SizeInt32;
 use windows::System::VirtualKey;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyExW,
+    ToUnicodeEx, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, WM_ACTIVATEAPP,
@@ -322,33 +325,83 @@ fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
     }
 }
 
+fn resolve_layout_char(
+    vkey: u32,
+    key_state: &[u8; 256],
+    hkl: windows::Win32::UI::TextServices::HKL,
+) -> Option<char> {
+    let scancode = unsafe { MapVirtualKeyExW(vkey, MAPVK_VK_TO_VSC_EX, Some(hkl)) };
+    // Clear Ctrl/Alt bits in our copy so ToUnicodeEx translates the logical
+    // character under the active keyboard layout (including shifted punctuation
+    // such as Shift+7 -> '/' on German/Nordic layouts), while keeping bit 2
+    // (0x4) to avoid mutating the OS dead-key state.
+    let mut state = *key_state;
+    state[VK_CONTROL.0 as usize] = 0;
+    state[VK_MENU.0 as usize] = 0;
+    state[0xA2] = 0; // VK_LCONTROL
+    state[0xA3] = 0; // VK_RCONTROL
+    state[0xA4] = 0; // VK_LMENU
+    state[0xA5] = 0; // VK_RMENU
+    let mut buf = [0u16; 8];
+    let len = unsafe { ToUnicodeEx(vkey, scancode, &state, &mut buf, 0x4, Some(hkl)) };
+    if len == 1 {
+        let ch = char::from_u32(buf[0] as u32)?;
+        if ch.is_ascii() && !ch.is_ascii_control() {
+            return Some(ch);
+        }
+    }
+    None
+}
+
 fn shortcut_from_virtual_key(vkey: VirtualKey) -> Option<KeyShortcut> {
     let pressed = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
         GetKeyState(vk.0 as i32) < 0
     };
-    let modifiers = KeyModifiers {
-        primary: pressed(VK_CONTROL),
-        shift: pressed(VK_SHIFT),
-        alt: pressed(VK_MENU),
-    };
+    let primary = pressed(VK_CONTROL);
+    let mut shift = pressed(VK_SHIFT);
+    let alt = pressed(VK_MENU);
+
     let key = match vkey {
         VirtualKey::Escape => Key::Escape,
         VirtualKey::Enter => Key::Enter,
         VirtualKey::Back => Key::Backspace,
         VirtualKey::Tab => Key::Tab,
-        other if (VirtualKey::A.0..=VirtualKey::Z.0).contains(&other.0) => {
+        VirtualKey::Divide => {
+            shift = false;
+            Key::Char('/')
+        }
+        other if (VirtualKey::A.0..=VirtualKey::Z.0).contains(&other.0) && (primary || alt) => {
             let ch = (b'a' + (other.0 - VirtualKey::A.0) as u8) as char;
             Key::Char(ch)
         }
-        other if (VirtualKey::Number0.0..=VirtualKey::Number9.0).contains(&other.0) => {
+        other
+            if (VirtualKey::Number0.0..=VirtualKey::Number9.0).contains(&other.0)
+                && (primary || alt) =>
+        {
             let ch = (b'0' + (other.0 - VirtualKey::Number0.0) as u8) as char;
             Key::Char(ch)
         }
-        // VK_OEM_2 ('/' on US layouts when Shift is not held)
-        other if other.0 == 191 && !modifiers.shift => Key::Char('/'),
-        _ => return None,
+        other => {
+            let mut key_state = [0u8; 256];
+            if unsafe { GetKeyboardState(&mut key_state) }.is_err() {
+                return None;
+            }
+            let hkl = unsafe { GetKeyboardLayout(0) };
+            let ch = resolve_layout_char(other.0 as u32, &key_state, hkl)?;
+            if !ch.is_ascii_alphabetic() && !primary && !alt {
+                shift = false;
+            }
+            Key::char(ch)
+        }
     };
-    Some(KeyShortcut::new(key, modifiers))
+    Some(KeyShortcut::new(
+        key,
+        KeyModifiers {
+            primary,
+            shift,
+            alt,
+        },
+    ))
 }
 
 impl Component for Window {
@@ -480,5 +533,32 @@ impl Component for Window {
         super::ignore_error(window.Activate());
         #[cfg(debug_assertions)]
         super::screenshot::maybe_schedule(&window, &super::to_element(&root));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        KLF_NOTELLSHELL, LoadKeyboardLayoutW, UnloadKeyboardLayout,
+    };
+
+    #[test]
+    fn resolves_slash_on_non_us_layout_and_numpad_divide() {
+        // German (DE-DE, 00000407): Shift+7 produces '/', whereas VK_OEM_2 (0xBF) produces '#'.
+        let de_layout =
+            unsafe { LoadKeyboardLayoutW(windows::core::w!("00000407"), KLF_NOTELLSHELL) };
+        if let Ok(hkl) = de_layout {
+            let mut shifted = [0u8; 256];
+            shifted[VK_SHIFT.0 as usize] = 0x80;
+            assert_eq!(
+                resolve_layout_char(VirtualKey::Number7.0 as u32, &shifted, hkl),
+                Some('/')
+            );
+
+            let unshifted = [0u8; 256];
+            assert_ne!(resolve_layout_char(0xBF, &unshifted, hkl), Some('/'));
+            let _ = unsafe { UnloadKeyboardLayout(hkl) };
+        }
     }
 }

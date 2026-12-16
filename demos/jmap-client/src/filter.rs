@@ -291,7 +291,7 @@ pub fn controls(search: Search, compact: bool) -> Flex {
                                 )
                             },
                             move || {
-                                if compact {
+                                if compact || !KeyShortcut::has_native_dispatch() {
                                     Box::new(())
                                 } else {
                                     let hint = KeyShortcut::primary(Key::Char('k')).display_label();

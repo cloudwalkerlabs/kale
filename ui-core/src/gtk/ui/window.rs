@@ -234,12 +234,14 @@ impl Component for Window {
         let shortcuts = Rc::new(ShortcutRegistry::new());
         ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         let key_controller = gtk4::EventControllerKey::new();
-        let window_for_keys = app_window.clone();
-        key_controller.connect_key_pressed(move |_, keyval, _, state| {
+        key_controller.connect_key_pressed(move |controller, keyval, _, state| {
             let Some(shortcut) = shortcut_from_gdk(keyval, state) else {
                 return glib::Propagation::Proceed;
             };
-            let text_input_focused = gtk4::prelude::GtkWindowExt::focus(&window_for_keys)
+            let text_input_focused = controller
+                .widget()
+                .and_then(|widget| widget.downcast::<gtk4::ApplicationWindow>().ok())
+                .and_then(|window| gtk4::prelude::GtkWindowExt::focus(&window))
                 .is_some_and(|widget| {
                     widget.is::<gtk4::TextView>() || widget.is::<gtk4::Editable>()
                 });
@@ -268,25 +270,37 @@ fn shortcut_from_gdk(
     state: gtk4::gdk::ModifierType,
 ) -> Option<KeyShortcut> {
     use gtk4::gdk::{Key as GdkKey, ModifierType};
-    let modifiers = KeyModifiers {
-        primary: state.contains(ModifierType::CONTROL_MASK),
-        shift: state.contains(ModifierType::SHIFT_MASK),
-        alt: state.contains(ModifierType::ALT_MASK),
-    };
+    let primary = state.contains(ModifierType::CONTROL_MASK);
+    let alt = state.contains(ModifierType::ALT_MASK);
+    let mut shift = state.contains(ModifierType::SHIFT_MASK);
     let key = match keyval {
         GdkKey::Escape => Key::Escape,
         GdkKey::Return | GdkKey::KP_Enter => Key::Enter,
         GdkKey::BackSpace => Key::Backspace,
         GdkKey::Tab | GdkKey::ISO_Left_Tab => Key::Tab,
+        GdkKey::KP_Divide => {
+            shift = false;
+            Key::Char('/')
+        }
         other => {
             let ch = other.to_unicode()?;
             if !ch.is_ascii() || ch.is_ascii_control() {
                 return None;
             }
+            if !ch.is_ascii_alphabetic() && !primary && !alt {
+                shift = false;
+            }
             Key::char(ch)
         }
     };
-    Some(KeyShortcut::new(key, modifiers))
+    Some(KeyShortcut::new(
+        key,
+        KeyModifiers {
+            primary,
+            shift,
+            alt,
+        },
+    ))
 }
 
 #[cfg(debug_assertions)]

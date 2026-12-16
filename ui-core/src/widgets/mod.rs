@@ -24,7 +24,8 @@ mod list_diff;
         feature = "appkit",
         feature = "gtk",
         feature = "uikit",
-        feature = "winui"
+        feature = "winui",
+        feature = "test-utils"
     )),
     allow(dead_code)
 )]
