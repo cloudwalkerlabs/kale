@@ -1,6 +1,7 @@
 mod accessibility;
 mod alert;
 mod button;
+mod canvas;
 mod color;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 pub(crate) use color::prefers_black_foreground;
@@ -24,7 +25,8 @@ mod list_diff;
         feature = "appkit",
         feature = "gtk",
         feature = "uikit",
-        feature = "winui"
+        feature = "winui",
+        feature = "test-utils"
     )),
     allow(dead_code)
 )]
@@ -41,6 +43,7 @@ mod progress_indicator;
 pub(crate) mod scroll_view;
 pub(crate) mod secure_input;
 mod sheet;
+mod shortcut;
 mod slider;
 mod stack;
 pub(crate) mod surface;
@@ -58,6 +61,10 @@ mod window;
 pub use accessibility::{Accessibility, AccessibilityRole, NativeAccessibility};
 pub use alert::{Alert, AlertAction, AlertActionRole, AlertPlatform};
 pub use button::{Button, ButtonRole};
+pub use canvas::{
+    Canvas, CanvasSize, DrawCommand, DrawContext, LineCap, LineJoin, Path, PathSegment, Point,
+    RecordingDrawContext, Rect, StrokeStyle,
+};
 pub use color::{COLOR_SCHEME, Color, ColorScheme};
 pub use common_modifiers::*;
 pub use context_menu::{ContextMenu, ContextMenuPlatform, MenuItem, MenuItemRole};
@@ -130,6 +137,9 @@ pub use secure_input::SecureInput;
 ))]
 pub(crate) use sheet::bind_sheet;
 pub use sheet::{Sheet, SheetOptions, SheetPlatform};
+pub use shortcut::{
+    Key, KeyModifiers, KeyShortcut, SHORTCUT_REGISTRY, ShortcutRegistry, register_shortcut,
+};
 pub use slider::Slider;
 pub use stack::*;
 pub use surface::SurfaceStyle;

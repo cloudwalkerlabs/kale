@@ -93,6 +93,7 @@ pub mod ui {
 
     pub type Alert = ui_core::widgets::Alert<DefaultPlatform>;
     pub type Button = <DefaultPlatform as Platform>::Button;
+    pub type Canvas = <DefaultPlatform as Platform>::Canvas;
     pub type ContextMenu = ui_core::widgets::ContextMenu<DefaultPlatform>;
     pub type Pressable = <DefaultPlatform as Platform>::Pressable;
     pub type Divider = <DefaultPlatform as Platform>::Divider;
@@ -129,21 +130,23 @@ pub mod prelude {
     };
     pub use ui_core::widgets::{
         APP_LIFECYCLE, Accessibility, AccessibilityRole, AlertActionRole, AlignContent, AlignItems,
-        Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Color,
-        ColorScheme, CommonModifiers, ContentBounds, ContentFit, DEFAULT_DRAWER_WIDTH,
-        DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps,
-        FlexUnit, FlexWrap, FocusHandle, FontWeight, JustifyContent, KeyboardType,
-        LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder, ListComparator, ListData,
+        Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS,
+        CanvasSize, Color, ColorScheme, CommonModifiers, ContentBounds, ContentFit,
+        DEFAULT_DRAWER_WIDTH, DividerOrientation, DrawCommand, DrawContext, EdgeInsets, Edit,
+        EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, FocusHandle,
+        FontWeight, JustifyContent, Key, KeyModifiers, KeyShortcut, KeyboardType, LAYOUT_DIRECTION,
+        LOCALE, LayoutDirection, LazyListBuilder, LineCap, LineJoin, ListComparator, ListData,
         ListOrientation, ListState, MenuItemRole, Modifier, NavBarAction, NavRouteOptions,
-        NavStack, Platform, ReturnKey, ScrollAlign, ScrollDirection, Selection, SheetOptions,
+        NavStack, Path, PathSegment, Platform, Point, Rect, ReturnKey, SHORTCUT_REGISTRY,
+        ScrollAlign, ScrollDirection, Selection, SheetOptions, ShortcutRegistry, StrokeStyle,
         SurfaceStyle, THEME, TextAlignment, TextEditor, TextStyle, Theme, ThemeColors,
         ThemeProvider, ThemeSpacing, ThemeTypography, VectorAsset, WINDOW_INSETS, WindowInsets,
-        WithModifier, use_theme,
+        WithModifier, register_shortcut, use_theme,
     };
     pub use ui_core::widgets::{
-        Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,
-        Picker as _, Pressable as _, ProgressIndicator as _, ScrollView as _, SecureInput as _,
-        Slider as _, Stack as _, TextInput as _, Toggle as _, Window as _,
+        Button as _, Canvas as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _,
+        List as _, Picker as _, Pressable as _, ProgressIndicator as _, ScrollView as _,
+        SecureInput as _, Slider as _, Stack as _, TextInput as _, Toggle as _, Window as _,
     };
 }
 
