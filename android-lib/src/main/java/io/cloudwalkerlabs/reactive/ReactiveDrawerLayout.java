@@ -57,8 +57,10 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
         private final TransitionHost host;
         private boolean modalIsolated = false;
         private boolean requestedOpen = false;
-        // Distinguishes an explicit app reopen while a close is in flight from
-        // an already-open drawer being dismissed natively (scrim tap / swipe).
+        private boolean closeInFlight = false;
+        // Armed only when setDrawerOpen(true) reverses an outstanding close, so
+        // a drawer mounted initially open (where DrawerLayout 1.2.0's first
+        // layout skips onDrawerOpened/STATE_IDLE) still dismisses on first tap.
         private boolean pendingReopen = false;
         private boolean focusCaptured = false;
         private float lastSlideOffset = 0f;
@@ -84,13 +86,14 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
             requestedOpen = open;
             boolean currentlyOpen = host.isDrawerOpen();
             if (open) {
+                if (closeInFlight) {
+                    closeInFlight = false;
+                    pendingReopen = true;
+                }
                 // DrawerLayout 1.2.0 keeps FLAG_IS_OPENED set during an animated
                 // close until it settles, so isDrawerOpen() can still be true
                 // while closing. Re-invoke openDrawer() whenever the previous
                 // request was closed or the drawer is not fully settled open.
-                if (!wasRequestedOpen) {
-                    pendingReopen = true;
-                }
                 if (!currentlyOpen || !wasRequestedOpen || lastSlideOffset < 1f) {
                     captureFocusIfNeeded();
                     setIsolated(true);
@@ -98,8 +101,10 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
                 }
             } else {
                 pendingReopen = false;
+                boolean animatingClose = currentlyOpen || host.isDrawerVisible();
+                closeInFlight = animatingClose;
                 host.closeDrawer();
-                if (!currentlyOpen && !host.isDrawerVisible()) {
+                if (!animatingClose) {
                     reconcileSettledClosed();
                 }
             }
@@ -128,9 +133,11 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
                 // Clear pendingReopen once settled open so a subsequent native
                 // dismissal is not mistaken for a pending reopen.
                 pendingReopen = false;
+                closeInFlight = false;
                 return;
             }
             if (!host.isDrawerOpen() && lastSlideOffset == 0f) {
+                closeInFlight = false;
                 if (pendingReopen) {
                     pendingReopen = false;
                     captureFocusIfNeeded();
@@ -145,6 +152,7 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
         void onDrawerOpened() {
             lastSlideOffset = 1f;
             pendingReopen = false;
+            closeInFlight = false;
             if (!requestedOpen) {
                 // User opened via edge-swipe; sync requested state.
                 requestedOpen = true;
@@ -157,6 +165,7 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
         void onDrawerClosed() {
             lastSlideOffset = 0f;
+            closeInFlight = false;
             if (pendingReopen) {
                 // An explicit app reopen arrived while a previous close was finishing.
                 pendingReopen = false;
@@ -170,6 +179,7 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
         void release() {
             requestedOpen = false;
+            closeInFlight = false;
             pendingReopen = false;
             focusCaptured = false;
             setIsolated(false);

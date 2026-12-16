@@ -232,4 +232,36 @@ public final class ReactiveDrawerTransitionTest {
         assertEquals(1, host.closedCallbacks);
         assertEquals(1, host.focusRestores);
     }
+
+    @Test
+    public void mountOpenWithoutOpeningCallbacksDismissesNatively() {
+        FakeHost host = new FakeHost();
+        ReactiveDrawerLayout.TransitionCoordinator coordinator =
+                new ReactiveDrawerLayout.TransitionCoordinator(host);
+
+        // 1. Mount initially open: DrawerLayout 1.2.0's first-layout path sets
+        //    the open flag and offset directly without dispatching
+        //    onDrawerOpened or STATE_IDLE.
+        coordinator.setDrawerOpen(true);
+        host.drawerOpenFlag = true;
+        host.drawerVisibleFlag = true;
+        assertEquals(1, host.openCalls);
+        assertTrue(coordinator.isModalIsolated());
+
+        // 2. First user scrim tap dismisses natively without any prior opening
+        //    callbacks or setDrawerOpen(false).
+        coordinator.onDrawerSlide(0.5f);
+        host.drawerOpenFlag = false;
+        host.drawerVisibleFlag = false;
+        coordinator.onDrawerSlide(0.0f);
+        coordinator.onDrawerClosed();
+        coordinator.onDrawerStateChanged(DrawerLayout.STATE_IDLE);
+
+        // Must NOT reopen (stays at 1 openCall); clears isolation and notifies Rust.
+        assertEquals(1, host.openCalls);
+        assertFalse(coordinator.isRequestedOpen());
+        assertFalse(coordinator.isModalIsolated());
+        assertEquals(1, host.closedCallbacks);
+        assertEquals(1, host.focusRestores);
+    }
 }
