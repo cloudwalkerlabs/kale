@@ -3,28 +3,102 @@ use crate::widgets::{
     Color, DrawerPlatform, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavigationDrawer,
     mount_drawer_panes,
 };
-use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
+use naui_winui3::Microsoft::UI::Xaml::Automation::{
+    AutomationProperties, IAutomationPropertiesStatics,
+};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, Button, ContentControl, Control, Grid};
 use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
 use naui_winui3::Microsoft::UI::Xaml::{
-    CornerRadius, DependencyObject, FlowDirection, FocusState, HorizontalAlignment,
-    RoutedEventHandler, SizeChangedEventHandler, Thickness, VerticalAlignment, Visibility,
+    CornerRadius, DependencyObject, DependencyProperty, FlowDirection, FocusState,
+    HorizontalAlignment, RoutedEventHandler, SizeChangedEventHandler, Thickness, VerticalAlignment,
+    Visibility,
 };
 use reactive_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::System::VirtualKey;
-use windows_core::Interface;
+use windows_core::{HRESULT, Interface};
 
 const MIN_SCRIM_WIDTH: f64 = 56.0;
+const ACCESSIBILITY_VIEW_RAW: i32 = 0;
+
+/// Calls `IAutomationPropertiesStatics::GetAccessibilityView` via its COM
+/// vtable slot (not generated as a Rust wrapper in `naui-winui3 0.20.1`).
+fn get_accessibility_view(dep: &DependencyObject) -> windows_core::Result<i32> {
+    let statics = windows_core::factory::<AutomationProperties, IAutomationPropertiesStatics>()?;
+    let raw_fn: usize = Interface::vtable(&statics).GetAccessibilityView;
+    let func: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut i32) -> HRESULT =
+        unsafe { std::mem::transmute(raw_fn) };
+    let mut out = 0i32;
+    unsafe { func(statics.as_raw(), dep.as_raw(), &mut out) }.ok()?;
+    Ok(out)
+}
+
+/// Calls `IAutomationPropertiesStatics::SetAccessibilityView` via its COM
+/// vtable slot (`0 = Raw`, `1 = Control`, `2 = Content`).
+fn set_accessibility_view(dep: &DependencyObject, view: i32) -> windows_core::Result<()> {
+    let statics = windows_core::factory::<AutomationProperties, IAutomationPropertiesStatics>()?;
+    let raw_fn: usize = Interface::vtable(&statics).SetAccessibilityView;
+    let func: unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT =
+        unsafe { std::mem::transmute(raw_fn) };
+    unsafe { func(statics.as_raw(), dep.as_raw(), view) }.ok()
+}
+
+/// Captures previous `AccessibilityView` state for every visual descendant and
+/// sets `AccessibilityView::Raw` so UI Automation Control and Content views
+/// (Narrator, Accessibility Insights) cannot traverse the obscured background.
+fn isolate_uia_subtree(
+    root: &DependencyObject,
+    prop: &DependencyProperty,
+    saved: &mut Vec<(DependencyObject, Option<i32>)>,
+) {
+    let unset = DependencyProperty::UnsetValue().ok();
+    let local = root.ReadLocalValue(prop).ok();
+    let prev = if local.is_some() && local != unset {
+        get_accessibility_view(root).ok()
+    } else {
+        None
+    };
+    if set_accessibility_view(root, ACCESSIBILITY_VIEW_RAW).is_ok() {
+        saved.push((root.clone(), prev));
+    }
+    let count = VisualTreeHelper::GetChildrenCount(root).unwrap_or(0);
+    for i in 0..count {
+        if let Ok(child) = VisualTreeHelper::GetChild(root, i) {
+            isolate_uia_subtree(&child, prop, saved);
+        }
+    }
+}
+
+fn restore_uia_subtree(saved: &mut Vec<(DependencyObject, Option<i32>)>) {
+    let prop = AutomationProperties::AccessibilityViewProperty().ok();
+    for (dep, prev) in saved.drain(..) {
+        match prev {
+            Some(view) => {
+                let _ = set_accessibility_view(&dep, view);
+            }
+            None => {
+                if let Some(ref prop) = prop {
+                    let _ = dep.ClearValue(prop);
+                }
+            }
+        }
+    }
+}
 
 struct DrawerState {
     open: StoredSignal<bool>,
+    grid: Grid,
+    content_shell: ContentControl,
     pane: Border,
+    drawer_view: super::NativeViewHandle,
+    scrim: Button,
     preferred_width: f64,
+    isolated_uia: Rc<RefCell<Vec<(DependencyObject, Option<i32>)>>>,
 }
 
 thread_local! {
@@ -74,6 +148,32 @@ fn find_first_focusable_control(obj: &DependencyObject) -> Option<Control> {
         }
     }
     None
+}
+
+fn focus_drawer_or_scrim(drawer_view: &super::NativeViewHandle, scrim: &Button) {
+    let moved = drawer_view
+        .cast::<DependencyObject>()
+        .ok()
+        .and_then(|dep| find_first_focusable_control(&dep))
+        .and_then(|ctrl| ctrl.Focus(FocusState::Programmatic).ok())
+        .unwrap_or(false);
+    if !moved {
+        let _ = scrim.Focus(FocusState::Programmatic);
+    }
+}
+
+fn apply_uia_isolation(
+    content_shell: &ContentControl,
+    isolated_uia: &RefCell<Vec<(DependencyObject, Option<i32>)>>,
+) {
+    let mut saved = isolated_uia.borrow_mut();
+    restore_uia_subtree(&mut saved);
+    if let (Ok(dep), Ok(prop)) = (
+        content_shell.cast::<DependencyObject>(),
+        AutomationProperties::AccessibilityViewProperty(),
+    ) {
+        isolate_uia_subtree(&dep, &prop, &mut saved);
+    }
 }
 
 impl DrawerPlatform for super::WinUI {
@@ -151,6 +251,7 @@ impl DrawerPlatform for super::WinUI {
                 super::ignore_error(pane.SetWidth(drawer_width));
                 super::ignore_error(pane.SetHorizontalAlignment(HorizontalAlignment::Left));
                 super::ignore_error(pane.SetVerticalAlignment(VerticalAlignment::Stretch));
+                super::ignore_error(AutomationProperties::SetIsDialog(&pane, true));
                 super::ignore_error(pane.SetChild(&drawer_view));
                 super::ignore_error(pane.SetVisibility(Visibility::Collapsed));
 
@@ -172,17 +273,43 @@ impl DrawerPlatform for super::WinUI {
                     });
                 }
 
+                let isolated_uia: Rc<RefCell<Vec<(DependencyObject, Option<i32>)>>> =
+                    Rc::new(RefCell::new(Vec::new()));
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                 DRAWERS.with(|drawers| {
                     drawers.borrow_mut().insert(
                         id,
                         DrawerState {
                             open: open.clone(),
+                            grid: grid.clone(),
+                            content_shell: content_shell.clone(),
                             pane: pane.clone(),
+                            drawer_view: drawer_view.clone(),
+                            scrim: scrim.clone(),
                             preferred_width: drawer_width,
+                            isolated_uia: isolated_uia.clone(),
                         },
                     );
                 });
+
+                // When a drawer mounts initially open, the effect runs before
+                // the Grid enters the visual tree. Re-apply width clamping,
+                // UIA subtree isolation, and initial drawer focus on Loaded.
+                let loaded_token = grid.Loaded(&RoutedEventHandler::new(move |_, _| {
+                    DRAWERS.with(|drawers| {
+                        if let Some(state) = drawers.borrow().get(&id)
+                            && state.open.read()
+                        {
+                            if let Ok(actual_w) = state.grid.ActualWidth() {
+                                let clamped = clamped_drawer_width(state.preferred_width, actual_w);
+                                super::ignore_error(state.pane.SetWidth(clamped));
+                            }
+                            apply_uia_isolation(&state.content_shell, &state.isolated_uia);
+                            focus_drawer_or_scrim(&state.drawer_view, &state.scrim);
+                        }
+                    });
+                    Ok(())
+                }));
 
                 // Clamp drawer width against actual host width on resize so a
                 // narrow host always keeps a tappable scrim visible.
@@ -245,6 +372,7 @@ impl DrawerPlatform for super::WinUI {
                     let open_eff = open.clone();
                     let was_open = was_open.clone();
                     let previous_focus = previous_focus.clone();
+                    let isolated_uia_eff = isolated_uia.clone();
                     ctx.create_effect(move |_, _| {
                         let is_open = open_eff.read();
                         if was_open.replace(is_open) == is_open {
@@ -260,26 +388,16 @@ impl DrawerPlatform for super::WinUI {
                             }
                             super::ignore_error(scrim_eff.SetVisibility(Visibility::Visible));
                             super::ignore_error(pane_eff.SetVisibility(Visibility::Visible));
-                            // Isolate background from pointer, keyboard, and UIA activation
-                            // (naui-winui3 0.20.1 does not expose AutomationProperties::SetAccessibilityView,
-                            // so disabling the outer ContentControl removes descendants from Tab order and
-                            // blocks keyboard/UIA invocation without altering child reactive IsEnabled).
                             super::ignore_error(content_shell_eff.SetIsHitTestVisible(false));
                             super::ignore_error(content_shell_eff.SetIsEnabled(false));
-                            let moved = drawer_view_eff
-                                .cast::<DependencyObject>()
-                                .ok()
-                                .and_then(|dep| find_first_focusable_control(&dep))
-                                .and_then(|ctrl| ctrl.Focus(FocusState::Programmatic).ok())
-                                .unwrap_or(false);
-                            if !moved {
-                                let _ = scrim_eff.Focus(FocusState::Programmatic);
-                            }
+                            apply_uia_isolation(&content_shell_eff, &isolated_uia_eff);
+                            focus_drawer_or_scrim(&drawer_view_eff, &scrim_eff);
                         } else {
                             super::ignore_error(scrim_eff.SetVisibility(Visibility::Collapsed));
                             super::ignore_error(pane_eff.SetVisibility(Visibility::Collapsed));
                             super::ignore_error(content_shell_eff.SetIsHitTestVisible(true));
                             super::ignore_error(content_shell_eff.SetIsEnabled(true));
+                            restore_uia_subtree(&mut isolated_uia_eff.borrow_mut());
                             if let Some(prev) = previous_focus.borrow_mut().take()
                                 && prev.IsLoaded().unwrap_or(false)
                             {
@@ -294,6 +412,9 @@ impl DrawerPlatform for super::WinUI {
                     let scrim_cleanup = scrim.clone();
                     let content_shell_cleanup = content_shell.clone();
                     ctx.on_cleanup(move || {
+                        if let Ok(token) = loaded_token {
+                            super::ignore_error(grid_cleanup.RemoveLoaded(token));
+                        }
                         if let Ok(token) = size_token {
                             super::ignore_error(grid_cleanup.RemoveSizeChanged(token));
                         }
@@ -305,6 +426,7 @@ impl DrawerPlatform for super::WinUI {
                         }
                         super::ignore_error(content_shell_cleanup.SetIsHitTestVisible(true));
                         super::ignore_error(content_shell_cleanup.SetIsEnabled(true));
+                        restore_uia_subtree(&mut isolated_uia.borrow_mut());
                         DRAWERS.with(|drawers| {
                             drawers.borrow_mut().remove(&id);
                         });

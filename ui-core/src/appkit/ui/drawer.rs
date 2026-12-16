@@ -4,20 +4,25 @@ use crate::widgets::{
     DrawerPlatform, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavigationDrawer,
     mount_drawer_panes,
 };
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSButton, NSColor, NSControl, NSResponder, NSUserInterfaceLayoutDirection, NSView,
+    NSButton, NSColor, NSControl, NSEvent, NSEventMask, NSEventModifierFlags, NSResponder,
+    NSTextView, NSUserInterfaceLayoutDirection, NSView,
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
 use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSSize, NSString};
 use reactive_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
 
 const MIN_SCRIM_WIDTH: CGFloat = 56.0;
+const KEY_TAB: u16 = 48;
+const KEY_ESCAPE: u16 = 53;
 
 struct DrawerIvars {
     content: Retained<NSView>,
@@ -28,7 +33,7 @@ struct DrawerIvars {
     rtl: Cell<bool>,
     on_dismiss: Rc<dyn Fn()>,
     previous_responder: RefCell<Option<Retained<NSResponder>>>,
-    isolated_controls: RefCell<Vec<Retained<NSControl>>>,
+    key_monitor: RefCell<Option<Retained<AnyObject>>>,
 }
 
 define_class!(
@@ -52,6 +57,19 @@ define_class!(
                 let _: () = msg_send![super(self), layout];
             }
             self.layout_panes();
+        }
+
+        #[unsafe(method(viewDidMoveToWindow))]
+        fn view_did_move_to_window(&self) {
+            unsafe {
+                let _: () = msg_send![super(self), viewDidMoveToWindow];
+            }
+            if self.ivars().open.get() && self.window().is_some() {
+                self.install_key_monitor();
+                self.focus_drawer_in_window();
+            } else if self.window().is_none() {
+                self.remove_key_monitor();
+            }
         }
 
         #[unsafe(method(intrinsicContentSize))]
@@ -160,7 +178,7 @@ impl ReactiveDrawerView {
             rtl: Cell::new(false),
             on_dismiss,
             previous_responder: RefCell::new(None),
-            isolated_controls: RefCell::new(Vec::new()),
+            key_monitor: RefCell::new(None),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.addSubview(&content);
@@ -175,14 +193,95 @@ impl ReactiveDrawerView {
         }
     }
 
-    fn isolate_background_controls(&self, isolate: bool) {
-        if isolate {
-            let mut saved = self.ivars().isolated_controls.borrow_mut();
-            saved.clear();
-            collect_and_refuse_first_responder(&self.ivars().content, &mut saved);
-        } else {
-            for control in self.ivars().isolated_controls.borrow_mut().drain(..) {
-                control.setRefusesFirstResponder(false);
+    fn self_responder(&self) -> &NSResponder {
+        let control: &NSControl = self.as_ref();
+        let view: &NSView = control.as_ref();
+        view.as_ref()
+    }
+
+    fn focus_drawer_in_window(&self) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        let mut focusables = Vec::new();
+        collect_focusable_views(&self.ivars().drawer, &mut focusables);
+        for candidate in &focusables {
+            if window.makeFirstResponder(Some(candidate.as_ref())) {
+                return;
+            }
+        }
+        let _ = window.makeFirstResponder(Some(self.self_responder()));
+    }
+
+    fn install_key_monitor(&self) {
+        if self.ivars().key_monitor.borrow().is_some() {
+            return;
+        }
+        let this = self.retain();
+        let block = RcBlock::new(move |event_ptr: NonNull<NSEvent>| -> *mut NSEvent {
+            let event = unsafe { event_ptr.as_ref() };
+            if !this.ivars().open.get() {
+                return event_ptr.as_ptr();
+            }
+            let Some(window) = this.window() else {
+                return event_ptr.as_ptr();
+            };
+            if event.window(this.mtm()).as_deref() != Some(&window) {
+                return event_ptr.as_ptr();
+            }
+
+            let key_code = event.keyCode();
+            if key_code == KEY_ESCAPE {
+                (this.ivars().on_dismiss)();
+                return std::ptr::null_mut();
+            }
+
+            if key_code == KEY_TAB {
+                let mut focusables = Vec::new();
+                collect_focusable_views(&this.ivars().drawer, &mut focusables);
+                if focusables.is_empty() {
+                    let _ = window.makeFirstResponder(Some(this.self_responder()));
+                    return std::ptr::null_mut();
+                }
+                let reverse = event.modifierFlags().contains(NSEventModifierFlags::Shift);
+                let current_idx = window.firstResponder().and_then(|resp| {
+                    focusables
+                        .iter()
+                        .position(|v| responder_is_inside(&resp, v))
+                });
+                let next_idx = match (current_idx, reverse) {
+                    (Some(i), false) => (i + 1) % focusables.len(),
+                    (Some(0), true) => focusables.len() - 1,
+                    (Some(i), true) => i - 1,
+                    (None, false) => 0,
+                    (None, true) => focusables.len() - 1,
+                };
+                let _ = window.makeFirstResponder(Some(focusables[next_idx].as_ref()));
+                return std::ptr::null_mut();
+            }
+
+            // If focus somehow landed on a background view (including an NSTextView
+            // or a reactively mounted control), pull it back into the drawer and
+            // drop the key event so the background cannot be activated.
+            if let Some(resp) = window.firstResponder()
+                && responder_is_inside(&resp, &this.ivars().content)
+            {
+                this.focus_drawer_in_window();
+                return std::ptr::null_mut();
+            }
+
+            event_ptr.as_ptr()
+        });
+        let monitor = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+        };
+        *self.ivars().key_monitor.borrow_mut() = monitor;
+    }
+
+    fn remove_key_monitor(&self) {
+        if let Some(monitor) = self.ivars().key_monitor.borrow_mut().take() {
+            unsafe {
+                NSEvent::removeMonitor(&monitor);
             }
         }
     }
@@ -196,29 +295,17 @@ impl ReactiveDrawerView {
             if let Some(window) = self.window() {
                 *self.ivars().previous_responder.borrow_mut() = window.firstResponder();
             }
-            self.isolate_background_controls(true);
             self.ivars().scrim.setHidden(false);
             self.ivars().drawer.setHidden(false);
             self.setNeedsLayout(true);
-            if let Some(window) = self.window() {
-                let descendant = find_first_focusable_view(&self.ivars().drawer);
-                let target: &NSResponder = if let Some(ref view) = descendant {
-                    view.as_ref()
-                } else {
-                    let control: &NSControl = self.as_ref();
-                    let view: &NSView = control.as_ref();
-                    view.as_ref()
-                };
-                if !window.makeFirstResponder(Some(target)) {
-                    let control: &NSControl = self.as_ref();
-                    let view: &NSView = control.as_ref();
-                    let _ = window.makeFirstResponder(Some(view.as_ref()));
-                }
+            if self.window().is_some() {
+                self.install_key_monitor();
+                self.focus_drawer_in_window();
             }
         } else {
+            self.remove_key_monitor();
             self.ivars().scrim.setHidden(true);
             self.ivars().drawer.setHidden(true);
-            self.isolate_background_controls(false);
             let prev = self.ivars().previous_responder.borrow_mut().take();
             if let (Some(window), Some(responder)) = (self.window(), prev) {
                 let _ = window.makeFirstResponder(Some(&responder));
@@ -247,35 +334,30 @@ impl ReactiveDrawerView {
     }
 }
 
-fn collect_and_refuse_first_responder(view: &NSView, out: &mut Vec<Retained<NSControl>>) {
-    if let Some(control) = view.downcast_ref::<NSControl>()
-        && !control.refusesFirstResponder()
-    {
-        control.setRefusesFirstResponder(true);
-        out.push(control.retain());
+fn collect_focusable_views(view: &NSView, out: &mut Vec<Retained<NSView>>) {
+    if view.isHidden() {
+        return;
+    }
+    let is_focusable = if let Some(control) = view.downcast_ref::<NSControl>() {
+        control.isEnabled() && !control.refusesFirstResponder() && view.acceptsFirstResponder()
+    } else if let Some(text_view) = view.downcast_ref::<NSTextView>() {
+        (text_view.isEditable() || text_view.isSelectable()) && view.acceptsFirstResponder()
+    } else {
+        false
+    };
+    if is_focusable {
+        out.push(view.retain());
     }
     for subview in view.subviews() {
-        collect_and_refuse_first_responder(&subview, out);
+        collect_focusable_views(&subview, out);
     }
 }
 
-fn find_first_focusable_view(view: &NSView) -> Option<Retained<NSView>> {
-    if view.isHidden() {
-        return None;
-    }
-    if let Some(control) = view.downcast_ref::<NSControl>()
-        && control.isEnabled()
-        && !control.refusesFirstResponder()
-        && view.acceptsFirstResponder()
-    {
-        return Some(view.retain());
-    }
-    for subview in view.subviews() {
-        if let Some(found) = find_first_focusable_view(&subview) {
-            return Some(found);
-        }
-    }
-    None
+fn responder_is_inside(responder: &NSResponder, ancestor: &NSView) -> bool {
+    let Some(view) = responder.downcast_ref::<NSView>() else {
+        return false;
+    };
+    view.isDescendantOf(ancestor)
 }
 
 impl DrawerPlatform for super::platform::AppKit {
@@ -330,7 +412,7 @@ impl DrawerPlatform for super::platform::AppKit {
                 {
                     let view = view.clone();
                     ctx.on_cleanup(move || {
-                        view.isolate_background_controls(false);
+                        view.remove_key_monitor();
                         drop(drawer_host);
                         drop(content_host);
                     });

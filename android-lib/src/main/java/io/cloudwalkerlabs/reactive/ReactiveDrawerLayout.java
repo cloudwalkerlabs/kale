@@ -24,6 +24,161 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
     private static final float MIN_SCRIM_WIDTH_DP = 56f;
     private static final float DRAWER_ELEVATION_DP = 16f;
 
+    interface TransitionHost {
+        boolean isDrawerOpen();
+
+        boolean isDrawerVisible();
+
+        void openDrawer();
+
+        void closeDrawer();
+
+        void captureFocusBeforeOpen();
+
+        void applyModalIsolation(boolean isolate);
+
+        void enforceContentAccessibilityHidden();
+
+        void moveFocusIntoDrawer();
+
+        void notifyOpened();
+
+        void notifyClosed();
+
+        void restoreCapturedFocus();
+    }
+
+    /**
+     * Pure transition coordinator shared by {@link ReactiveDrawerLayout} and
+     * unit tests so interrupted opens, pre-frame closes, and re-opens during
+     * an in-flight close stay deterministic.
+     */
+    static final class TransitionCoordinator {
+        private final TransitionHost host;
+        private boolean modalIsolated = false;
+        private boolean requestedOpen = false;
+        private boolean focusCaptured = false;
+        private float lastSlideOffset = 0f;
+
+        TransitionCoordinator(TransitionHost host) {
+            this.host = host;
+        }
+
+        boolean isModalIsolated() {
+            return modalIsolated;
+        }
+
+        boolean isRequestedOpen() {
+            return requestedOpen;
+        }
+
+        boolean isOpen() {
+            return requestedOpen || host.isDrawerOpen() || host.isDrawerVisible();
+        }
+
+        void setDrawerOpen(boolean open) {
+            boolean wasRequestedOpen = requestedOpen;
+            requestedOpen = open;
+            boolean currentlyOpen = host.isDrawerOpen();
+            if (open) {
+                // DrawerLayout 1.2.0 keeps FLAG_IS_OPENED set during an animated
+                // close until it settles, so isDrawerOpen() can still be true
+                // while closing. Re-invoke openDrawer() whenever the previous
+                // request was closed or the drawer is not fully settled open.
+                if (!currentlyOpen || !wasRequestedOpen || lastSlideOffset < 1f) {
+                    captureFocusIfNeeded();
+                    setIsolated(true);
+                    host.openDrawer();
+                }
+            } else {
+                host.closeDrawer();
+                if (!currentlyOpen && !host.isDrawerVisible()) {
+                    reconcileSettledClosed();
+                }
+            }
+        }
+
+        void onDrawerSlide(float slideOffset) {
+            lastSlideOffset = slideOffset;
+            if (slideOffset > 0f) {
+                captureFocusIfNeeded();
+            }
+            if (slideOffset == 0f && !requestedOpen && !host.isDrawerOpen()) {
+                reconcileSettledClosed();
+            }
+        }
+
+        void onDrawerStateChanged(int newState) {
+            if (newState == DrawerLayout.STATE_IDLE
+                    && !host.isDrawerOpen()
+                    && lastSlideOffset == 0f) {
+                if (requestedOpen) {
+                    captureFocusIfNeeded();
+                    setIsolated(true);
+                    host.openDrawer();
+                } else {
+                    reconcileSettledClosed();
+                }
+            }
+        }
+
+        void onDrawerOpened() {
+            lastSlideOffset = 1f;
+            if (!requestedOpen) {
+                // User opened via edge-swipe; sync requested state.
+                requestedOpen = true;
+            }
+            setIsolated(true);
+            host.enforceContentAccessibilityHidden();
+            host.moveFocusIntoDrawer();
+            host.notifyOpened();
+        }
+
+        void onDrawerClosed() {
+            lastSlideOffset = 0f;
+            if (requestedOpen) {
+                // A newer open request arrived while the close was finishing.
+                captureFocusIfNeeded();
+                setIsolated(true);
+                host.openDrawer();
+                return;
+            }
+            reconcileSettledClosed();
+        }
+
+        void release() {
+            requestedOpen = false;
+            focusCaptured = false;
+            setIsolated(false);
+        }
+
+        private void captureFocusIfNeeded() {
+            if (!focusCaptured) {
+                focusCaptured = true;
+                host.captureFocusBeforeOpen();
+            }
+        }
+
+        private void setIsolated(boolean isolate) {
+            if (isolate == modalIsolated) {
+                return;
+            }
+            modalIsolated = isolate;
+            host.applyModalIsolation(isolate);
+        }
+
+        private void reconcileSettledClosed() {
+            if (!modalIsolated && !focusCaptured && !requestedOpen) {
+                return;
+            }
+            requestedOpen = false;
+            focusCaptured = false;
+            setIsolated(false);
+            host.notifyClosed();
+            host.restoreCapturedFocus();
+        }
+    }
+
     private final Activity activity;
     private final View contentView;
     private final FrameLayout drawerContainer;
@@ -32,50 +187,90 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
     private final NativeCallback onOpened;
     private final NativeCallback onClosed;
 
-    private boolean modalIsolated = false;
-    private boolean requestedOpen = false;
-    private float lastSlideOffset = 0f;
     private int savedContentImportance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;
     private int savedContentFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS;
     private WeakReference<View> previousInputFocus = new WeakReference<>(null);
     private WeakReference<View> previousA11yFocus = new WeakReference<>(null);
-    private boolean focusCaptured = false;
 
-    private final DrawerListener listener = new SimpleDrawerListener() {
+    private final TransitionCoordinator coordinator = new TransitionCoordinator(new TransitionHost() {
         @Override
-        public void onDrawerSlide(View drawerView, float slideOffset) {
-            lastSlideOffset = slideOffset;
-            if (slideOffset > 0f && !focusCaptured) {
-                captureFocusBeforeOpen();
-            }
-            if (slideOffset == 0f && !requestedOpen && !isDrawerOpen(GravityCompat.START)) {
-                reconcileSettledClosed();
-            }
+        public boolean isDrawerOpen() {
+            return ReactiveDrawerLayout.this.isDrawerOpen(GravityCompat.START);
         }
 
         @Override
-        public void onDrawerStateChanged(int newState) {
-            if (newState == DrawerLayout.STATE_IDLE
-                    && !isDrawerOpen(GravityCompat.START)
-                    && lastSlideOffset == 0f) {
-                reconcileSettledClosed();
-            }
+        public boolean isDrawerVisible() {
+            return ReactiveDrawerLayout.this.isDrawerVisible(GravityCompat.START);
         }
 
         @Override
-        public void onDrawerOpened(View drawerView) {
-            requestedOpen = true;
-            applyModalIsolation(true);
+        public void openDrawer() {
+            ReactiveDrawerLayout.this.openDrawer(GravityCompat.START);
+        }
+
+        @Override
+        public void closeDrawer() {
+            ReactiveDrawerLayout.this.closeDrawer(GravityCompat.START);
+        }
+
+        @Override
+        public void captureFocusBeforeOpen() {
+            previousInputFocus = new WeakReference<>(activity.getCurrentFocus());
+            previousA11yFocus = new WeakReference<>(findAccessibilityFocusedView(activity));
+        }
+
+        @Override
+        public void applyModalIsolation(boolean isolate) {
+            applyContentIsolation(isolate);
+        }
+
+        @Override
+        public void enforceContentAccessibilityHidden() {
             // Re-apply after DrawerLayout's own open pass updates child importance.
             contentView.setImportantForAccessibility(
                     View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            moveFocusIntoDrawer();
+        }
+
+        @Override
+        public void moveFocusIntoDrawer() {
+            ReactiveDrawerLayout.this.moveFocusIntoDrawer();
+        }
+
+        @Override
+        public void notifyOpened() {
             onOpened.invoke();
         }
 
         @Override
+        public void notifyClosed() {
+            onClosed.invoke();
+        }
+
+        @Override
+        public void restoreCapturedFocus() {
+            ReactiveDrawerLayout.this.restoreCapturedFocus();
+        }
+    });
+
+    private final DrawerListener listener = new SimpleDrawerListener() {
+        @Override
+        public void onDrawerSlide(View drawerView, float slideOffset) {
+            coordinator.onDrawerSlide(slideOffset);
+        }
+
+        @Override
+        public void onDrawerStateChanged(int newState) {
+            coordinator.onDrawerStateChanged(newState);
+        }
+
+        @Override
+        public void onDrawerOpened(View drawerView) {
+            coordinator.onDrawerOpened();
+        }
+
+        @Override
         public void onDrawerClosed(View drawerView) {
-            reconcileSettledClosed();
+            coordinator.onDrawerClosed();
         }
     };
 
@@ -178,62 +373,21 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
     }
 
     public void setDrawerOpen(boolean open) {
-        requestedOpen = open;
-        boolean currentlyOpen = isDrawerOpen(GravityCompat.START);
-        if (open) {
-            if (!currentlyOpen) {
-                captureFocusBeforeOpen();
-                applyModalIsolation(true);
-                openDrawer(GravityCompat.START);
-            }
-        } else {
-            closeDrawer(GravityCompat.START);
-            // If closed before the first animation frame (or while already
-            // settled closed), DrawerLayout will not dispatch onDrawerClosed or
-            // a closing STATE_IDLE transition, so reconcile immediately.
-            if (!currentlyOpen && !isDrawerVisible(GravityCompat.START)) {
-                reconcileSettledClosed();
-            }
-        }
+        coordinator.setDrawerOpen(open);
     }
 
     public boolean isOpen() {
-        return requestedOpen
-                || isDrawerOpen(GravityCompat.START)
-                || isDrawerVisible(GravityCompat.START);
-    }
-
-    private void reconcileSettledClosed() {
-        if (!modalIsolated && !focusCaptured && !requestedOpen) {
-            return;
-        }
-        requestedOpen = false;
-        applyModalIsolation(false);
-        onClosed.invoke();
-        restoreCapturedFocus();
+        return coordinator.isOpen();
     }
 
     public void release() {
         removeDrawerListener(listener);
-        applyModalIsolation(false);
+        coordinator.release();
         onOpened.release();
         onClosed.release();
     }
 
-    private void captureFocusBeforeOpen() {
-        if (focusCaptured) {
-            return;
-        }
-        focusCaptured = true;
-        previousInputFocus = new WeakReference<>(activity.getCurrentFocus());
-        previousA11yFocus = new WeakReference<>(findAccessibilityFocusedView(activity));
-    }
-
-    private void applyModalIsolation(boolean isolate) {
-        if (isolate == modalIsolated) {
-            return;
-        }
-        modalIsolated = isolate;
+    private void applyContentIsolation(boolean isolate) {
         if (isolate) {
             savedContentImportance = contentView.getImportantForAccessibility();
             contentView.setImportantForAccessibility(
@@ -271,7 +425,6 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
         final WeakReference<View> a11yRef = previousA11yFocus;
         previousInputFocus = new WeakReference<>(null);
         previousA11yFocus = new WeakReference<>(null);
-        focusCaptured = false;
 
         post(() -> {
             View inputTarget = inputRef.get();
