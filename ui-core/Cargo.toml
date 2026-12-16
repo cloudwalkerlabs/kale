@@ -22,6 +22,7 @@ uikit = [
     "dep:block2",
     "dep:objc2-foundation",
     "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
     "dep:objc2-ui-kit",
 ]
 android = ["dep:jni"]
@@ -31,6 +32,7 @@ winui = [
     "dep:windows-core",
     "dep:windows-collections",
     "dep:windows-future",
+    "dep:windows-numerics",
 ]
 test-utils = []
 
@@ -53,7 +55,7 @@ objc2-foundation = { version = "0", optional = true, features = ["NSArray", "NSD
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6", optional = true }
-objc2-core-graphics = { version = "0.3.2", optional = true, features = ["CGImage"] }
+objc2-core-graphics = { version = "0.3.2", optional = true, features = ["CGColor", "CGContext", "CGImage", "CGPath"] }
 objc2-core-foundation = { version = "0.3.2", optional = true, features = ["CFData"] }
 objc2-image-io = { version = "0.3.2", optional = true, features = ["CGImageSource"] }
 objc2-app-kit = { version = "0.3", optional = true, features = [
@@ -77,6 +79,7 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
     "NSEvent",
     "NSResponder",
     "NSGraphics",
+    "NSGraphicsContext",
     "NSCell",
     "NSText",
     "NSTextView",
@@ -117,6 +120,7 @@ glib = { version = "0.20", optional = true }
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = { version = "0.6", optional = true }
 objc2-core-foundation = { version = "0.3.2", optional = true, features = ["CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", optional = true, features = ["CGColor", "CGContext", "CGPath"] }
 objc2-ui-kit = { version = "0.3", optional = true, default-features = false, features = [
     "std",
     "block2",
@@ -142,6 +146,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "UIFontDescriptor",
     "UIGeometry",
     "UIGestureRecognizer",
+    "UIGraphics",
     "UISwipeGestureRecognizer",
     "UIImage",
     "UIImageView",
@@ -191,12 +196,18 @@ naui-winui3 = { version = "0.20.1", optional = true }
 windows = { version = "0.62", optional = true, features = [
     "Foundation",
     "Foundation_Collections",
+    "Foundation_Numerics",
     "Graphics",
     "Graphics_Imaging",
     "Storage_Streams",
     "System",
     "UI_Text",
     "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
     "Win32_System_WinRT",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -206,4 +217,5 @@ windows = { version = "0.62", optional = true, features = [
 windows-core = { version = "0.62", optional = true }
 windows-collections = { version = "0.3", optional = true }
 windows-future = { version = "0.3", optional = true }
+windows-numerics = { version = "0.3", optional = true }
 

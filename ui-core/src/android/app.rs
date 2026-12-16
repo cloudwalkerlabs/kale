@@ -296,6 +296,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
         ],
     );
     super::ui::layout::register_natives(&mut env);
+    super::ui::canvas::try_register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
     super::ui::drawer::register_class(&mut env);

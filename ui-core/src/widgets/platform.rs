@@ -1,6 +1,6 @@
 use super::{
-    Button, Divider, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, Picker, Pressable,
-    ProgressIndicator, ScrollView, Slider, Stack, TextInput, Toggle, Window,
+    Button, Canvas, Divider, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, Picker,
+    Pressable, ProgressIndicator, ScrollView, Slider, Stack, TextInput, Toggle, Window,
 };
 use reactive_core::{ContextKey, SetupContext};
 use std::rc::Rc;
@@ -122,6 +122,7 @@ pub trait Platform: 'static {
 
     type ImageCodec: ImageCodec;
     type Button: Button;
+    type Canvas: Canvas;
     type Pressable: Pressable;
     type Divider: Divider;
     type Label: Label;

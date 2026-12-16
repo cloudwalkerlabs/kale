@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 mod accessibility;
 pub mod button;
+pub mod canvas;
 mod controller_host;
 pub mod divider;
 mod drawer;

@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::canvas::Canvas;
 use super::divider::Divider;
 use super::flex::Flex;
 use super::image_codec::GtkImageCodec;
@@ -27,6 +28,7 @@ impl Platform for Gtk {
 
     type ImageCodec = GtkImageCodec;
     type Button = Button;
+    type Canvas = Canvas;
     type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;

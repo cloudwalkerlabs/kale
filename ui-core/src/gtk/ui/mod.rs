@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 mod accessibility;
 pub mod button;
+pub mod canvas;
 pub mod divider;
 mod drawer;
 pub mod flex;

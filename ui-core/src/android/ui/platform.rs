@@ -1,4 +1,5 @@
 use super::button::Button;
+use super::canvas::Canvas;
 use super::divider::Divider;
 use super::flex::Flex;
 use super::image::{BitmapCodec, Image};
@@ -26,6 +27,7 @@ impl Platform for Android {
 
     type ImageCodec = BitmapCodec;
     type Button = Button;
+    type Canvas = Canvas;
     type Pressable = Pressable;
     type Divider = Divider;
     type Label = Label;
