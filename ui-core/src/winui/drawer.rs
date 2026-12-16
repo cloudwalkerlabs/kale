@@ -4,7 +4,6 @@ use crate::widgets::{
     mount_drawer_panes,
 };
 use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
-use naui_winui3::Microsoft::UI::Xaml::Automation::Peers::AccessibilityView;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, Button, ContentControl, Control, Grid};
 use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
@@ -261,13 +260,12 @@ impl DrawerPlatform for super::WinUI {
                             }
                             super::ignore_error(scrim_eff.SetVisibility(Visibility::Visible));
                             super::ignore_error(pane_eff.SetVisibility(Visibility::Visible));
-                            // Isolate background from pointer, keyboard, and UI Automation.
+                            // Isolate background from pointer, keyboard, and UIA activation
+                            // (naui-winui3 0.20.1 does not expose AutomationProperties::SetAccessibilityView,
+                            // so disabling the outer ContentControl removes descendants from Tab order and
+                            // blocks keyboard/UIA invocation without altering child reactive IsEnabled).
                             super::ignore_error(content_shell_eff.SetIsHitTestVisible(false));
                             super::ignore_error(content_shell_eff.SetIsEnabled(false));
-                            super::ignore_error(AutomationProperties::SetAccessibilityView(
-                                &content_shell_eff,
-                                AccessibilityView::Raw,
-                            ));
                             let moved = drawer_view_eff
                                 .cast::<DependencyObject>()
                                 .ok()
@@ -282,10 +280,6 @@ impl DrawerPlatform for super::WinUI {
                             super::ignore_error(pane_eff.SetVisibility(Visibility::Collapsed));
                             super::ignore_error(content_shell_eff.SetIsHitTestVisible(true));
                             super::ignore_error(content_shell_eff.SetIsEnabled(true));
-                            super::ignore_error(AutomationProperties::SetAccessibilityView(
-                                &content_shell_eff,
-                                AccessibilityView::Control,
-                            ));
                             if let Some(prev) = previous_focus.borrow_mut().take()
                                 && prev.IsLoaded().unwrap_or(false)
                             {
