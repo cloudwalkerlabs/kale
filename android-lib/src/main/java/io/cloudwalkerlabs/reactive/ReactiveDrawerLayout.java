@@ -33,6 +33,8 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
     private final NativeCallback onClosed;
 
     private boolean modalIsolated = false;
+    private boolean requestedOpen = false;
+    private float lastSlideOffset = 0f;
     private int savedContentImportance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;
     private int savedContentFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS;
     private WeakReference<View> previousInputFocus = new WeakReference<>(null);
@@ -42,13 +44,27 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
     private final DrawerListener listener = new SimpleDrawerListener() {
         @Override
         public void onDrawerSlide(View drawerView, float slideOffset) {
+            lastSlideOffset = slideOffset;
             if (slideOffset > 0f && !focusCaptured) {
                 captureFocusBeforeOpen();
+            }
+            if (slideOffset == 0f && !requestedOpen && !isDrawerOpen(GravityCompat.START)) {
+                reconcileSettledClosed();
+            }
+        }
+
+        @Override
+        public void onDrawerStateChanged(int newState) {
+            if (newState == DrawerLayout.STATE_IDLE
+                    && !isDrawerOpen(GravityCompat.START)
+                    && lastSlideOffset == 0f) {
+                reconcileSettledClosed();
             }
         }
 
         @Override
         public void onDrawerOpened(View drawerView) {
+            requestedOpen = true;
             applyModalIsolation(true);
             // Re-apply after DrawerLayout's own open pass updates child importance.
             contentView.setImportantForAccessibility(
@@ -59,9 +75,7 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
         @Override
         public void onDrawerClosed(View drawerView) {
-            applyModalIsolation(false);
-            onClosed.invoke();
-            restoreCapturedFocus();
+            reconcileSettledClosed();
         }
     };
 
@@ -164,18 +178,39 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
     }
 
     public void setDrawerOpen(boolean open) {
+        requestedOpen = open;
         boolean currentlyOpen = isDrawerOpen(GravityCompat.START);
-        if (open && !currentlyOpen) {
-            captureFocusBeforeOpen();
-            applyModalIsolation(true);
-            openDrawer(GravityCompat.START);
-        } else if (!open && (currentlyOpen || isDrawerVisible(GravityCompat.START))) {
+        if (open) {
+            if (!currentlyOpen) {
+                captureFocusBeforeOpen();
+                applyModalIsolation(true);
+                openDrawer(GravityCompat.START);
+            }
+        } else {
             closeDrawer(GravityCompat.START);
+            // If closed before the first animation frame (or while already
+            // settled closed), DrawerLayout will not dispatch onDrawerClosed or
+            // a closing STATE_IDLE transition, so reconcile immediately.
+            if (!currentlyOpen && !isDrawerVisible(GravityCompat.START)) {
+                reconcileSettledClosed();
+            }
         }
     }
 
     public boolean isOpen() {
-        return isDrawerOpen(GravityCompat.START) || isDrawerVisible(GravityCompat.START);
+        return requestedOpen
+                || isDrawerOpen(GravityCompat.START)
+                || isDrawerVisible(GravityCompat.START);
+    }
+
+    private void reconcileSettledClosed() {
+        if (!modalIsolated && !focusCaptured && !requestedOpen) {
+            return;
+        }
+        requestedOpen = false;
+        applyModalIsolation(false);
+        onClosed.invoke();
+        restoreCapturedFocus();
     }
 
     public void release() {

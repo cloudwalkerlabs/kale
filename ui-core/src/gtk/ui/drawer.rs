@@ -88,14 +88,11 @@ impl DrawerPlatform for super::platform::Gtk {
                 revealer.set_child(Some(&pane));
                 overlay.add_overlay(&revealer);
 
-                {
-                    let revealer_hide = revealer.clone();
-                    revealer.connect_child_revealed_notify(move |rev| {
-                        if !rev.reveals_child() && !rev.is_child_revealed() {
-                            revealer_hide.set_visible(false);
-                        }
-                    });
-                }
+                revealer.connect_child_revealed_notify(|rev| {
+                    if !rev.reveals_child() && !rev.is_child_revealed() {
+                        rev.set_visible(false);
+                    }
+                });
 
                 // Escape dismisses an open drawer.
                 {

@@ -2904,4 +2904,106 @@ mod tests {
         assert!(harness.press_back());
         assert!(harness.has_label("Inbox list"));
     }
+
+    #[test]
+    fn navigation_drawer_prioritizes_back_over_later_mounted_nested_stack() {
+        use crate::widgets::{NavRouteOptions, NavStack};
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum OuterRoute {
+            Root,
+            NestedHost,
+        }
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum InnerRoute {
+            Start,
+            Detail,
+        }
+
+        let outer_nav_slot: Rc<RefCell<Option<NavStack<OuterRoute>>>> = Rc::new(RefCell::new(None));
+        let inner_nav_slot: Rc<RefCell<Option<NavStack<InnerRoute>>>> = Rc::new(RefCell::new(None));
+        let drawer_open_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let outer_nav_slot = outer_nav_slot.clone();
+            let inner_nav_slot = inner_nav_slot.clone();
+            let drawer_open_slot = drawer_open_slot.clone();
+            move |ctx| {
+                let outer_nav = NavStack::new(ctx, OuterRoute::Root);
+                let open = ctx.create_signal(false);
+                *outer_nav_slot.borrow_mut() = Some(outer_nav.clone());
+                *drawer_open_slot.borrow_mut() = Some(open.clone());
+
+                let inner_nav_slot = inner_nav_slot.clone();
+                ctx.child(NavigationDrawer::<MockPlatform>::new(
+                    open,
+                    |_| MockLabel::new("Drawer pane"),
+                    move |_| {
+                        NavigationStack::<MockPlatform, OuterRoute>::new(
+                            outer_nav.clone(),
+                            move |route| match *route {
+                                OuterRoute::Root => Box::new(MockLabel::new("Outer root")),
+                                OuterRoute::NestedHost => {
+                                    let inner_nav_slot = inner_nav_slot.clone();
+                                    Box::new(move |ctx: &mut SetupContext| {
+                                        let inner_nav = NavStack::new(ctx, InnerRoute::Start);
+                                        *inner_nav_slot.borrow_mut() = Some(inner_nav.clone());
+                                        ctx.child(
+                                            NavigationStack::<MockPlatform, InnerRoute>::new(
+                                                inner_nav,
+                                                |r| match *r {
+                                                    InnerRoute::Start => {
+                                                        Box::new(MockLabel::new("Inner start"))
+                                                    }
+                                                    InnerRoute::Detail => {
+                                                        Box::new(MockLabel::new("Inner detail"))
+                                                    }
+                                                },
+                                            )
+                                            .route_options(|r| match r {
+                                                InnerRoute::Start => NavRouteOptions::new("Start"),
+                                                InnerRoute::Detail => {
+                                                    NavRouteOptions::new("Detail")
+                                                }
+                                            }),
+                                        );
+                                    })
+                                }
+                            },
+                        )
+                    },
+                ));
+            }
+        });
+
+        // Push a route that dynamically mounts a nested NavigationStack AFTER the drawer.
+        outer_nav_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .push(OuterRoute::NestedHost);
+        harness.tick();
+        inner_nav_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .push(InnerRoute::Detail);
+        harness.tick();
+        assert!(harness.has_label("Inner detail"));
+
+        // Open drawer while the late-mounted inner stack can pop.
+        drawer_open_slot.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.is_drawer_open());
+
+        // Back must close the drawer first without popping the inner stack.
+        assert!(harness.press_back());
+        assert!(!harness.is_drawer_open());
+        assert!(harness.has_label("Inner detail"));
+
+        // Next Back pops the inner stack.
+        assert!(harness.press_back());
+        assert!(harness.has_label("Inner start"));
+    }
 }

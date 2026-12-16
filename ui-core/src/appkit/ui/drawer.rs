@@ -6,12 +6,12 @@ use crate::widgets::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSButton, NSColor, NSControl, NSResponder, NSUserInterfaceLayoutDirection, NSView,
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
-use objc2_foundation::{NSObjectProtocol, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSSize, NSString};
 use reactive_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -28,6 +28,7 @@ struct DrawerIvars {
     rtl: Cell<bool>,
     on_dismiss: Rc<dyn Fn()>,
     previous_responder: RefCell<Option<Retained<NSResponder>>>,
+    isolated_controls: RefCell<Vec<Retained<NSControl>>>,
 }
 
 define_class!(
@@ -86,6 +87,24 @@ define_class!(
             NSSize::new(size.width as CGFloat, size.height as CGFloat)
         }
 
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            self.ivars().open.get()
+        }
+
+        #[unsafe(method(accessibilityChildren))]
+        fn accessibility_children(&self) -> *mut NSArray<AnyObject> {
+            let array = if self.ivars().open.get() {
+                let scrim: &AnyObject = self.ivars().scrim.as_ref();
+                let drawer: &AnyObject = self.ivars().drawer.as_ref();
+                NSArray::from_slice(&[scrim, drawer])
+            } else {
+                let content: &AnyObject = self.ivars().content.as_ref();
+                NSArray::from_slice(&[content])
+            };
+            Retained::autorelease_return(array)
+        }
+
         #[unsafe(method(cancelOperation:))]
         fn cancel_operation(&self, _sender: Option<&AnyObject>) {
             if self.ivars().open.get() {
@@ -141,6 +160,7 @@ impl ReactiveDrawerView {
             rtl: Cell::new(false),
             on_dismiss,
             previous_responder: RefCell::new(None),
+            isolated_controls: RefCell::new(Vec::new()),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.addSubview(&content);
@@ -155,6 +175,18 @@ impl ReactiveDrawerView {
         }
     }
 
+    fn isolate_background_controls(&self, isolate: bool) {
+        if isolate {
+            let mut saved = self.ivars().isolated_controls.borrow_mut();
+            saved.clear();
+            collect_and_refuse_first_responder(&self.ivars().content, &mut saved);
+        } else {
+            for control in self.ivars().isolated_controls.borrow_mut().drain(..) {
+                control.setRefusesFirstResponder(false);
+            }
+        }
+    }
+
     fn set_open(&self, should_open: bool) {
         let was_open = self.ivars().open.replace(should_open);
         if was_open == should_open {
@@ -164,22 +196,29 @@ impl ReactiveDrawerView {
             if let Some(window) = self.window() {
                 *self.ivars().previous_responder.borrow_mut() = window.firstResponder();
             }
+            self.isolate_background_controls(true);
             self.ivars().scrim.setHidden(false);
             self.ivars().drawer.setHidden(false);
             self.setNeedsLayout(true);
             if let Some(window) = self.window() {
-                let target: &NSResponder = unsafe { self.ivars().drawer.nextValidKeyView() }
-                    .map(|_| self.ivars().drawer.as_ref())
-                    .unwrap_or_else(|| {
-                        let control: &NSControl = self.as_ref();
-                        let view: &NSView = control.as_ref();
-                        view.as_ref()
-                    });
-                let _ = window.makeFirstResponder(Some(target));
+                let descendant = find_first_focusable_view(&self.ivars().drawer);
+                let target: &NSResponder = if let Some(ref view) = descendant {
+                    view.as_ref()
+                } else {
+                    let control: &NSControl = self.as_ref();
+                    let view: &NSView = control.as_ref();
+                    view.as_ref()
+                };
+                if !window.makeFirstResponder(Some(target)) {
+                    let control: &NSControl = self.as_ref();
+                    let view: &NSView = control.as_ref();
+                    let _ = window.makeFirstResponder(Some(view.as_ref()));
+                }
             }
         } else {
             self.ivars().scrim.setHidden(true);
             self.ivars().drawer.setHidden(true);
+            self.isolate_background_controls(false);
             let prev = self.ivars().previous_responder.borrow_mut().take();
             if let (Some(window), Some(responder)) = (self.window(), prev) {
                 let _ = window.makeFirstResponder(Some(&responder));
@@ -206,6 +245,37 @@ impl ReactiveDrawerView {
             CGSize::new(drawer_w, bounds.size.height),
         ));
     }
+}
+
+fn collect_and_refuse_first_responder(view: &NSView, out: &mut Vec<Retained<NSControl>>) {
+    if let Some(control) = view.downcast_ref::<NSControl>()
+        && !control.refusesFirstResponder()
+    {
+        control.setRefusesFirstResponder(true);
+        out.push(control.retain());
+    }
+    for subview in view.subviews() {
+        collect_and_refuse_first_responder(&subview, out);
+    }
+}
+
+fn find_first_focusable_view(view: &NSView) -> Option<Retained<NSView>> {
+    if view.isHidden() {
+        return None;
+    }
+    if let Some(control) = view.downcast_ref::<NSControl>()
+        && control.isEnabled()
+        && !control.refusesFirstResponder()
+        && view.acceptsFirstResponder()
+    {
+        return Some(view.retain());
+    }
+    for subview in view.subviews() {
+        if let Some(found) = find_first_focusable_view(&subview) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 impl DrawerPlatform for super::platform::AppKit {
@@ -257,10 +327,14 @@ impl DrawerPlatform for super::platform::AppKit {
                     });
                 }
 
-                ctx.on_cleanup(move || {
-                    drop(drawer_host);
-                    drop(content_host);
-                });
+                {
+                    let view = view.clone();
+                    ctx.on_cleanup(move || {
+                        view.isolate_background_controls(false);
+                        drop(drawer_host);
+                        drop(content_host);
+                    });
+                }
 
                 view
             },

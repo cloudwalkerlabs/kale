@@ -58,12 +58,13 @@ impl DrawerPlatform for super::platform::Android {
                 )
                 .expect("ReactiveDrawerLayout.create returned null");
 
-                // Register Back handler after `content` is mounted so an open
-                // drawer always closes before a nested NavigationStack pops.
+                // Register with modal Back priority so an open drawer always
+                // closes before any NavigationStack pops, including stacks
+                // mounted later inside dynamically pushed routes.
                 {
                     let layout = layout.clone();
                     let open = open.clone();
-                    crate::android::app::register_scoped_back_handler(ctx, move || {
+                    crate::android::app::register_modal_back_handler(ctx, move || {
                         let is_open = open.read()
                             || layout
                                 .call("isOpen", "()Z", &[])
