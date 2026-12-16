@@ -64,7 +64,7 @@ impl DrawerPlatform for super::WinUI {
                     BottomRight: 0.0,
                     BottomLeft: 0.0,
                 }));
-                if let Ok(brush) = color_brush(Color::rgba(0, 0, 0, 92)) {
+                if let Ok(brush) = color_brush(Color::rgba(0.0, 0.0, 0.0, 0.36)) {
                     super::ignore_error(scrim.SetBackground(&brush));
                 }
                 super::ignore_error(AutomationProperties::SetName(
