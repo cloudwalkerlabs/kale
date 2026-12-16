@@ -187,4 +187,49 @@ public final class ReactiveDrawerTransitionTest {
         assertEquals(1, host.closedCallbacks);
         assertEquals(1, host.focusRestores);
     }
+
+    @Test
+    public void reversedCloseSettlesOpenThenNativeDismissalCloses() {
+        FakeHost host = new FakeHost();
+        ReactiveDrawerLayout.TransitionCoordinator coordinator =
+                new ReactiveDrawerLayout.TransitionCoordinator(host);
+
+        // 1. Open and settle fully open.
+        coordinator.setDrawerOpen(true);
+        host.drawerOpenFlag = true;
+        host.drawerVisibleFlag = true;
+        coordinator.onDrawerSlide(1.0f);
+        coordinator.onDrawerOpened();
+        assertEquals(1, host.openCalls);
+
+        // 2. Start app-driven close, then reverse with setDrawerOpen(true)
+        //    while FLAG_IS_OPENED is still set.
+        coordinator.setDrawerOpen(false);
+        coordinator.onDrawerSlide(0.5f);
+        coordinator.setDrawerOpen(true);
+        assertEquals(2, host.openCalls);
+
+        // 3. Reversal settles open; DrawerLayout 1.2.0 skips onDrawerOpened
+        //    because FLAG_IS_OPENED was never cleared, emitting only slide=1
+        //    and STATE_IDLE.
+        coordinator.onDrawerSlide(1.0f);
+        coordinator.onDrawerStateChanged(DrawerLayout.STATE_IDLE);
+        assertTrue(coordinator.isModalIsolated());
+        assertEquals(2, host.openCalls);
+
+        // 4. Now user taps the scrim to dismiss natively.
+        coordinator.onDrawerSlide(0.4f);
+        host.drawerOpenFlag = false;
+        host.drawerVisibleFlag = false;
+        coordinator.onDrawerSlide(0.0f);
+        coordinator.onDrawerClosed();
+        coordinator.onDrawerStateChanged(DrawerLayout.STATE_IDLE);
+
+        // Must NOT reopen (stays at 2 openCalls); clears isolation and notifies Rust.
+        assertEquals(2, host.openCalls);
+        assertFalse(coordinator.isRequestedOpen());
+        assertFalse(coordinator.isModalIsolated());
+        assertEquals(1, host.closedCallbacks);
+        assertEquals(1, host.focusRestores);
+    }
 }

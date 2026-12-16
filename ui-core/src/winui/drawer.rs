@@ -16,7 +16,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
 };
 use reactive_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,8 +62,8 @@ fn set_accessibility_view(dep: &DependencyObject, view: i32) -> windows_core::Re
 type IsolatedUiaMap = HashMap<usize, (DependencyObject, Option<i32>)>;
 
 /// Incrementally captures previous `AccessibilityView` state for any visual
-/// descendant not yet tracked and sets `AccessibilityView::Raw` so UI
-/// Automation Control and Content views (Narrator, Accessibility Insights)
+/// descendant not yet tracked, records every currently live identity in `seen`,
+/// and sets `AccessibilityView::Raw` so UI Automation Control and Content views
 /// cannot traverse either initial or newly-mounted background nodes while the
 /// drawer is open.
 fn isolate_uia_subtree_incremental(
@@ -71,8 +71,10 @@ fn isolate_uia_subtree_incremental(
     prop: &DependencyProperty,
     unset: Option<&IInspectable>,
     saved: &mut IsolatedUiaMap,
+    seen: &mut HashSet<usize>,
 ) {
     let key = super::com_identity(root);
+    seen.insert(key);
     if !saved.contains_key(&key) {
         let local = root.ReadLocalValue(prop).ok();
         let prev = if local.is_some() && local.as_ref() != unset {
@@ -87,7 +89,20 @@ fn isolate_uia_subtree_incremental(
     let count = VisualTreeHelper::GetChildrenCount(root).unwrap_or(0);
     for i in 0..count {
         if let Ok(child) = VisualTreeHelper::GetChild(root, i) {
-            isolate_uia_subtree_incremental(&child, prop, unset, saved);
+            isolate_uia_subtree_incremental(&child, prop, unset, saved, seen);
+        }
+    }
+}
+
+fn restore_uia_entry(dep: &DependencyObject, prev: Option<i32>, prop: Option<&DependencyProperty>) {
+    match prev {
+        Some(view) => {
+            let _ = set_accessibility_view(dep, view);
+        }
+        None => {
+            if let Some(prop) = prop {
+                let _ = dep.ClearValue(prop);
+            }
         }
     }
 }
@@ -95,16 +110,7 @@ fn isolate_uia_subtree_incremental(
 fn restore_uia_subtree(saved: &mut IsolatedUiaMap) {
     let prop = AutomationProperties::AccessibilityViewProperty().ok();
     for (_, (dep, prev)) in saved.drain() {
-        match prev {
-            Some(view) => {
-                let _ = set_accessibility_view(&dep, view);
-            }
-            None => {
-                if let Some(ref prop) = prop {
-                    let _ = dep.ClearValue(prop);
-                }
-            }
-        }
+        restore_uia_entry(&dep, prev, prop.as_ref());
     }
 }
 
@@ -187,7 +193,18 @@ fn apply_uia_isolation(content_shell: &ContentControl, isolated_uia: &RefCell<Is
         AutomationProperties::AccessibilityViewProperty(),
     ) {
         let unset = DependencyProperty::UnsetValue().ok();
-        isolate_uia_subtree_incremental(&dep, &prop, unset.as_ref(), &mut saved);
+        let mut seen = HashSet::new();
+        isolate_uia_subtree_incremental(&dep, &prop, unset.as_ref(), &mut saved, &mut seen);
+        // Restore and release any elements that were detached or reparented
+        // out of the background subtree so storage stays bounded by live nodes.
+        saved.retain(|key, (detached, prev)| {
+            if seen.contains(key) {
+                true
+            } else {
+                restore_uia_entry(detached, *prev, Some(&prop));
+                false
+            }
+        });
     }
 }
 

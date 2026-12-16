@@ -119,9 +119,18 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
         }
 
         void onDrawerStateChanged(int newState) {
-            if (newState == DrawerLayout.STATE_IDLE
-                    && !host.isDrawerOpen()
-                    && lastSlideOffset == 0f) {
+            if (newState != DrawerLayout.STATE_IDLE) {
+                return;
+            }
+            if (host.isDrawerOpen() && lastSlideOffset >= 1f) {
+                // DrawerLayout 1.2.0 skips dispatchOnDrawerOpened when
+                // FLAG_IS_OPENED was never cleared during a reversed close.
+                // Clear pendingReopen once settled open so a subsequent native
+                // dismissal is not mistaken for a pending reopen.
+                pendingReopen = false;
+                return;
+            }
+            if (!host.isDrawerOpen() && lastSlideOffset == 0f) {
                 if (pendingReopen) {
                     pendingReopen = false;
                     captureFocusIfNeeded();
