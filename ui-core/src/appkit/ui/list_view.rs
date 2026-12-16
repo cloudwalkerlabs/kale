@@ -29,14 +29,14 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSCollectionLayoutDimension, NSCollectionLayoutGroup, NSCollectionLayoutItem,
+    NSButton, NSCollectionLayoutDimension, NSCollectionLayoutGroup, NSCollectionLayoutItem,
     NSCollectionLayoutSection, NSCollectionLayoutSize, NSCollectionView,
     NSCollectionViewCompositionalLayout, NSCollectionViewCompositionalLayoutConfiguration,
     NSCollectionViewDataSource, NSCollectionViewItem, NSCollectionViewLayoutAttributes,
-    NSCollectionViewScrollDirection, NSCollectionViewScrollPosition, NSColor,
-    NSIndexPathNSCollectionViewAdditions, NSScrollView, NSScrollViewDidEndLiveScrollNotification,
-    NSScrollViewWillStartLiveScrollNotification, NSView, NSViewBoundsDidChangeNotification,
-    NSViewFrameDidChangeNotification,
+    NSCollectionViewScrollDirection, NSCollectionViewScrollPosition, NSColor, NSControl, NSEvent,
+    NSIndexPathNSCollectionViewAdditions, NSResponder, NSScrollView,
+    NSScrollViewDidEndLiveScrollNotification, NSScrollViewWillStartLiveScrollNotification, NSView,
+    NSViewBoundsDidChangeNotification, NSViewFrameDidChangeNotification,
 };
 use objc2_foundation::{
     NSArray, NSIndexPath, NSInteger, NSNotification, NSNotificationCenter, NSObject,
@@ -85,6 +85,19 @@ define_class!(
     impl ReactiveListItemView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
+            true
+        }
+
+        /// Allows label-only or non-interactive rows to hold keyboard focus
+        /// directly so arrow-key traversal stays O(1) and virtualized without
+        /// scanning offscreen rows.
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(canBecomeKeyView))]
+        fn can_become_key_view(&self) -> bool {
             true
         }
 
@@ -239,6 +252,201 @@ define_class!(
 impl ReactiveListItem {
     fn item_view(&self) -> Option<Retained<ReactiveListItemView>> {
         self.view().downcast::<ReactiveListItemView>().ok()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ReactiveCollectionView: keyboard arrow-key navigation + Enter/Space activation
+// ---------------------------------------------------------------------------
+
+define_class!(
+    #[unsafe(super(NSCollectionView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ReactiveCollectionView"]
+    #[ivars = Cell<bool>]
+    struct ReactiveCollectionView;
+
+    impl ReactiveCollectionView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if self.handle_key_down(event) {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![super(self), keyDown: event];
+            }
+        }
+    }
+);
+
+fn find_focusable_descendant(view: &NSView) -> Option<Retained<NSView>> {
+    if let Some(control) = view.downcast_ref::<NSControl>()
+        && control.isEnabled()
+        && view.acceptsFirstResponder()
+    {
+        let retained = unsafe { Retained::retain(view as *const NSView as *mut NSView) };
+        return retained;
+    }
+    for subview in view.subviews() {
+        if let Some(found) = find_focusable_descendant(&subview) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_button_descendant(view: &NSView) -> Option<Retained<NSButton>> {
+    if let Some(button) = view.downcast_ref::<NSButton>()
+        && button.isEnabled()
+    {
+        return unsafe { Retained::retain(button as *const NSButton as *mut NSButton) };
+    }
+    for subview in view.subviews() {
+        if let Some(found) = find_button_descendant(&subview) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+impl ReactiveCollectionView {
+    fn new_with_orientation(mtm: MainThreadMarker, horizontal: bool) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Cell::new(horizontal));
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn focused_index(&self) -> Option<usize> {
+        let window = self.window()?;
+        let responder = window.firstResponder()?;
+        let mut cursor = responder.downcast::<NSView>().ok()?;
+        loop {
+            if let Some(item_view) = cursor.downcast_ref::<ReactiveListItemView>() {
+                let item = item_view.ivars().item.load()?;
+                let path = self.indexPathForItem(&item)?;
+                return Some(path.item() as usize);
+            }
+            let Some(parent) = (unsafe { cursor.superview() }) else {
+                return None;
+            };
+            cursor = parent;
+        }
+    }
+
+    fn focus_item_at(&self, index: usize) -> bool {
+        let count = self.numberOfItemsInSection(0) as usize;
+        if count == 0 || index >= count {
+            return false;
+        }
+        let path = NSIndexPath::indexPathForItem_inSection(index as NSInteger, 0);
+        let visible = self.visibleRect();
+        let needs_scroll = self
+            .layoutAttributesForItemAtIndexPath(&path)
+            .map(|attrs| {
+                let frame = attrs.frame();
+                let x_ok = frame.origin.x >= visible.origin.x
+                    && frame.origin.x + frame.size.width <= visible.origin.x + visible.size.width;
+                let y_ok = frame.origin.y >= visible.origin.y
+                    && frame.origin.y + frame.size.height <= visible.origin.y + visible.size.height;
+                !(x_ok && y_ok)
+            })
+            .unwrap_or(true);
+        if needs_scroll {
+            let paths = NSSet::setWithObject(&*path);
+            let position = if self.ivars().get() {
+                NSCollectionViewScrollPosition::NearestHorizontalEdge
+            } else {
+                NSCollectionViewScrollPosition::CenteredVertically
+            };
+            self.scrollToItemsAtIndexPaths_scrollPosition(&paths, position);
+            self.layoutSubtreeIfNeeded();
+        }
+        let Some(item) = self.itemAtIndexPath(&path) else {
+            return false;
+        };
+        // Focus the row's primary interactive control when present, or the
+        // focusable ReactiveListItemView itself for label-only rows so
+        // traversal stays O(1) and never scans offscreen rows.
+        let target = find_focusable_descendant(&item.view()).unwrap_or_else(|| item.view());
+        if let Some(window) = self.window() {
+            let responder: Retained<NSResponder> = target.into_super();
+            return window.makeFirstResponder(Some(&responder));
+        }
+        false
+    }
+
+    fn handle_key_down(&self, event: &NSEvent) -> bool {
+        let count = self.numberOfItemsInSection(0) as usize;
+        if count == 0 {
+            return false;
+        }
+        let horizontal = self.ivars().get();
+        let current = self.focused_index();
+        let code = event.keyCode();
+
+        // Hardware macOS key codes: Up=126, Down=125, Left=123, Right=124,
+        // Home=115, End=119, Return=36, KeypadEnter=76, Space=49.
+        let nav = match (horizontal, code) {
+            (false, 125) | (true, 124) => Some(FocusNav::Forward),
+            (false, 126) | (true, 123) => Some(FocusNav::Backward),
+            (_, 115) => Some(FocusNav::First),
+            (_, 119) => Some(FocusNav::Last),
+            (_, 36) | (_, 76) | (_, 49) => {
+                if let Some(idx) = current {
+                    let path = NSIndexPath::indexPathForItem_inSection(idx as NSInteger, 0);
+                    if let Some(item) = self.itemAtIndexPath(&path)
+                        && let Some(button) = find_button_descendant(&item.view())
+                    {
+                        unsafe { button.performClick(None) };
+                        return true;
+                    }
+                }
+                return false;
+            }
+            _ => None,
+        };
+
+        if let Some(direction) = nav
+            && let Some(target) = next_focus_index(count, current, direction)
+        {
+            return self.focus_item_at(target);
+        }
+        false
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FocusNav {
+    Forward,
+    Backward,
+    First,
+    Last,
+}
+
+/// Computes the single O(1) target row index for a keyboard navigation step.
+/// Because every `ReactiveListItemView` accepts first responder, traversal
+/// never scans offscreen rows even in large non-interactive lists.
+fn next_focus_index(count: usize, current: Option<usize>, direction: FocusNav) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    match direction {
+        FocusNav::Forward => match current {
+            Some(idx) if idx + 1 < count => Some(idx + 1),
+            Some(_) => None,
+            None => Some(0),
+        },
+        FocusNav::Backward => match current {
+            Some(idx) if idx > 0 => Some(idx - 1),
+            Some(_) => None,
+            None => Some(count - 1),
+        },
+        FocusNav::First => Some(0),
+        FocusNav::Last => Some(count - 1),
     }
 }
 
@@ -781,7 +989,8 @@ fn setup_list<I, L, Comp>(
         .expect("List must be set up under an AppKit app")
         .read();
 
-    let collection_view = NSCollectionView::new(mtm);
+    let collection_view: Retained<NSCollectionView> =
+        ReactiveCollectionView::new_with_orientation(mtm, horizontal).into_super();
     collection_view.setCollectionViewLayout(Some(&new_layout(mtm, horizontal)));
     collection_view.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
         NSColor::clearColor(),
@@ -1002,5 +1211,42 @@ where
             item,
             |item| row_content::<Flex>(factory.borrow_mut()(item)),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FocusNav, next_focus_index};
+
+    #[test]
+    fn consecutive_down_and_up_step_through_mixed_and_label_only_rows() {
+        // [button, label-only, button] — every ReactiveListItemView accepts first responder,
+        // so consecutive Down presses move 0 -> 1 -> 2 without losing focus or scanning.
+        let mut current = Some(0usize);
+        current = next_focus_index(3, current, FocusNav::Forward);
+        assert_eq!(current, Some(1));
+        current = next_focus_index(3, current, FocusNav::Forward);
+        assert_eq!(current, Some(2));
+        assert_eq!(next_focus_index(3, current, FocusNav::Forward), None);
+
+        current = next_focus_index(3, current, FocusNav::Backward);
+        assert_eq!(current, Some(1));
+        current = next_focus_index(3, current, FocusNav::Backward);
+        assert_eq!(current, Some(0));
+        assert_eq!(next_focus_index(3, current, FocusNav::Backward), None);
+    }
+
+    #[test]
+    fn large_noninteractive_list_stays_o1_virtualized() {
+        let count = 10_000;
+        let first = next_focus_index(count, None, FocusNav::Forward);
+        assert_eq!(first, Some(0));
+        let second = next_focus_index(count, first, FocusNav::Forward);
+        assert_eq!(second, Some(1));
+        let last = next_focus_index(count, second, FocusNav::Last);
+        assert_eq!(last, Some(9_999));
+        let back = next_focus_index(count, last, FocusNav::Backward);
+        assert_eq!(back, Some(9_998));
+        assert_eq!(next_focus_index(count, back, FocusNav::First), Some(0));
     }
 }

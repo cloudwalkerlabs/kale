@@ -203,9 +203,14 @@ before adding new structural hosts.
   while keeping plain labels on `UILabel`), Android (`TextView`), GTK
   (`gtk4::Label`), WinUI (`TextBlock`), and `MockPlatform`, and enabled it on
   JMAP Mail reader prose and headers.
-- [ ] **Native toolbar commands and desktop keyboard list navigation.** Add
-  screen-level leading/trailing native toolbar actions on `NavigationStack`,
-  plus desktop keyboard list navigation checks.
+- [x] **Native toolbar commands and desktop keyboard list navigation.** Added
+  `NavigationStack::route_options`, `NavRouteOptions`, and `NavBarAction`
+  (reactive title, icon, accessibility label, enabled, and callback) across
+  UIKit (`UINavigationItem`), Android (`android.widget.Toolbar`), AppKit, GTK 4
+  (`gtk4::HeaderBar`), WinUI 3, and `MockPlatform`; added arrow-key, Home/End,
+  and Enter/Space keyboard list navigation across AppKit, GTK 4, and WinUI 3;
+  and moved JMAP Mail's compact Folders/Refresh/Back controls into native bar
+  chrome (deleting the `#[cfg(target_os = "ios")]` back-bar workaround).
 
 **Wave 4 — Native drawer, Android Material bottom sheet, and adaptive recipes**
 

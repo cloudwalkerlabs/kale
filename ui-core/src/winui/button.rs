@@ -80,6 +80,23 @@ fn remove_click_handler(id: usize) {
     });
 }
 
+pub(super) fn attach_click(ctx: &SetupContext, button: &XamlButton, handler: impl Fn() + 'static) {
+    let id = insert_click_handler(handler);
+    let token = button
+        .Click(&RoutedEventHandler::new(move |_, _| {
+            call_click_handler(id);
+            Ok(())
+        }))
+        .ok();
+    let button = button.clone();
+    ctx.on_cleanup(move || {
+        if let Some(token) = token {
+            super::ignore_error(button.RemoveClick(token));
+        }
+        remove_click_handler(id);
+    });
+}
+
 pub(super) fn set_resource_brush(resources: &ResourceDictionary, key: &str, brush: &Brush) {
     if let (Ok(key), Ok(value)) = (
         PropertyValue::CreateString(&super::hstring(key)),

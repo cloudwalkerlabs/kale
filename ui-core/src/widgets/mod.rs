@@ -82,6 +82,8 @@ pub use locale::{LAYOUT_DIRECTION, LOCALE, LayoutDirection};
 pub use modifier::*;
 pub use native::*;
 pub use nav_stack::NavStack;
+#[cfg(any(feature = "android", feature = "winui"))]
+pub(crate) use navigation_stack::NavBarLayoutResult;
 #[cfg(any(
     test,
     feature = "android",
@@ -92,7 +94,11 @@ pub use nav_stack::NavStack;
     feature = "test-utils"
 ))]
 pub(crate) use navigation_stack::bind_routes;
-pub use navigation_stack::{NavigationPlatform, NavigationStack, RouteContent};
+pub use navigation_stack::{
+    NavBarAction, NavRouteOptions, NavigationPlatform, NavigationStack, RouteContent,
+};
+#[cfg(any(feature = "appkit", feature = "android", feature = "winui"))]
+pub(crate) use navigation_stack::{NavBarLayoutInput, layout_nav_bar};
 pub use picker::Picker;
 pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]

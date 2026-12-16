@@ -81,7 +81,10 @@ fn copy_ns_image(image: &NSImage) -> Retained<NSImage> {
     unsafe { msg_send![image, copy] }
 }
 
-fn load_vector_image(asset: VectorAsset, scheme: ColorScheme) -> Option<Retained<NSImage>> {
+pub(super) fn load_vector_image(
+    asset: VectorAsset,
+    scheme: ColorScheme,
+) -> Option<Retained<NSImage>> {
     // 1. Prefer compiled Assets.car in an `.app` bundle (auto-adapts to dark appearance).
     let name = NSString::from_str(asset.name);
     let image = NSImage::imageNamed(&name)

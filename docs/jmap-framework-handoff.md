@@ -117,13 +117,21 @@ Goal: Replace visual-only workarounds with real native semantics for custom cont
 - AppKit binds `NSTextField::setSelectable` (aborting active editing when toggled off). UIKit keeps plain labels on `UILabel` and uses a non-editable, non-scrolling, transparent `UITextView` with zero container inset and zero line fragment padding when `.selectable(...)` is configured. Android binds `TextView::setTextIsSelectable`. GTK binds `gtk4::Label::set_selectable`. WinUI binds `TextBlock::SetIsTextSelectionEnabled`. `MockPlatform` records the reactive `selectable` flag on `MockNode`.
 - JMAP Mail enables `.selectable(true)` on the message reader's subject, sender/recipient metadata, and body prose. `TextInput::read_only` remains documented in the [widgets manual](./manual/03-ui/widgets-overview.md#label) as the escape hatch when full caret/editor semantics are wanted.
 
-### 3.3b Native toolbar commands and desktop keyboard list navigation
+### 3.3b Native toolbar commands and desktop keyboard list navigation *(Implemented)*
 
 - **Evidence:** [Native commands, row selection, and reader text](../demos/jmap-client/gaps.md#native-commands-row-selection-and-reader-text).
-- **Proposed API:**
-  - **Native toolbar/command slots:** Extend `NavigationStack` route metadata (`NavRoute` / screen options in [`ui-core/src/widgets/navigation_stack.rs`](../ui-core/src/widgets/navigation_stack.rs)) with optional leading and trailing native bar actions (title/icon/accessibility label/enabled/callback) that map to `UINavigationItem`, Android toolbar/action bar, AppKit/GTK/WinUI header bar actions.
-  - **Desktop keyboard list navigation:** Document and verify arrow-key movement and Enter/Space activation in recycled desktop lists (`NSCollectionView`, `gtk4::ListView`, WinUI `List`).
-- **Acceptance:** Folders and Refresh live in native screen chrome on compact navigation; arrow keys and activation work in a recycled desktop list.
+- **Native toolbar/command slots:** [`NavigationStack::route_options`](../ui-core/src/widgets/navigation_stack.rs) accepts per-route [`NavRouteOptions`](../ui-core/src/widgets/navigation_stack.rs) with a reactive title and optional leading/trailing [`NavBarAction`](../ui-core/src/widgets/navigation_stack.rs) commands (reactive `title`, optional `VectorAsset` `icon`, `accessibility_label` defaulting to `title`, reactive `enabled` with synchronous invoke guard, and `on_press`). Route bar effects are scoped to each route's `HostedView` and disposed on pop.
+  - **UIKit:** Maps directly to `UINavigationItem` (`title`, `leftBarButtonItems` with `leftItemsSupplementBackButton = true`, `rightBarButtonItems` reversed to preserve declared left-to-right order, template-tinted `UIBarButtonItem`s).
+  - **Android:** Hosts a native `android.widget.Toolbar` per route with reactive `TextView` title, `ImageButton`/`Button` leading and trailing commands (48dp touch targets, `setEnabled`, `setContentDescription`), and a native Back button on pushed routes.
+  - **AppKit:** Hosts a native 44pt header bar with `NSButton` leading/trailing commands (template-tinted `NSImage` vectors, `setEnabled`, tooltip and `accessibilityLabel`), centered `NSTextField` title, hairline `NSBox` separator, and Back button on pushed routes.
+  - **GTK 4:** Hosts a `gtk4::HeaderBar` (`show-title-buttons = false`) per route with `pack_start` / `pack_end` flat `gtk4::Button` commands (`VectorPaintable` icons, sensitivity, tooltip, and accessible label) and `go-previous-symbolic` Back button on pushed routes.
+  - **WinUI 3:** Hosts a Fluent 2 header bar (`Grid` + hairline `Border` + `SubtleButtonStyle` buttons with SVG vector icons, `IsEnabled`, `AutomationProperties::SetName`, `ToolTipService`, and Back button on pushed routes).
+  - **`MockPlatform`:** Mounts reactive bar title and button nodes per active route for headless `TestHarness` assertions.
+- **Desktop keyboard list navigation:**
+  - **AppKit:** `ReactiveCollectionView` (`NSCollectionView` subclass) handles Up/Down (or Left/Right for horizontal), Home/End focus movement across recycled items, and Return/Space activation; `PressableButton` also activates on Return/Enter.
+  - **GTK 4:** `gtk4::ListView` arrow/Home/End focus movement across recycled rows is wired to `connect_activate` and Space key handling to activate the focused row's sensitive `gtk4::Button` (`Pressable`).
+  - **WinUI 3:** `ScrollViewer` `PreviewKeyDown` moves keyboard focus across realized and recycled rows on Up/Down (or Left/Right), Home/End, scrolling offscreen targets into view and focusing once realized; WinUI `Button` activates natively on Enter and Space.
+- **Demo adoption:** JMAP Mail moves compact `Folders` and `Refresh` actions into `NavigationStack::route_options`, displays the active folder name reactively in the native bar, and removes the `#[cfg(target_os = "ios")]` custom `"Back to messages"` strip in `demos/jmap-client/src/panes.rs`.
 
 ---
 

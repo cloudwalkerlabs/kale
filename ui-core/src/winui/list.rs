@@ -12,9 +12,12 @@ use crate::widgets::{
 };
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
-    Panel, ScrollBarVisibility, ScrollMode, ScrollViewer, ScrollViewerViewChangedEventArgs,
+    ComboBox, Control, Panel, PasswordBox, ScrollBarVisibility, ScrollMode, ScrollViewer,
+    ScrollViewerViewChangedEventArgs, Slider, TextBox,
 };
-use naui_winui3::Microsoft::UI::Xaml::FrameworkElement;
+use naui_winui3::Microsoft::UI::Xaml::Input::{KeyEventHandler, KeyRoutedEventArgs};
+use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
+use naui_winui3::Microsoft::UI::Xaml::{DependencyObject, FocusState, FrameworkElement};
 use reactive_core::{
     Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
 };
@@ -23,6 +26,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 use windows::Foundation::{EventHandler, IReference, PropertyValue, Rect, Size as WinSize};
+use windows::System::VirtualKey;
 use windows_core::{IInspectable, Interface, Ref};
 
 /// Extra rows kept realized above and below the viewport so scrolling is smooth
@@ -733,6 +737,23 @@ impl ScrollCoordinator {
         self.programmatic_move.is_some_and(|m| m.animated)
     }
 
+    /// Returns `true` only when the coordinator has actually settled (not
+    /// deferred by `layout_dirty`, zero viewport, or an in-flight request/move)
+    /// and `index` is currently within the visible viewport.
+    fn can_complete_keyboard_focus(&self, offset: f64, viewport: f64, index: usize) -> bool {
+        if self.layout_dirty
+            || viewport <= 0.0
+            || self.awaiting_animation_completion()
+            || self.model.has_active_request()
+            || self.programmatic_move.is_some()
+            || index >= self.model.len()
+        {
+            return false;
+        }
+        let (visible, _) = self.model.visible_rows(offset, viewport);
+        visible.contains(&index)
+    }
+
     fn on_view_changed(
         &mut self,
         offset: f64,
@@ -852,6 +873,10 @@ struct ListPanelState<I: 'static, Comp: ListComparator<I> + 'static> {
     scroll: Option<Rc<ListScroll>>,
     reconcile_scheduled: Cell<bool>,
     flush_cb_id: Cell<Option<usize>>,
+    focus_seq: Cell<u64>,
+    keyboard_index: Cell<Option<usize>>,
+    pending_focus: Cell<Option<(u64, usize)>>,
+    keyboard_scroll_request: Cell<Option<ScrollRequest>>,
 }
 
 impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Comp> {
@@ -994,6 +1019,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             self.scroll
                 .as_ref()
                 .and_then(|scroll| scroll.take_request(count))
+                .or_else(|| self.keyboard_scroll_request.take())
         } else {
             None
         };
@@ -1003,8 +1029,8 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 .borrow_mut()
                 .on_flush(current_offset, viewport, max_offset, new_request);
 
-        let settled = match action {
-            ReconcileAction::Settled => true,
+        let (settled, rejected) = match action {
+            ReconcileAction::Settled => (true, false),
             ReconcileAction::MeasureDestination => {
                 let ranges = self
                     .coord
@@ -1014,7 +1040,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 if let Some(panel) = self.panel.borrow().as_ref() {
                     super::ignore_error(panel.InvalidateMeasure());
                 }
-                false
+                (false, false)
             }
             ReconcileAction::ScrollTo { target, animated } => {
                 let started = PropertyValue::CreateDouble(target)
@@ -1036,20 +1062,41 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
                 self.coord
                     .borrow_mut()
                     .on_scroll_result(started, current_offset, viewport);
-                !started
+                (!started, !started)
             }
         };
-        if settled
-            && self
+        if settled {
+            if self
                 .scroll
                 .as_ref()
                 .is_some_and(|scroll| scroll.restoring())
-        {
-            self.report_scroll(false);
+            {
+                self.report_scroll(false);
+            }
+            if let Some((seq, target)) = self.pending_focus.get()
+                && self.keyboard_scroll_request.get().is_none()
+            {
+                let (live_offset, live_viewport, _) = self.scroll_metrics();
+                if self.coord.borrow().can_complete_keyboard_focus(
+                    live_offset,
+                    live_viewport,
+                    target,
+                ) {
+                    self.complete_pending_focus(seq, target);
+                } else if rejected {
+                    // Native ChangeView declined the scroll and destination is not
+                    // visible; drop the abandoned request so it cannot fire later.
+                    self.pending_focus.set(None);
+                }
+            }
         }
     }
 
     fn on_view_changed(&self, is_intermediate: bool) {
+        let was_programmatic = self.coord.borrow().programmatic_move.is_some();
+        if !was_programmatic {
+            self.cancel_pending_focus();
+        }
         let (offset, viewport, _) = self.scroll_metrics();
         let effect = self
             .coord
@@ -1086,6 +1133,189 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
         let back = offset > 0.5;
         let forward = scrollable > 0.5 && offset < scrollable - 0.5;
         scroll.report(count, range, item_offset, is_scrolling, back, forward);
+    }
+
+    fn find_focused_row_index(&self) -> Option<usize> {
+        let active = self.active_rows.borrow();
+        for (&idx, slot) in active.iter() {
+            if let Some(view) = &slot.view
+                && has_focused_descendant(view)
+            {
+                self.keyboard_index.set(Some(idx));
+                return Some(idx);
+            }
+        }
+        // When the ScrollViewer itself holds focus (e.g. on a label-only row
+        // without an interactive child control), resume from `keyboard_index`.
+        if let Some(sv) = self.scroll_viewer.borrow().as_ref()
+            && sv.FocusState().unwrap_or(FocusState::Unfocused) != FocusState::Unfocused
+        {
+            return self.keyboard_index.get();
+        }
+        None
+    }
+
+    fn focus_row_slot(&self, index: usize) -> bool {
+        let view = self
+            .active_rows
+            .borrow()
+            .get(&index)
+            .and_then(|slot| slot.view.clone());
+        let Some(view) = view else {
+            return false;
+        };
+        if let Some(control) = find_focusable_control(&view) {
+            if control.Focus(FocusState::Keyboard).unwrap_or(false) {
+                self.keyboard_index.set(Some(index));
+                return true;
+            }
+            return false;
+        }
+        // Label-only / non-interactive row: move focus onto the ScrollViewer
+        // host itself (so Enter will not activate a previously focused row)
+        // and advance `keyboard_index` so consecutive Down/Up presses keep
+        // stepping through mixed lists in O(1).
+        if let Some(sv) = self.scroll_viewer.borrow().as_ref() {
+            super::ignore_error(sv.SetIsTabStop(true));
+            if sv.Focus(FocusState::Keyboard).unwrap_or(false) {
+                self.keyboard_index.set(Some(index));
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_focus_within_list(&self) -> bool {
+        let active = self.active_rows.borrow();
+        for slot in active.values() {
+            if let Some(view) = &slot.view
+                && has_focused_descendant(view)
+            {
+                return true;
+            }
+        }
+        self.scroll_viewer.borrow().as_ref().is_some_and(|sv| {
+            sv.FocusState().unwrap_or(FocusState::Unfocused) != FocusState::Unfocused
+        })
+    }
+
+    fn cancel_pending_focus(&self) {
+        self.focus_seq.set(self.focus_seq.get().wrapping_add(1));
+        self.pending_focus.set(None);
+        self.keyboard_scroll_request.set(None);
+    }
+
+    fn complete_pending_focus(&self, expected_seq: u64, expected_index: usize) {
+        let seq_matches = self.focus_seq.get() == expected_seq
+            && self.pending_focus.get() == Some((expected_seq, expected_index));
+        if !should_complete_pending_focus(seq_matches, self.has_focus_within_list()) {
+            if seq_matches {
+                // Focus moved outside this list (e.g. user pressed Tab or clicked
+                // another control while the jump was laying out): abandon it.
+                self.pending_focus.set(None);
+            }
+            return;
+        }
+        self.pending_focus.set(None);
+        let _ = self.focus_row_slot(expected_index);
+    }
+
+    fn should_handle_key_from_source(&self, source: Option<&IInspectable>) -> bool {
+        let Some(src) = source else {
+            return true;
+        };
+        let Ok(mut current) = src.cast::<DependencyObject>() else {
+            return true;
+        };
+        let sv_obj = self
+            .scroll_viewer
+            .borrow()
+            .as_ref()
+            .and_then(|sv| sv.cast::<DependencyObject>().ok());
+        loop {
+            if sv_obj.as_ref().is_some_and(|sv| *sv == current) {
+                return true;
+            }
+            // Let text inputs, combo boxes, sliders, and nested scroll/list views
+            // handle their own arrow and Home/End keys.
+            if current.cast::<TextBox>().is_ok()
+                || current.cast::<PasswordBox>().is_ok()
+                || current.cast::<ComboBox>().is_ok()
+                || current.cast::<Slider>().is_ok()
+                || current.cast::<ScrollViewer>().is_ok()
+            {
+                return false;
+            }
+            let Ok(parent) = VisualTreeHelper::GetParent(&current) else {
+                return true;
+            };
+            current = parent;
+        }
+    }
+
+    fn handle_key_down(&self, key: VirtualKey, source: Option<&IInspectable>) -> bool {
+        if !self.should_handle_key_from_source(source) {
+            return false;
+        }
+        let count = self.items.borrow().len();
+        if count == 0 {
+            return false;
+        }
+        let current = self.find_focused_row_index();
+        let (target, align) = match (self.orientation, key) {
+            (ListOrientation::Vertical, VirtualKey::Down)
+            | (ListOrientation::Horizontal, VirtualKey::Right) => (
+                Some(match current {
+                    Some(idx) => (idx + 1).min(count - 1),
+                    None => 0,
+                }),
+                ScrollAlign::End,
+            ),
+            (ListOrientation::Vertical, VirtualKey::Up)
+            | (ListOrientation::Horizontal, VirtualKey::Left) => (
+                Some(match current {
+                    Some(idx) => idx.saturating_sub(1),
+                    None => count - 1,
+                }),
+                ScrollAlign::Start,
+            ),
+            (_, VirtualKey::Home) => (Some(0), ScrollAlign::Start),
+            (_, VirtualKey::End) => (Some(count - 1), ScrollAlign::End),
+            _ => (None, ScrollAlign::Start),
+        };
+        let Some(index) = target else {
+            return false;
+        };
+
+        let seq = self.focus_seq.get().wrapping_add(1);
+        self.focus_seq.set(seq);
+
+        let (offset, viewport, _) = self.scroll_metrics();
+        let (start, end) = self.coord.borrow().model.item_span(index);
+        let fully_visible = f64::from(start) >= offset - 0.5
+            && f64::from(end) <= offset + viewport + 0.5
+            && viewport > 0.0;
+
+        if fully_visible && self.focus_row_slot(index) {
+            self.pending_focus.set(None);
+            self.keyboard_scroll_request.set(None);
+            return true;
+        }
+
+        // Route offscreen or unrealized keyboard jumps through ScrollCoordinator
+        // so variable-height destination rows are realized, measured, and reconciled
+        // before resolving the live slot at dispatch time.
+        self.pending_focus.set(Some((seq, index)));
+        self.keyboard_scroll_request.set(Some(ScrollRequest {
+            index,
+            align,
+            offset: 0.0,
+            animated: false,
+        }));
+        if self.coord.borrow_mut().on_scroll_signal() {
+            self.schedule_reconcile();
+        }
+        true
     }
 
     fn dispose(&self) {
@@ -1235,7 +1465,7 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> PanelLayout
 
         let should_reconcile = self.coord.borrow_mut().on_arrange_end();
         self.report_scroll(false);
-        if should_reconcile {
+        if should_reconcile || self.pending_focus.get().is_some() {
             self.schedule_reconcile();
         }
         final_size
@@ -1247,6 +1477,39 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
     static FLUSH_CALLBACKS: RefCell<Vec<Option<Box<dyn Fn()>>>> =
         const { RefCell::new(Vec::new()) };
+    static KEY_CALLBACKS: RefCell<Vec<Option<Box<dyn Fn(VirtualKey, Option<&IInspectable>) -> bool>>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn insert_key_callback(cb: impl Fn(VirtualKey, Option<&IInspectable>) -> bool + 'static) -> usize {
+    KEY_CALLBACKS.with(|slots| {
+        let mut slots = slots.borrow_mut();
+        if let Some((idx, slot)) = slots.iter_mut().enumerate().find(|(_, s)| s.is_none()) {
+            *slot = Some(Box::new(cb));
+            idx
+        } else {
+            slots.push(Some(Box::new(cb)));
+            slots.len() - 1
+        }
+    })
+}
+
+fn call_key_callback(id: usize, key: VirtualKey, source: Option<&IInspectable>) -> bool {
+    KEY_CALLBACKS.with(|slots| {
+        slots
+            .borrow()
+            .get(id)
+            .and_then(|cb| cb.as_ref())
+            .is_some_and(|cb| cb(key, source))
+    })
+}
+
+fn remove_key_callback(id: usize) {
+    KEY_CALLBACKS.with(|slots| {
+        if let Some(slot) = slots.borrow_mut().get_mut(id) {
+            slot.take();
+        }
+    });
 }
 
 fn insert_scroll_callback(cb: impl Fn(bool) + 'static) -> usize {
@@ -1305,6 +1568,63 @@ fn remove_flush_callback(id: usize) {
             slot.take();
         }
     });
+}
+
+fn has_focused_descendant(root: &super::NativeViewHandle) -> bool {
+    root.cast::<DependencyObject>()
+        .ok()
+        .is_some_and(|obj| has_focused_descendant_in(&obj))
+}
+
+fn has_focused_descendant_in(obj: &DependencyObject) -> bool {
+    if let Ok(control) = obj.cast::<Control>()
+        && control.FocusState().unwrap_or(FocusState::Unfocused) != FocusState::Unfocused
+    {
+        return true;
+    }
+    let count = VisualTreeHelper::GetChildrenCount(obj).unwrap_or(0);
+    for i in 0..count {
+        if let Ok(child) = VisualTreeHelper::GetChild(obj, i)
+            && has_focused_descendant_in(&child)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn remap_keyboard_index(current: Option<usize>, old_indices: &[Option<usize>]) -> Option<usize> {
+    let old_idx = current?;
+    old_indices
+        .iter()
+        .position(|&mapped| mapped == Some(old_idx))
+}
+
+fn should_complete_pending_focus(seq_matches: bool, focus_within_list: bool) -> bool {
+    seq_matches && focus_within_list
+}
+
+fn find_focusable_control(root: &super::NativeViewHandle) -> Option<Control> {
+    let obj = root.cast::<DependencyObject>().ok()?;
+    find_focusable_control_in(&obj)
+}
+
+fn find_focusable_control_in(obj: &DependencyObject) -> Option<Control> {
+    if let Ok(control) = obj.cast::<Control>()
+        && control.IsEnabled().unwrap_or(false)
+        && control.IsTabStop().unwrap_or(false)
+    {
+        return Some(control);
+    }
+    let count = VisualTreeHelper::GetChildrenCount(obj).unwrap_or(0);
+    for i in 0..count {
+        if let Ok(child) = VisualTreeHelper::GetChild(obj, i)
+            && let Some(found) = find_focusable_control_in(&child)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn make_row<I: Clone + 'static>(
@@ -1376,6 +1696,10 @@ fn setup_list<L, I, Comp>(
         scroll: scroll.clone(),
         reconcile_scheduled: Cell::new(false),
         flush_cb_id: Cell::new(None),
+        focus_seq: Cell::new(0),
+        keyboard_index: Cell::new(None),
+        pending_focus: Cell::new(None),
+        keyboard_scroll_request: Cell::new(None),
     });
 
     let panel = create_panel(ctx, panel_state.clone());
@@ -1405,14 +1729,39 @@ fn setup_list<L, I, Comp>(
         ))
         .ok();
 
+    let key_cb_id = insert_key_callback({
+        let panel_state = Rc::clone(&panel_state);
+        move |key, source| panel_state.handle_key_down(key, source)
+    });
+    let preview_key_down_token = scroll_viewer
+        .PreviewKeyDown(&KeyEventHandler::new(
+            move |_: Ref<IInspectable>, args: Ref<KeyRoutedEventArgs>| {
+                if let Some(args) = args.as_ref()
+                    && !args.Handled().unwrap_or(false)
+                    && let Ok(key) = args.Key()
+                {
+                    let source = args.OriginalSource().ok();
+                    if call_key_callback(key_cb_id, key, source.as_ref()) {
+                        let _ = args.SetHandled(true);
+                    }
+                }
+                Ok(())
+            },
+        ))
+        .ok();
+
     let sv_cleanup = scroll_viewer.clone();
     let state_cleanup = Rc::clone(&panel_state);
     ctx.on_cleanup(move || {
         if let Some(token) = view_changed_token {
             super::ignore_error(sv_cleanup.RemoveViewChanged(token));
         }
+        if let Some(token) = preview_key_down_token {
+            super::ignore_error(sv_cleanup.RemovePreviewKeyDown(token));
+        }
         remove_scroll_callback(cb_id);
         remove_flush_callback(flush_id);
+        remove_key_callback(key_cb_id);
         state_cleanup.dispose();
     });
 
@@ -1466,6 +1815,11 @@ fn setup_list<L, I, Comp>(
                 panel_state.recycle_slot(slot);
             }
 
+            panel_state.cancel_pending_focus();
+            panel_state.keyboard_index.set(remap_keyboard_index(
+                panel_state.keyboard_index.get(),
+                &old_indices,
+            ));
             panel_state
                 .coord
                 .borrow_mut()
@@ -1900,5 +2254,100 @@ mod tests {
                 animated: false,
             }
         );
+    }
+
+    #[test]
+    fn keyboard_focus_does_not_complete_on_early_dirty_flush_or_rejected_change_view() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+        let initial_indices = vec![None; 200];
+        let unchanged = vec![false; 200];
+        coord.on_data_updated(&initial_indices, &unchanged);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(!coord.on_arrange_end());
+
+        // First jump to row 150 enters MeasureDestination (sets layout_dirty = true).
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(
+                0.0,
+                viewport,
+                max_offset,
+                Some(ScrollRequest {
+                    index: 150,
+                    align: ScrollAlign::End,
+                    offset: 0.0,
+                    animated: false,
+                })
+            ),
+            ReconcileAction::MeasureDestination
+        );
+        // An early flush before arrange returns Settled due to layout_dirty, but
+        // can_complete_keyboard_focus must return false so pending_focus is NOT cleared.
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::Settled
+        );
+        assert!(!coord.can_complete_keyboard_focus(0.0, viewport, 150));
+
+        // Measure & arrange destination, then flush issues ScrollTo.
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(coord.on_arrange_end());
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        let target = match coord.on_flush(0.0, viewport, max_offset, None) {
+            ReconcileAction::ScrollTo { target, .. } => target,
+            other => panic!("expected ScrollTo, got {other:?}"),
+        };
+
+        // Case A: ChangeView rejected -> offset stays at 0.0, row 150 is NOT visible.
+        coord.on_scroll_result(false, 0.0, viewport);
+        assert!(!coord.can_complete_keyboard_focus(0.0, viewport, 150));
+
+        // Case B: Scroll succeeds and settles at `target` -> row 150 IS visible and ready.
+        assert_eq!(
+            coord.on_flush(
+                target,
+                viewport,
+                max_offset,
+                Some(ScrollRequest {
+                    index: 150,
+                    align: ScrollAlign::End,
+                    offset: 0.0,
+                    animated: false,
+                })
+            ),
+            ReconcileAction::Settled
+        );
+        assert!(coord.can_complete_keyboard_focus(target, viewport, 150));
+    }
+
+    #[test]
+    fn keyboard_index_remaps_across_data_diff_and_clears_on_removal() {
+        // [A, B, C] with focus on B (index 1).
+        let current = Some(1usize);
+        // Prepend X -> [X (None), A (Some(0)), B (Some(1)), C (Some(2))].
+        let prepended = [None, Some(0), Some(1), Some(2)];
+        let remapped = remap_keyboard_index(current, &prepended);
+        assert_eq!(remapped, Some(2));
+        // Next Down from remapped B (2) targets C (3), not B again.
+        assert_eq!(remapped.map(|i| i + 1), Some(3));
+
+        // Remove B -> [X (Some(0)), A (Some(1)), C (Some(3))].
+        let removed_b = [Some(0), Some(1), Some(3)];
+        assert_eq!(remap_keyboard_index(remapped, &removed_b), None);
+    }
+
+    #[test]
+    fn pending_focus_does_not_steal_focus_after_tab_out_of_list() {
+        assert!(should_complete_pending_focus(true, true));
+        // Pending jump followed by Tab/click outside the list: must not complete.
+        assert!(!should_complete_pending_focus(true, false));
+        // Superseded sequence even while inside the list: must not complete.
+        assert!(!should_complete_pending_focus(false, true));
     }
 }

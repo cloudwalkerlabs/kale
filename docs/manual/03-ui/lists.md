@@ -170,6 +170,15 @@ Reactive readers on `ListState`:
 
 ---
 
+## Desktop Keyboard Navigation
+
+Recycled desktop lists (`AppKit`, `GTK 4`, and `WinUI 3`) support keyboard traversal and row activation without extra app wiring:
+
+- **Arrow keys (`Up`/`Down` for vertical lists, `Left`/`Right` for horizontal lists)** and **`Home`/`End`** move keyboard focus across rows, scrolling recycled offscreen rows into view before focusing their interactive control (such as a `Pressable` row).
+- **`Enter`/`Return` and `Space`** activate the focused row's primary enabled button (`Pressable` or `Button`).
+
+---
+
 **See Also:** [`examples/list-demo`](../../../examples/list-demo/src/lib.rs) demonstrates vertical/horizontal lists, `LazyList`, `ListComparator`, `create_memo` filtering, and `ListState`.
 
 **Next:** [Part 4: NavigationStack & TabView →](../04-navigation/navigation-and-tabs.md)

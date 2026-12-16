@@ -5,7 +5,7 @@ use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSAccessibility, NSButton, NSView};
+use objc2_app_kit::{NSAccessibility, NSButton, NSEvent, NSView};
 use objc2_foundation::{NSPoint, NSSize, NSString};
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
@@ -56,6 +56,22 @@ define_class!(
             unsafe { let _: () = msg_send![super(self), highlight: highlighted]; }
             if let Some(child) = self.ivars().get() {
                 child.setAlphaValue(if highlighted { 0.6 } else { 1.0 });
+            }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            // NSButton activates on Space by default; also activate on Return/Enter
+            // so keyboard users can open list rows and custom commands with Enter.
+            let code = event.keyCode();
+            if code == 36 || code == 76 {
+                if self.isEnabled() {
+                    unsafe { self.performClick(None) };
+                }
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![super(self), keyDown: event];
             }
         }
     }

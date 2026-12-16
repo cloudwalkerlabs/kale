@@ -107,16 +107,20 @@ Android device with marker rows and a message open. Preserve the current folder,
 message, list anchor and offset, and logical Back destination. Verify the panes
 at large system text sizes.
 
-### Native commands, row selection, and reader text
+### Native commands, row selection, and reader text *(Resolved)*
 
-The inbox uses an in-content `Flex` with Folders and Refresh buttons and keys its
-`Pressable` rows by message ID. The shared `NavigationStack` exposes titles and
-`List` exposes scroll state, while the app owns row activation and selection.
-The reader's subject, header metadata, and body now opt into native text
-selection via `Label::selectable(true)` across all five backends. Add native
-toolbar and command placement and verify desktop keyboard list navigation. Build
-on the existing `ContextMenu`, `TextInput::read_only`, and accessibility
-metadata. [Mail panes](src/panes.rs) ·
+Compact navigation now places Folders, the active folder title, and Refresh in
+the native `NavigationStack` bar via `NavigationStack::route_options`
+(`UINavigationItem` on UIKit, `android.widget.Toolbar` on Android, native
+header bars on AppKit, GTK 4, and WinUI 3), and pushed reader screens use the
+native Back button (removing the `#[cfg(target_os = "ios")]` back-bar
+workaround). Message rows use `Pressable::selected`, paired `ThemeColors`
+selection roles, and reactive accessibility labels. The reader's subject,
+header metadata, and body opt into native text selection via
+`Label::selectable(true)` across all five backends. Recycled desktop lists
+(`NSCollectionView`, `gtk4::ListView`, WinUI `List`) support arrow-key,
+Home/End, and Enter/Space keyboard navigation and row activation.
+[Mail shell](src/lib.rs) · [Mail panes](src/panes.rs) ·
 [NavigationStack API](../../ui-core/src/widgets/navigation_stack.rs) ·
 [List API](../../ui-core/src/widgets/list.rs) · [Label API](../../ui-core/src/widgets/label.rs)
 

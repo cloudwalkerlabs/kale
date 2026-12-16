@@ -140,6 +140,33 @@ public final class ReactiveDialogs {
         });
     }
 
+    public static void showPopupMenu(
+            View anchor,
+            String[] labels,
+            boolean[] enabled,
+            NativeCallback[] callbacks) {
+        PopupMenu popup = new PopupMenu(anchor.getContext(), anchor);
+        for (int i = 0; i < labels.length; i++) {
+            android.view.MenuItem item = popup.getMenu().add(0, i, i, labels[i]);
+            if (i < enabled.length) {
+                item.setEnabled(enabled[i]);
+            }
+        }
+        popup.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (id >= 0 && id < callbacks.length) {
+                callbacks[id].invoke();
+            }
+            return true;
+        });
+        popup.setOnDismissListener(menu -> {
+            for (NativeCallback cb : callbacks) {
+                cb.release();
+            }
+        });
+        popup.show();
+    }
+
     public static void applyAccessibility(
             View view,
             String label,

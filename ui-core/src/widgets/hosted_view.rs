@@ -43,6 +43,23 @@ impl<V: Clone + 'static> HostedView<V> {
             .as_ref()
             .map(|(_, view)| view.clone())
     }
+
+    /// Returns the root [`ComponentId`] owned by this hosted subtree.
+    #[cfg_attr(
+        not(any(
+            test,
+            feature = "android",
+            feature = "appkit",
+            feature = "gtk",
+            feature = "uikit",
+            feature = "winui",
+            feature = "test-utils"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn component_id(&self) -> ComponentId {
+        self.component
+    }
 }
 
 impl<V: 'static> Drop for HostedView<V> {
