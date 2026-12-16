@@ -5,17 +5,18 @@ use crate::widgets::{
     mount_drawer_panes,
 };
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObjectProtocol;
 use objc2_ui_kit::{
-    NSObjectUIAccessibility, UIAccessibilityPostNotification,
+    NSObjectUIAccessibility, UIAccessibilityFocusedElement, UIAccessibilityPostNotification,
     UIAccessibilityScreenChangedNotification, UIColor, UIControl, UIControlEvents,
     UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection, UIUserInterfaceLayoutDirection,
     UIView,
 };
 use reactive_core::{SetupContext, Signal};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
 
@@ -30,6 +31,8 @@ struct DrawerIvars {
     drawer_width: f32,
     open: Cell<bool>,
     rtl: Cell<bool>,
+    on_dismiss: Rc<dyn Fn()>,
+    previous_a11y_focus: RefCell<Option<Retained<AnyObject>>>,
 }
 
 define_class!(
@@ -82,6 +85,18 @@ define_class!(
             );
             CGSize::new(size.width as CGFloat, size.height as CGFloat)
         }
+
+        /// Supports VoiceOver's standard two-finger Z-scrub gesture to dismiss
+        /// the modal drawer even when drawer content has no Close button.
+        #[unsafe(method(accessibilityPerformEscape))]
+        fn accessibility_perform_escape(&self) -> bool {
+            if self.ivars().open.get() {
+                (self.ivars().on_dismiss)();
+                true
+            } else {
+                false
+            }
+        }
     }
 );
 
@@ -119,7 +134,7 @@ impl ReactiveDrawerView {
 
         let swipe_close = UISwipeGestureRecognizer::new(mtm);
         swipe_close.setDirection(UISwipeGestureRecognizerDirection::Left);
-        let dismiss_swipe = on_dismiss;
+        let dismiss_swipe = on_dismiss.clone();
         let swipe_target = ActionTarget::new(move |_| dismiss_swipe(), mtm);
         unsafe {
             swipe_close.addTarget_action(&swipe_target, sel!(invoke:));
@@ -136,6 +151,8 @@ impl ReactiveDrawerView {
             drawer_width,
             open: Cell::new(false),
             rtl: Cell::new(false),
+            on_dismiss,
+            previous_a11y_focus: RefCell::new(None),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.addSubview(&content);
@@ -150,14 +167,18 @@ impl ReactiveDrawerView {
                 == UIUserInterfaceLayoutDirection::RightToLeft
     }
 
+    fn sync_swipe_direction(&self) {
+        let dir = if self.is_rtl() {
+            UISwipeGestureRecognizerDirection::Right
+        } else {
+            UISwipeGestureRecognizerDirection::Left
+        };
+        self.ivars().swipe_close.setDirection(dir);
+    }
+
     fn set_rtl(&self, rtl: bool) {
         if self.ivars().rtl.replace(rtl) != rtl {
-            let dir = if self.is_rtl() {
-                UISwipeGestureRecognizerDirection::Right
-            } else {
-                UISwipeGestureRecognizerDirection::Left
-            };
-            self.ivars().swipe_close.setDirection(dir);
+            self.sync_swipe_direction();
             self.setNeedsLayout();
         }
     }
@@ -166,6 +187,12 @@ impl ReactiveDrawerView {
         let was_open = self.ivars().open.replace(should_open);
         if was_open == should_open {
             return;
+        }
+        if should_open {
+            // Capture the currently focused VoiceOver element (e.g. the toolbar
+            // opener button) before hiding background accessibility elements.
+            let focused = UIAccessibilityFocusedElement(None);
+            *self.ivars().previous_a11y_focus.borrow_mut() = focused;
         }
         self.ivars()
             .content
@@ -180,15 +207,30 @@ impl ReactiveDrawerView {
                     Some(self.ivars().drawer_container.as_ref()),
                 );
             } else {
+                let prev = self.ivars().previous_a11y_focus.borrow_mut().take();
+                let target: &AnyObject = match prev.as_ref() {
+                    Some(obj) => {
+                        let attached = obj
+                            .downcast_ref::<UIView>()
+                            .map_or(true, |view| view.window().is_some());
+                        if attached {
+                            &**obj
+                        } else {
+                            self.ivars().content.as_ref()
+                        }
+                    }
+                    None => self.ivars().content.as_ref(),
+                };
                 UIAccessibilityPostNotification(
                     UIAccessibilityScreenChangedNotification,
-                    Some(self.ivars().content.as_ref()),
+                    Some(target),
                 );
             }
         }
     }
 
     fn layout_panes(&self) {
+        self.sync_swipe_direction();
         let bounds = self.bounds();
         self.ivars().content.setFrame(bounds);
         self.ivars().scrim.setFrame(bounds);
