@@ -220,7 +220,7 @@ impl ReactiveDrawerView {
         let this = self.retain();
         let block = RcBlock::new(move |event_ptr: NonNull<NSEvent>| -> *mut NSEvent {
             let event = unsafe { event_ptr.as_ref() };
-            if !this.ivars().open.get() {
+            if !this.ivars().open.get() || this.isHiddenOrHasHiddenAncestor() {
                 return event_ptr.as_ptr();
             }
             let Some(window) = this.window() else {

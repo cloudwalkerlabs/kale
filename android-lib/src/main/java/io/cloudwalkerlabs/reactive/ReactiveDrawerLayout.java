@@ -101,10 +101,13 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
                 }
             } else {
                 pendingReopen = false;
-                boolean animatingClose = currentlyOpen || host.isDrawerVisible();
-                closeInFlight = animatingClose;
                 host.closeDrawer();
-                if (!animatingClose) {
+                // Check post-call state: before first layout (mFirstLayout == true),
+                // DrawerLayout.closeDrawer() clears FLAG_IS_OPENED synchronously
+                // without animating or dispatching onDrawerClosed / STATE_IDLE.
+                boolean stillClosing = host.isDrawerOpen() || host.isDrawerVisible();
+                closeInFlight = stillClosing;
+                if (!stillClosing) {
                     reconcileSettledClosed();
                 }
             }

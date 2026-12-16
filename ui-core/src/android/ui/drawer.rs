@@ -58,18 +58,21 @@ impl DrawerPlatform for super::platform::Android {
                 )
                 .expect("ReactiveDrawerLayout.create returned null");
 
-                // Register with modal Back priority so an open drawer always
-                // closes before any NavigationStack pops, including stacks
-                // mounted later inside dynamically pushed routes.
+                // Register with modal Back priority so an open drawer on the
+                // visible screen closes before any NavigationStack pops,
+                // including stacks mounted later inside pushed routes. Gate on
+                // View.isShown() so a hidden drawer in an inactive TabView tab
+                // never intercepts Back for the active tab.
                 {
                     let layout = layout.clone();
                     let open = open.clone();
                     crate::android::app::register_modal_back_handler(ctx, move || {
-                        let is_open = open.read()
-                            || layout
-                                .call("isOpen", "()Z", &[])
-                                .z()
-                                .unwrap_or(false);
+                        let shown = layout.call("isShown", "()Z", &[]).z().unwrap_or(false);
+                        if !shown {
+                            return false;
+                        }
+                        let is_open =
+                            open.read() || layout.call("isOpen", "()Z", &[]).z().unwrap_or(false);
                         if is_open {
                             layout.call_void("setDrawerOpen", "(Z)V", &[JValue::Bool(0)]);
                             open.update_if_changes(false);

@@ -8,7 +8,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import org.junit.Test;
 
 public final class ReactiveDrawerTransitionTest {
-    private static final class FakeHost implements ReactiveDrawerLayout.TransitionHost {
+    private static class FakeHost implements ReactiveDrawerLayout.TransitionHost {
         boolean drawerOpenFlag = false;
         boolean drawerVisibleFlag = false;
         int openCalls = 0;
@@ -263,5 +263,46 @@ public final class ReactiveDrawerTransitionTest {
         assertFalse(coordinator.isModalIsolated());
         assertEquals(1, host.closedCallbacks);
         assertEquals(1, host.focusRestores);
+    }
+
+    @Test
+    public void preLayoutOpenThenCloseReconcilesSynchronously() {
+        // Before first layout (mFirstLayout == true), DrawerLayout.openDrawer()
+        // sets FLAG_IS_OPENED synchronously and closeDrawer() clears it
+        // synchronously without dispatching onDrawerClosed or STATE_IDLE.
+        FakeHost host = new FakeHost() {
+            @Override
+            public void openDrawer() {
+                super.openDrawer();
+                drawerOpenFlag = true;
+                drawerVisibleFlag = true;
+            }
+
+            @Override
+            public void closeDrawer() {
+                super.closeDrawer();
+                drawerOpenFlag = false;
+                drawerVisibleFlag = false;
+            }
+        };
+        ReactiveDrawerLayout.TransitionCoordinator coordinator =
+                new ReactiveDrawerLayout.TransitionCoordinator(host);
+
+        coordinator.setDrawerOpen(true);
+        assertTrue(host.drawerOpenFlag);
+        assertTrue(coordinator.isModalIsolated());
+
+        coordinator.setDrawerOpen(false);
+        assertFalse(host.drawerOpenFlag);
+        assertFalse(coordinator.isRequestedOpen());
+        assertFalse(coordinator.isModalIsolated());
+        assertEquals(1, host.closedCallbacks);
+        assertEquals(1, host.focusRestores);
+
+        // Re-opening after synchronous pre-layout close must not arm
+        // pendingReopen (no close is in flight).
+        coordinator.setDrawerOpen(true);
+        assertEquals(2, host.openCalls);
+        assertTrue(coordinator.isModalIsolated());
     }
 }
