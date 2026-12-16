@@ -22,14 +22,17 @@ import androidx.recyclerview.widget.RecyclerView;
  */
 final class ReactiveSheetContainer extends FrameLayout {
     private final Activity activity;
+    private final boolean applySystemBarPadding;
     private int insetTop;
-    private int insetBottom;
-    private int insetLeft;
-    private int insetRight;
+    private int viewportBottomInset;
+    private int padLeft;
+    private int padBottom;
+    private int padRight;
 
-    ReactiveSheetContainer(Activity activity, View content) {
+    ReactiveSheetContainer(Activity activity, View content, boolean applySystemBarPadding) {
         super(activity);
         this.activity = activity;
+        this.applySystemBarPadding = applySystemBarPadding;
         addView(content, new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -40,15 +43,26 @@ final class ReactiveSheetContainer extends FrameLayout {
                             | WindowInsetsCompat.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
             int top = bars.top;
-            int bottom = Math.max(bars.bottom, ime.bottom);
-            int left = bars.left;
-            int right = bars.right;
-            if (top != insetTop || bottom != insetBottom
-                    || left != insetLeft || right != insetRight) {
+            int totalBottom = Math.max(bars.bottom, ime.bottom);
+            // Material 3's BottomSheetBehavior already applies left/right system-bar
+            // margins and bottom system-window padding on the outer sheet container.
+            // In that host, only pad for the extra IME height above the nav bar so
+            // system-bar insets are not reserved twice.
+            int left = applySystemBarPadding ? bars.left : 0;
+            int right = applySystemBarPadding ? bars.right : 0;
+            int bottom = applySystemBarPadding
+                    ? totalBottom
+                    : Math.max(0, ime.bottom - bars.bottom);
+            if (top != insetTop
+                    || totalBottom != viewportBottomInset
+                    || left != padLeft
+                    || bottom != padBottom
+                    || right != padRight) {
                 insetTop = top;
-                insetBottom = bottom;
-                insetLeft = left;
-                insetRight = right;
+                viewportBottomInset = totalBottom;
+                padLeft = left;
+                padBottom = bottom;
+                padRight = right;
                 setPadding(left, 0, right, bottom);
                 requestLayout();
             }
@@ -79,7 +93,8 @@ final class ReactiveSheetContainer extends FrameLayout {
         }
 
         int topMargin = Math.max(insetTop, Math.round(24 * density));
-        int viewportCap = Math.max(0, windowHeight - topMargin - getPaddingTop() - getPaddingBottom());
+        int bottomReserve = Math.max(getPaddingBottom(), viewportBottomInset);
+        int viewportCap = Math.max(0, windowHeight - topMargin - getPaddingTop() - bottomReserve);
         int maxContentHeight = viewportCap;
         if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
             int specCap = Math.max(

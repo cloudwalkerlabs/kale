@@ -3,13 +3,13 @@ package io.cloudwalkerlabs.reactive;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Context;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -17,6 +17,7 @@ import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.core.view.WindowCompat;
+import androidx.core.widget.NestedScrollView;
 import java.lang.ref.WeakReference;
 import java.util.Locale;
 
@@ -104,6 +105,17 @@ public final class ReactiveDialogs {
         return dialog;
     }
 
+    /**
+     * Kept factory for vertical {@code ScrollView} so R8 preserves
+     * {@code NestedScrollView(Context)} and {@code setFillViewport(boolean)}
+     * in minified builds without requiring JNI reflection on AndroidX classes.
+     */
+    public static NestedScrollView createVerticalScrollView(Context context) {
+        NestedScrollView view = new NestedScrollView(context);
+        view.setFillViewport(true);
+        return view;
+    }
+
     public static Dialog showSheet(Activity activity, View content, NativeCallback onDismiss) {
         return showSheet(activity, content, -1f, true, true, onDismiss);
     }
@@ -115,28 +127,32 @@ public final class ReactiveDialogs {
             boolean startExpanded,
             boolean draggable,
             NativeCallback onDismiss) {
-        final WeakReference<View> previousFocus = new WeakReference<>(activity.getCurrentFocus());
+        final WeakReference<View> previousInputFocus =
+                new WeakReference<>(activity.getCurrentFocus());
+        final WeakReference<View> previousA11yFocus =
+                new WeakReference<>(findAccessibilityFocusedView(activity));
         int peekHeightPx = peekHeightDp >= 0f
                 ? Math.round(peekHeightDp * activity.getResources().getDisplayMetrics().density)
                 : -1;
-        ReactiveSheetContainer container = new ReactiveSheetContainer(activity, content);
         Dialog dialog = null;
         if (isMaterialBottomSheetAvailable()) {
+            ReactiveSheetContainer materialContainer =
+                    new ReactiveSheetContainer(activity, content, false);
             try {
                 dialog = MaterialBottomSheetHost.show(
-                        activity, container, peekHeightPx, startExpanded, draggable);
+                        activity, materialContainer, peekHeightPx, startExpanded, draggable);
             } catch (Throwable ignored) {
                 // Fall back to the platform Dialog when the host Activity uses
                 // a theme incompatible with Material BottomSheetDialog.
-                if (container.getParent() instanceof ViewGroup parent) {
-                    parent.removeView(container);
-                }
+                materialContainer.removeView(content);
             }
         }
         if (dialog == null) {
+            ReactiveSheetContainer fallbackContainer =
+                    new ReactiveSheetContainer(activity, content, true);
             dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            dialog.setContentView(container);
+            dialog.setContentView(fallbackContainer);
             dialog.setCancelable(true);
             dialog.setCanceledOnTouchOutside(true);
             Window window = dialog.getWindow();
@@ -152,7 +168,7 @@ public final class ReactiveDialogs {
         dialog.setOnDismissListener(d -> {
             onDismiss.invoke();
             onDismiss.release();
-            restoreFocus(previousFocus);
+            restoreFocus(previousInputFocus, previousA11yFocus);
         });
         dialog.show();
         return dialog;
@@ -170,17 +186,52 @@ public final class ReactiveDialogs {
         }
     }
 
-    private static void restoreFocus(WeakReference<View> previousFocus) {
-        View target = previousFocus.get();
-        if (target == null) {
-            return;
+    private static View findAccessibilityFocusedView(Activity activity) {
+        Window window = activity.getWindow();
+        if (window == null) {
+            return null;
         }
-        target.post(() -> {
-            if (target.isAttachedToWindow() && target.isShown()) {
-                target.requestFocus();
-                target.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED);
+        return findAccessibilityFocusedInSubtree(window.getDecorView());
+    }
+
+    private static View findAccessibilityFocusedInSubtree(View view) {
+        if (view == null) {
+            return null;
+        }
+        if (view.isAccessibilityFocused()) {
+            return view;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findAccessibilityFocusedInSubtree(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
             }
-        });
+        }
+        return null;
+    }
+
+    private static void restoreFocus(
+            WeakReference<View> previousInputFocus,
+            WeakReference<View> previousA11yFocus) {
+        View inputTarget = previousInputFocus.get();
+        if (inputTarget != null) {
+            inputTarget.post(() -> {
+                if (inputTarget.isAttachedToWindow() && inputTarget.isShown()) {
+                    inputTarget.requestFocus();
+                }
+            });
+        }
+        View a11yTarget = previousA11yFocus.get();
+        if (a11yTarget != null) {
+            a11yTarget.post(() -> {
+                if (a11yTarget.isAttachedToWindow() && a11yTarget.isShown()) {
+                    a11yTarget.performAccessibilityAction(
+                            AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                }
+            });
+        }
     }
 
     public static void attachContextMenu(

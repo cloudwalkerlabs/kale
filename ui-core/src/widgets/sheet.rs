@@ -39,7 +39,14 @@ impl Default for SheetOptions {
 
 impl SheetOptions {
     /// Returns whether the sheet should open in the expanded state.
+    ///
+    /// When `draggable` is `false`, a touch user cannot drag the sheet up from
+    /// a collapsed peek state, so it always starts expanded to keep content
+    /// reachable.
     pub fn should_start_expanded(&self) -> bool {
+        if !self.draggable {
+            return true;
+        }
         self.start_expanded.unwrap_or(self.peek_height.is_none())
     }
 }

@@ -2178,6 +2178,15 @@ mod tests {
         assert!(harness.tap_button("Open"));
         assert!(harness.tap_button("Close"));
         assert_eq!(*transitions.borrow(), vec![false, true, false, true, false]);
+
+        // Non-draggable sheets always start expanded even when a peek height is set
+        // so content below the peek height stays reachable.
+        let non_draggable = crate::widgets::SheetOptions {
+            peek_height: Some(120.0),
+            start_expanded: Some(false),
+            draggable: false,
+        };
+        assert!(non_draggable.should_start_expanded());
     }
 
     #[test]

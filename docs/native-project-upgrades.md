@@ -22,7 +22,7 @@ Generated and ejected apps use `io.cloudwalkerlabs.reactive.android.application`
 
 Standalone apps (`io.cloudwalkerlabs.reactive.android.application`) inherit `com.google.android.material:material` and `Theme.Material3.DayNight.NoActionBar` (`@style/ReactiveStandaloneTheme`) from `standalone-host`, so `Sheet` automatically presents in a Material `BottomSheetDialog` with drag-to-dismiss, scrim, peek/expand detents, IME inset avoidance, and focus restoration.
 
-In an ejected or custom-host project that applies only `io.cloudwalkerlabs.reactive.android` (without `standalone-host`), `android-lib` keeps Material optional (`compileOnly`) and falls back to a platform `Dialog` with the same viewport sizing and IME contract if Material is absent. To opt into `BottomSheetDialog` in a custom or ejected host:
+In an ejected or custom-host project that applies only `io.cloudwalkerlabs.reactive.android` (without `standalone-host`), `android-lib` loads Material lazily via reflection (with conditional `-if` R8 consumer keep rules) and falls back to a platform `Dialog` with the same viewport sizing and IME contract if Material is absent. To opt into `BottomSheetDialog` in a custom or ejected host:
 
 1. Add Material Components to the app module's `build.gradle.kts`:
    ```kotlin

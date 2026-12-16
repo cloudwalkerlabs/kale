@@ -2,20 +2,26 @@ package io.cloudwalkerlabs.reactive;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.FrameLayout;
 import androidx.core.view.WindowCompat;
-import com.google.android.material.bottomsheet.BottomSheetBehavior;
-import com.google.android.material.bottomsheet.BottomSheetDialog;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 
 /**
- * Optional Material Components {@link BottomSheetDialog} host for Reactive
- * {@code Sheet}. Loaded lazily by {@link ReactiveDialogs} only when Material
- * Components is present on the runtime classpath.
+ * Optional Material Components {@code BottomSheetDialog} host for Reactive
+ * {@code Sheet}. Uses reflection so minified apps depending only on
+ * {@code android-lib} (without Material Components on the classpath) do not
+ * reference missing Material classes at R8 shrink time.
  */
 final class MaterialBottomSheetHost {
+    private static final String DIALOG_CLASS =
+            "com.google.android.material.bottomsheet.BottomSheetDialog";
+    private static final int STATE_EXPANDED = 3;
+    private static final int STATE_COLLAPSED = 4;
+
     private MaterialBottomSheetHost() {}
 
     static Dialog show(
@@ -23,25 +29,37 @@ final class MaterialBottomSheetHost {
             View container,
             int peekHeightPx,
             boolean startExpanded,
-            boolean draggable) {
-        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+            boolean draggable) throws Exception {
+        Class<?> dialogClass = Class.forName(
+                DIALOG_CLASS,
+                true,
+                MaterialBottomSheetHost.class.getClassLoader());
+        Constructor<?> ctor = dialogClass.getConstructor(Context.class);
+        Dialog dialog = (Dialog) ctor.newInstance(activity);
         dialog.setContentView(container);
         dialog.setCancelable(true);
         dialog.setCanceledOnTouchOutside(true);
-        dialog.setDismissWithAnimation(true);
 
-        BottomSheetBehavior<FrameLayout> behavior = dialog.getBehavior();
-        behavior.setFitToContents(true);
-        behavior.setDraggable(draggable);
-        if (peekHeightPx >= 0) {
-            behavior.setPeekHeight(peekHeightPx);
-            behavior.setSkipCollapsed(false);
-            behavior.setState(startExpanded
-                    ? BottomSheetBehavior.STATE_EXPANDED
-                    : BottomSheetBehavior.STATE_COLLAPSED);
-        } else {
-            behavior.setSkipCollapsed(true);
-            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        Method setDismissWithAnimation =
+                dialogClass.getMethod("setDismissWithAnimation", boolean.class);
+        setDismissWithAnimation.invoke(dialog, true);
+
+        Method getBehavior = dialogClass.getMethod("getBehavior");
+        Object behavior = getBehavior.invoke(dialog);
+        if (behavior != null) {
+            Class<?> behaviorClass = behavior.getClass();
+            behaviorClass.getMethod("setFitToContents", boolean.class).invoke(behavior, true);
+            behaviorClass.getMethod("setDraggable", boolean.class).invoke(behavior, draggable);
+            if (peekHeightPx >= 0 && draggable) {
+                behaviorClass.getMethod("setPeekHeight", int.class).invoke(behavior, peekHeightPx);
+                behaviorClass.getMethod("setSkipCollapsed", boolean.class).invoke(behavior, false);
+                behaviorClass.getMethod("setState", int.class).invoke(
+                        behavior,
+                        startExpanded ? STATE_EXPANDED : STATE_COLLAPSED);
+            } else {
+                behaviorClass.getMethod("setSkipCollapsed", boolean.class).invoke(behavior, true);
+                behaviorClass.getMethod("setState", int.class).invoke(behavior, STATE_EXPANDED);
+            }
         }
 
         Window window = dialog.getWindow();
