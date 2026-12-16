@@ -62,8 +62,14 @@ thread_local! {
     static NEXT_OVERFLOW_ACTION: Cell<usize> = const { Cell::new(0) };
     static SHEETS: RefCell<HashMap<usize, (Rc<Cell<bool>>, Rc<dyn Fn()>)>> = RefCell::new(HashMap::new());
     static NEXT_SHEET: Cell<usize> = const { Cell::new(0) };
+    static ACTIVE_SHEET_DIALOG: RefCell<Option<UIElement>> = const { RefCell::new(None) };
     static MENU_ACTIONS: RefCell<HashMap<usize, Rc<dyn Fn()>>> = RefCell::new(HashMap::new());
     static NEXT_MENU_ACTION: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn active_sheet_element() -> Option<UIElement> {
+    ACTIVE_SHEET_DIALOG.with(|slot| slot.borrow().clone())
 }
 
 fn clear_overflow_actions(ids: &[usize]) {
@@ -294,6 +300,9 @@ struct WinUISheetHandle {
 
 impl Drop for WinUISheetHandle {
     fn drop(&mut self) {
+        ACTIVE_SHEET_DIALOG.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
         super::panel::unregister_panel(self.panel_key);
     }
 }
@@ -441,6 +450,9 @@ impl SheetPlatform for super::WinUI {
                 }
                 super::ignore_error(dialog.SetContent(&container));
                 super::ignore_error(dialog.SetCloseButtonText(&super::hstring("Close")));
+                ACTIVE_SHEET_DIALOG.with(|slot| {
+                    *slot.borrow_mut() = dialog.cast::<UIElement>().ok();
+                });
                 let dismissed = Rc::new(Cell::new(false));
                 let id = NEXT_SHEET.with(|next| next.replace(next.get() + 1));
                 SHEETS.with(|sheets| {
