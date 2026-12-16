@@ -5,14 +5,15 @@ use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Color, ColorScheme,
     CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu, ContextMenuPlatform, Divider,
-    DividerOrientation, Edit, FocusHandle, FontWeight, HostedView, Image, ImageCodec,
-    LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems,
-    ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider,
-    NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationPlatform,
-    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey, ScrollDirection,
-    ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle, TabPlatform,
-    TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
-    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, row_content, row_factory,
+    DividerOrientation, DrawerPlatform, Edit, FocusHandle, FontWeight, HostedView, Image,
+    ImageCodec, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData,
+    ListItems, ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility,
+    NativeDivider, NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer,
+    NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator, ReturnKey,
+    ScrollDirection, ScrollView, SecureInput, Sheet, SheetPlatform, Slider, Stack, SurfaceStyle,
+    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
+    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes,
+    row_content, row_factory,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, ReactiveScope, ReadStoredSignal,
@@ -45,6 +46,7 @@ pub enum MockKind {
     ScrollView,
     List,
     NavigationStack,
+    NavigationDrawer,
     TabView,
     ContextMenu,
     Sheet,
@@ -90,6 +92,9 @@ pub struct MockNode {
     menu_items: Vec<MenuItem>,
     pub sheet_options: Option<crate::widgets::SheetOptions>,
     dismiss_sheet: Option<Rc<dyn Fn()>>,
+    pub drawer_open: bool,
+    pub drawer_width: Option<f32>,
+    dismiss_drawer: Option<Rc<dyn Fn()>>,
 }
 
 impl MockNode {
@@ -132,6 +137,9 @@ impl MockNode {
             menu_items: Vec::new(),
             sheet_options: None,
             dismiss_sheet: None,
+            drawer_open: false,
+            drawer_width: None,
+            dismiss_drawer: None,
         }
     }
 }
@@ -1241,6 +1249,65 @@ impl NavigationPlatform for MockPlatform {
     }
 }
 
+impl DrawerPlatform for MockPlatform {
+    fn mount_drawer(ctx: &mut SetupContext, drawer: NavigationDrawer<Self>) {
+        let modifier = drawer.view_modifier();
+        let open = drawer.open;
+        let width = drawer.drawer_width;
+        let content = drawer.content;
+        let drawer_content = drawer.drawer;
+        NativeView::from_parts(
+            move |ctx| {
+                let container = MockView::new(MockKind::NavigationDrawer);
+                container.borrow_mut().drawer_width = Some(width);
+                let (content_host, drawer_host) =
+                    mount_drawer_panes::<Self>(ctx, content, drawer_content);
+                let content_view = content_host
+                    .view()
+                    .expect("drawer content Flex must register a root view");
+                let drawer_view = drawer_host
+                    .view()
+                    .expect("drawer pane Flex must register a root view");
+                let parent = ctx.component_id();
+                container
+                    .borrow_mut()
+                    .children
+                    .push((parent, content_view.clone()));
+                container
+                    .borrow_mut()
+                    .children
+                    .push((parent, drawer_view.clone()));
+                let open_for_dismiss = open.clone();
+                container.borrow_mut().dismiss_drawer = Some(Rc::new(move || {
+                    open_for_dismiss.update_if_changes(false);
+                }));
+                ctx.on_cleanup(move || {
+                    drop(drawer_host);
+                    drop(content_host);
+                });
+                {
+                    let container = container.clone();
+                    let content_view = content_view.clone();
+                    let drawer_view = drawer_view.clone();
+                    ctx.create_effect(move |_, _| {
+                        let is_open = open.read();
+                        container.borrow_mut().drawer_open = is_open;
+                        drawer_view.borrow_mut().visible = is_open;
+                        // Isolate background content while the modal drawer is open.
+                        content_view.borrow_mut().visible = !is_open;
+                    });
+                }
+                container
+            },
+            |v| v,
+            |_, _| {},
+            modifier,
+            &VIEW_REGISTRY_KEY,
+        )
+        .setup_in_component(ctx);
+    }
+}
+
 impl TabPlatform for MockPlatform {
     fn mount_tabs(ctx: &mut SetupContext, tabs: TabView<Self>) {
         let modifier = tabs.view_modifier();
@@ -1687,6 +1754,60 @@ impl TestHarness {
         } else {
             false
         }
+    }
+
+    /// Returns whether a visible [`NavigationDrawer`] is currently open.
+    pub fn is_drawer_open(&self) -> bool {
+        let mut is_open = false;
+        self.root_view.visit_visible(&mut |view| {
+            let node = view.borrow();
+            if node.kind == MockKind::NavigationDrawer && node.drawer_open {
+                is_open = true;
+            }
+        });
+        is_open
+    }
+
+    /// Returns the configured drawer width of the first visible [`NavigationDrawer`].
+    pub fn drawer_width(&self) -> Option<f32> {
+        let mut width = None;
+        self.root_view.visit_visible(&mut |view| {
+            if width.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::NavigationDrawer {
+                width = node.drawer_width;
+            }
+        });
+        width
+    }
+
+    /// Simulates a user-initiated dismissal of an open [`NavigationDrawer`].
+    pub fn dismiss_drawer(&self) -> bool {
+        let mut dismiss = None;
+        self.root_view.visit_visible(&mut |view| {
+            if dismiss.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::NavigationDrawer && node.drawer_open {
+                dismiss = node.dismiss_drawer.clone();
+            }
+        });
+        if let Some(dismiss) = dismiss {
+            dismiss();
+            self.tick();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Simulates system Back with modal priority: closes an open drawer first,
+    /// then an open sheet, then pops a `NavigationStack` via its Back button.
+    pub fn press_back(&self) -> bool {
+        self.dismiss_drawer() || self.dismiss_sheet() || self.tap_button("Back")
     }
 
     /// Triggers an item from the first visible [`ContextMenu`] matching `title`.
@@ -2665,5 +2786,122 @@ mod tests {
             .update("Updated after pop");
         harness.tick();
         assert_eq!(reader_title_reads.get(), reads_before_pop);
+    }
+
+    #[test]
+    fn navigation_drawer_isolates_content_and_prioritizes_back_over_nav_stack() {
+        use crate::widgets::{NavRouteOptions, NavStack};
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Route {
+            Inbox,
+            Reader,
+        }
+
+        let nav_handle: Rc<RefCell<Option<NavStack<Route>>>> = Rc::new(RefCell::new(None));
+        let drawer_open: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let active_folder: Rc<RefCell<Option<StoredSignal<&'static str>>>> =
+            Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let nav_handle = nav_handle.clone();
+            let drawer_open = drawer_open.clone();
+            let active_folder = active_folder.clone();
+            move |ctx| {
+                let nav = NavStack::new(ctx, Route::Inbox);
+                let open = ctx.create_signal(false);
+                let folder = ctx.create_signal("Inbox");
+                *nav_handle.borrow_mut() = Some(nav.clone());
+                *drawer_open.borrow_mut() = Some(open.clone());
+                *active_folder.borrow_mut() = Some(folder.clone());
+
+                let open_for_drawer = open.clone();
+                let folder_for_drawer = folder.clone();
+                let open_for_bar = open.clone();
+                let nav_for_body = nav.clone();
+
+                ctx.child(
+                    NavigationDrawer::<MockPlatform>::new(
+                        open,
+                        move |_| {
+                            let folder_inbox = folder_for_drawer.clone();
+                            let folder_archive = folder_for_drawer.clone();
+                            let close_archive = open_for_drawer.clone();
+                            MockFlex::new(crate::widgets::FlexProps::default().into_signal())
+                                .with_child(move |_| {
+                                    let active = folder_inbox.clone();
+                                    MockPressable::new(|_| MockLabel::new("Inbox"), || {})
+                                        .selected(move || active.read() == "Inbox")
+                                })
+                                .with_child(move |_| {
+                                    let active = folder_archive.clone();
+                                    let choose = folder_archive.clone();
+                                    MockPressable::new(
+                                        |_| MockLabel::new("Archive"),
+                                        move || {
+                                            choose.update("Archive");
+                                            close_archive.update_if_changes(false);
+                                        },
+                                    )
+                                    .selected(move || active.read() == "Archive")
+                                })
+                        },
+                        move |_| {
+                            NavigationStack::<MockPlatform, Route>::new(
+                                nav_for_body.clone(),
+                                |route| match *route {
+                                    Route::Inbox => Box::new(MockLabel::new("Inbox list")),
+                                    Route::Reader => Box::new(MockLabel::new("Message reader")),
+                                },
+                            )
+                            .route_options(move |route| match route {
+                                Route::Inbox => NavRouteOptions::new("Inbox").leading(
+                                    NavBarAction::new("Folders", {
+                                        let open = open_for_bar.clone();
+                                        move || open.update_if_changes(true)
+                                    }),
+                                ),
+                                Route::Reader => NavRouteOptions::new("Message"),
+                            })
+                        },
+                    )
+                    .drawer_width(280.0),
+                );
+            }
+        });
+
+        assert!(!harness.is_drawer_open());
+        assert_eq!(harness.drawer_width(), Some(280.0));
+        assert!(harness.has_label("Inbox list"));
+        assert!(!harness.has_label("Archive"));
+
+        // Open drawer from toolbar button -> isolates background content and exposes selected folder.
+        assert!(harness.tap_button("Folders"));
+        assert!(harness.is_drawer_open());
+        assert!(harness.has_label("Archive"));
+        assert!(!harness.has_label("Inbox list"));
+
+        // Selecting a folder updates app state and closes the drawer.
+        assert!(harness.tap_pressable("Archive"));
+        assert!(!harness.is_drawer_open());
+        assert_eq!(active_folder.borrow().as_ref().unwrap().read(), "Archive");
+        assert!(harness.has_label("Inbox list"));
+
+        // Push Reader route, open drawer, then press Back -> closes drawer BEFORE popping Reader.
+        nav_handle.borrow().as_ref().unwrap().push(Route::Reader);
+        harness.tick();
+        assert!(harness.has_label("Message reader"));
+
+        drawer_open.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.is_drawer_open());
+
+        assert!(harness.press_back());
+        assert!(!harness.is_drawer_open());
+        assert!(harness.has_label("Message reader"));
+
+        // Pressing Back again now pops Reader back to Inbox.
+        assert!(harness.press_back());
+        assert!(harness.has_label("Inbox list"));
     }
 }

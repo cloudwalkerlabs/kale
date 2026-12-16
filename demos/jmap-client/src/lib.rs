@@ -147,56 +147,60 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     });
 
     let drawer = ctx.create_signal(false);
-    ctx.child(Sheet::new(drawer.clone(), {
-        let drawer = drawer.clone();
-        let app = app.clone();
-        move |_| panes::folder_picker(app.clone(), drawer.clone())
-    }));
+    let drawer_for_pane = drawer.clone();
+    let app_for_pane = app.clone();
     let drawer_for_bar = drawer.clone();
     let mail_for_bar = app.mail.clone();
     ctx.child(
-        NavigationStack::new(nav.clone(), move |route| match *route {
-            Route::Messages => {
-                let mail = app.mail.clone();
-                let nav = nav.clone();
-                Box::new(panes::messages(mail.clone(), true, move |id| {
-                    if !nav.can_pop().read() && mail.select(id) {
-                        nav.push(Route::Reader);
+        NavigationDrawer::new(
+            drawer,
+            move |_| panes::folder_picker(app_for_pane.clone(), drawer_for_pane.clone()),
+            move |_| {
+                NavigationStack::new(nav.clone(), move |route| match *route {
+                    Route::Messages => {
+                        let mail = app.mail.clone();
+                        let nav = nav.clone();
+                        Box::new(panes::messages(mail.clone(), true, move |id| {
+                            if !nav.can_pop().read() && mail.select(id) {
+                                nav.push(Route::Reader);
+                            }
+                        }))
                     }
-                }))
-            }
-            Route::Reader => Box::new(panes::reader(app.mail.clone(), true)),
-        })
-        .route_options(move |route| match route {
-            Route::Messages => {
-                let folder = mail_for_bar.folder.clone();
-                let drawer = drawer_for_bar.clone();
-                let refresh = mail_for_bar.clone();
-                let refresh_enabled = mail_for_bar.clone();
-                NavRouteOptions::new(move || {
-                    folder
-                        .read()
-                        .map(|f| f.name)
-                        .unwrap_or_else(|| "Mailboxes".into())
+                    Route::Reader => Box::new(panes::reader(app.mail.clone(), true)),
                 })
-                .leading(
-                    NavBarAction::new("Folders", move || drawer.update_if_changes(true))
-                        .icon(assets::icons::MENU.into_signal())
-                        .accessibility_label("Folders"),
-                )
-                .trailing(
-                    NavBarAction::new("Refresh", move || refresh.refresh())
-                        .icon(assets::icons::REFRESH.into_signal())
-                        .accessibility_label("Refresh")
-                        .enabled(move || {
-                            refresh_enabled.folder.read().is_some()
-                                && !refresh_enabled.mutating.read()
-                                && !refresh_enabled.loading.read()
-                        }),
-                )
-            }
-            Route::Reader => NavRouteOptions::new("Message"),
-        })
+                .route_options(move |route| match route {
+                    Route::Messages => {
+                        let folder = mail_for_bar.folder.clone();
+                        let drawer = drawer_for_bar.clone();
+                        let refresh = mail_for_bar.clone();
+                        let refresh_enabled = mail_for_bar.clone();
+                        NavRouteOptions::new(move || {
+                            folder
+                                .read()
+                                .map(|f| f.name)
+                                .unwrap_or_else(|| "Mailboxes".into())
+                        })
+                        .leading(
+                            NavBarAction::new("Folders", move || drawer.update_if_changes(true))
+                                .icon(assets::icons::MENU.into_signal())
+                                .accessibility_label("Folders"),
+                        )
+                        .trailing(
+                            NavBarAction::new("Refresh", move || refresh.refresh())
+                                .icon(assets::icons::REFRESH.into_signal())
+                                .accessibility_label("Refresh")
+                                .enabled(move || {
+                                    refresh_enabled.folder.read().is_some()
+                                        && !refresh_enabled.mutating.read()
+                                        && !refresh_enabled.loading.read()
+                                }),
+                        )
+                    }
+                    Route::Reader => NavRouteOptions::new("Message"),
+                })
+            },
+        )
+        .drawer_width(280.0)
         .modifier(modifier),
     );
 }

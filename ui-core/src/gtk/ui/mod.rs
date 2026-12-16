@@ -6,6 +6,7 @@ use std::rc::Rc;
 mod accessibility;
 pub mod button;
 pub mod divider;
+mod drawer;
 pub mod flex;
 // mod gtk_view;
 pub mod image_codec;

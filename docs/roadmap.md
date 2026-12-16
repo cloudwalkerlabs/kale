@@ -224,11 +224,16 @@ before adding new structural hosts.
   `draggable`), matched collapsed-`ScrollViewer` sizing in WinUI `SheetPanel`,
   removed the fixed-height workarounds in `demos/jmap-client`, and documented
   Material setup in [native-project-upgrades.md](./native-project-upgrades.md#material-components-and-bottom-sheets).
-- [ ] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Add
-  Android leading-edge drawer integration (RTL, focus containment, background
-  isolation, Back priority) and document Apple sidebar/split-view, GTK, and
-  WinUI `NavigationView` recipes alongside an accurate backend control matrix
-  in [navigation-and-modals.md](./navigation-and-modals.md).
+- [x] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Added
+  `NavigationDrawer` (`DrawerPlatform`) across all five backends and
+  `MockPlatform`: Android `ReactiveDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout`
+  with `GravityCompat.START` RTL mirroring, focus containment, TalkBack isolation,
+  Back priority ahead of `NavigationStack`, and focus restoration), WinUI 3
+  `SplitView`, GTK 4 `Overlay` + `Revealer`, and AppKit/UIKit leading-edge
+  drawer hosts; adopted `NavigationDrawer` in `demos/jmap-client`; and published
+  the five-backend control matrix in [navigation-and-modals.md](./navigation-and-modals.md#shipped-five-backend-control-matrix)
+  plus Apple/GTK/WinUI/Android adaptive sidebar & split-view recipes in
+  [navigation-and-tabs.md](./manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes).
 
 **Wave 5 — Next mail-workflow probes (prototype in demo before standardizing)**
 

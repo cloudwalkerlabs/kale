@@ -149,14 +149,16 @@ Goal: Replace `Sheet` workarounds with accessible, platform-idiomatic navigation
   - Added `SheetOptions` (`.peek_height(...)`, `.start_expanded(...)`, `.draggable(...)`) to [`Sheet`](../ui-core/src/widgets/sheet.rs) and `MockPlatform`, plus matching collapsed-`ScrollViewer` sizing in WinUI `SheetPanel` (`ui-core/src/winui/overlay.rs`).
   - Removed the fixed `.height(390_usize)` and `.height(340_usize)` workarounds in `demos/jmap-client/src/panes.rs` and `demos/jmap-client/src/actions.rs`, and documented Material dependency and theme setup in [native-project-upgrades.md](./native-project-upgrades.md#material-components-and-bottom-sheets) and [modals-and-menus.md](./manual/04-navigation/modals-and-menus.md#presentation-options--sizing).
 
-### 4.2 Leading-edge navigation drawer and adaptive sidebar/split-view recipes
+### 4.2 Leading-edge navigation drawer and adaptive sidebar/split-view recipes *(Implemented)*
 
 - **Evidence:** [Drawer and native folder navigation](../demos/jmap-client/gaps.md#drawer-and-native-folder-navigation).
-- **Proposed change:**
-  - **Android:** Add a native leading-edge navigation drawer host (backed by `DrawerLayout` or modal navigation drawer) with RTL edge mirroring, focus containment while open, background input and TalkBack isolation, Back priority ahead of `NavigationStack` pop, and focus restoration to the trigger on dismissal without a choice.
-  - **Apple, GTK, and WinUI:** Document and provide runnable adaptive recipes (and native host hooks where needed) for Apple sidebar / split view, GTK `AdwOverlaySplitView` / pane, and WinUI `NavigationView` / resizable split pane, all driven by the same shared folder and selection signals above the layout branch.
-  - **Docs:** Update [navigation-and-modals.md](./navigation-and-modals.md) and the manual with an accurate backend mapping table for `Sheet`, drawer, sidebar, and toolbar controls so docs never overstate what a backend ships.
-- **Acceptance:** Folder picker opens from the leading edge (mirrored in RTL), exposes selected folder to assistive technology, isolates the underlying inbox while modal, closes on Back before popping a message, and restores focus to the trigger when dismissed without selecting a folder.
+- **Implementation:**
+  - Added [`NavigationDrawer`](../ui-core/src/widgets/drawer.rs) (`DrawerPlatform`, `.drawer_width(...)`, re-exported from `reactive::prelude`) across all five backends and `MockPlatform` (`TestHarness::is_drawer_open`, `dismiss_drawer`, `press_back`).
+  - **Android:** Added [`ReactiveDrawerLayout.java`](../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDrawerLayout.java) (backed by `androidx.drawerlayout:drawerlayout:1.2.0` with `GravityCompat.START` for automatic LTR/RTL edge mirroring and edge-swipe) and `ui-core/src/android/ui/drawer.rs`. While open, isolates background content from focus (`FOCUS_BLOCK_DESCENDANTS`) and TalkBack (`IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS`), registers its scoped back handler after mounting `content` so Back closes the drawer ahead of any nested `NavigationStack` pop, and restores both input focus and accessibility focus to the trigger on close.
+  - **WinUI 3:** `ui-core/src/winui/drawer.rs` mounts a native `Microsoft.UI.Xaml.Controls.SplitView` (`Overlay` mode, `LightDismissOverlayMode::On`, `FlowDirection` RTL mirroring, Escape/scrim dismissal, and focus restoration).
+  - **GTK 4:** `ui-core/src/gtk/ui/drawer.rs` mounts a `gtk4::Overlay` + `gtk4::Revealer` (`Align::Start`, `SlideRight`/`SlideLeft` RTL mirroring) + scrim + Escape dismissal + background sensitivity/target isolation and focus restoration.
+  - **AppKit & UIKit:** `ui-core/src/appkit/ui/drawer.rs` and `ui-core/src/uikit/ui/drawer.rs` mount native leading-edge `ReactiveDrawerView` containers with scrim, RTL mirroring, Escape/swipe-to-close dismissal, `firstResponder` restoration (AppKit), and VoiceOver `accessibilityViewIsModal` + `accessibilityElementsHidden` isolation (UIKit).
+  - **Demo & docs:** JMAP Mail's compact layout (`demos/jmap-client/src/lib.rs`) now wraps its `NavigationStack` in `NavigationDrawer` instead of `Sheet`. Published the accurate five-backend control matrix in [navigation-and-modals.md](./navigation-and-modals.md#shipped-five-backend-control-matrix) and documented `NavigationDrawer` plus Apple/GTK/WinUI/Android adaptive sidebar & split-view recipes in [navigation-and-tabs.md](./manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes).
 
 ---
 

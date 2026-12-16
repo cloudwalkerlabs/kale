@@ -106,6 +106,7 @@ pub mod ui {
     pub type Slider = <DefaultPlatform as Platform>::Slider;
     pub type Toggle = <DefaultPlatform as Platform>::Toggle;
     pub type TabView = ui_core::widgets::TabView<DefaultPlatform>;
+    pub type NavigationDrawer = ui_core::widgets::NavigationDrawer<DefaultPlatform>;
     pub type NavigationStack<R> = ui_core::widgets::NavigationStack<DefaultPlatform, R>;
     pub type Picker = <DefaultPlatform as Platform>::Picker;
     pub type ScrollView = <DefaultPlatform as Platform>::ScrollView;
@@ -129,14 +130,15 @@ pub mod prelude {
     pub use ui_core::widgets::{
         APP_LIFECYCLE, Accessibility, AccessibilityRole, AlertActionRole, AlignContent, AlignItems,
         Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Color,
-        ColorScheme, CommonModifiers, ContentBounds, ContentFit, DividerOrientation, EdgeInsets,
-        Edit, EditDecision, EditorState, FlexDirection, FlexProps, FlexUnit, FlexWrap, FocusHandle,
-        FontWeight, JustifyContent, KeyboardType, LAYOUT_DIRECTION, LOCALE, LayoutDirection,
-        LazyListBuilder, ListComparator, ListData, ListOrientation, ListState, MenuItemRole,
-        Modifier, NavBarAction, NavRouteOptions, NavStack, Platform, ReturnKey, ScrollAlign,
-        ScrollDirection, Selection, SheetOptions, SurfaceStyle, THEME, TextAlignment, TextEditor,
-        TextStyle, Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography, VectorAsset,
-        WINDOW_INSETS, WindowInsets, WithModifier, use_theme,
+        ColorScheme, CommonModifiers, ContentBounds, ContentFit, DEFAULT_DRAWER_WIDTH,
+        DividerOrientation, EdgeInsets, Edit, EditDecision, EditorState, FlexDirection, FlexProps,
+        FlexUnit, FlexWrap, FocusHandle, FontWeight, JustifyContent, KeyboardType,
+        LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder, ListComparator, ListData,
+        ListOrientation, ListState, MenuItemRole, Modifier, NavBarAction, NavRouteOptions,
+        NavStack, Platform, ReturnKey, ScrollAlign, ScrollDirection, Selection, SheetOptions,
+        SurfaceStyle, THEME, TextAlignment, TextEditor, TextStyle, Theme, ThemeColors,
+        ThemeProvider, ThemeSpacing, ThemeTypography, VectorAsset, WINDOW_INSETS, WindowInsets,
+        WithModifier, use_theme,
     };
     pub use ui_core::widgets::{
         Button as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _, List as _,

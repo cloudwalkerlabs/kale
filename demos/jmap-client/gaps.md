@@ -55,18 +55,10 @@ A CLI compatibility diagnostic would make this failure easier to find.
 
 ## Start with the gaps the reader exposed
 
-### Drawer and native folder navigation
+### Drawer and native folder navigation *(Resolved)*
 
-Reactive has no drawer host in its public widget API. Compact mail mounts
-`Sheet` with an explicit Close button. The wide layout builds its sidebar from
-icon buttons and highlights the selected folder. Add a leading-edge
-navigation drawer on Android, with a persistent navigation pane where space
-allows. Document the corresponding sidebar or split view pattern on Apple and
-pane on WinUI. Keep the folder and message selection in shared app state so the
-same mailbox model can drive each presentation. [Demo shell](src/lib.rs) ·
-[Folder choices](src/panes.rs) · [Android Views guidance](https://developer.android.com/develop/ui/views/layout/canonical-layouts) ·
-[Apple sidebar guidance](https://developer.apple.com/design/human-interface-guidelines/sidebars) ·
-[WinUI NavigationView](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/navigationview)
+Reactive now ships [`NavigationDrawer`](../../ui-core/src/widgets/drawer.rs) (`DrawerPlatform`) across all five backends and `MockPlatform`: Android uses `ReactiveDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout` with `GravityCompat.START` RTL mirroring, edge-swipe, focus containment, TalkBack isolation, Back priority ahead of nested `NavigationStack` pops, and input + accessibility focus restoration), WinUI 3 uses `Microsoft.UI.Xaml.Controls.SplitView` (`Overlay` mode with light-dismiss scrim and `FlowDirection` RTL mirroring), GTK 4 uses `gtk4::Overlay` + `gtk4::Revealer`, and AppKit/UIKit use native leading-edge drawer views with scrim, RTL mirroring, VoiceOver/responder isolation, and focus restoration. Compact JMAP Mail (`src/lib.rs`) now wraps its `NavigationStack` in `NavigationDrawer`, while wide layouts keep the persistent sidebar driven by the same shared folder and selection signals above `CONTENT_BOUNDS`. Platform-idiomatic split-view recipes (Apple `UISplitViewController`/`NSSplitViewController`, GTK `AdwOverlaySplitView`/`gtk4::Paned`, WinUI `NavigationView`) and the accurate five-backend control matrix are documented in [navigation-and-tabs.md](../../docs/manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes) and [navigation-and-modals.md](../../docs/navigation-and-modals.md#shipped-five-backend-control-matrix). [Demo shell](src/lib.rs) ·
+[Folder choices](src/panes.rs) · [Android drawer host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDrawerLayout.java)
 
 **Acceptance.** The folder picker opens from the toolbar, follows the leading
 edge in RTL, exposes the selected folder to assistive technology, and closes on

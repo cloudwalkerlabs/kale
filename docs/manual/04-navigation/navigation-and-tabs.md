@@ -156,6 +156,91 @@ Because `selected_tab` is a normal `StoredSignal<usize>`, you can switch tabs pr
 
 ---
 
-**See Also:** [`examples/navigation-demo`](../../../examples/navigation-demo/src/lib.rs) combines `TabView`, `NavigationStack`, `Sheet`, `Alert`, and `ContextMenu`.
+## `NavigationDrawer`
+
+`NavigationDrawer` hosts primary screen content alongside a modal leading-edge drawer (left in LTR, right in RTL) driven by an app-owned `StoredSignal<bool>`:
+
+```rust
+let drawer_open = ctx.create_signal(false);
+let close_drawer = drawer_open.clone();
+let open_from_bar = drawer_open.clone();
+
+ctx.child(
+    NavigationDrawer::new(
+        drawer_open,
+        move |_| folder_sidebar(mail.clone(), move || close_drawer.update_if_changes(false)),
+        move |_| {
+            NavigationStack::new(nav.clone(), |route| /* ... */)
+                .route_options(move |route| match route {
+                    Route::Messages => NavRouteOptions::new("Inbox").leading(
+                        NavBarAction::new("Folders", move || {
+                            open_from_bar.update_if_changes(true);
+                        })
+                        .icon(icons::MENU.into_signal())
+                        .accessibility_label("Folders"),
+                    ),
+                    Route::Reader => NavRouteOptions::new("Message"),
+                })
+        },
+    )
+    .drawer_width(280.0),
+);
+```
+
+- **Back & dismissal priority:** On Android (`DrawerLayout` via `ReactiveDrawerLayout`), an open `NavigationDrawer` registers its scoped back handler above any nested `NavigationStack`, so pressing Back closes the drawer before popping a pushed detail route. Scrim taps, swipe gestures (Android edge-swipe / UIKit swipe-to-close), and Escape (AppKit, GTK 4, WinUI 3 `SplitView`) write `false` back to `open` once.
+- **RTL & accessibility:** All five backends mirror the drawer to the trailing edge under `LayoutDirection::Rtl`, isolate background content from pointer/focus/assistive-technology traversal while open, and restore focus to the trigger when dismissed.
+- **State preservation:** Both `drawer` and `content` subtrees stay mounted for the lifetime of the `NavigationDrawer` so edge-swipe gestures and drawer scroll position work seamlessly.
+
+---
+
+## Adaptive Sidebar & Split-View Recipes
+
+Keep durable navigation state (active folder, selected item, loaded detail, and `ListState`) **above** the layout breakpoint so resizing a desktop window, rotating a tablet, or entering split-screen preserves user context without refetching.
+
+### 1. Shared Cross-Platform Adaptive Shell (`CONTENT_BOUNDS`)
+
+Switch between a compact `NavigationDrawer` + `NavigationStack` and a wide multi-pane layout using the host-provided `CONTENT_BOUNDS` signal (this is the exact pattern used in [`demos/jmap-client/src/lib.rs`](../../../demos/jmap-client/src/lib.rs)):
+
+```rust
+const WIDE_BREAKPOINT: f32 = 960.0;
+
+fn adaptive_mail_shell(ctx: &mut SetupContext, app: App) {
+    let bounds = ctx.use_context(&CONTENT_BOUNDS);
+    ctx.child(Show::new(
+        move || {
+            bounds
+                .as_ref()
+                .is_some_and(|b| b.read().width >= WIDE_BREAKPOINT)
+        },
+        {
+            let app = app.clone();
+            move || Box::new(wide_three_pane(app.clone()))
+        },
+        move || {
+            let app = app.clone();
+            Box::new(move |ctx: &mut SetupContext| compact_drawer_and_stack(ctx, app))
+        },
+    ));
+}
+```
+
+### 2. Platform-Idiomatic Native Split Hosts (Escape-Hatch Recipes)
+
+When an app wants platform-specific split chrome (collapsible desktop sidebars, user-resizable dividers, or OS navigation panes) while still driving all panes from the same shared reactive signals:
+
+- **Apple (UIKit `UISplitViewController` / AppKit `NSSplitViewController`):**
+  Create the native split view controller in your scene/window host and mount each column's Reactive subtree with `HostedView` (or `ui_core::uikit::mount_view` / `ui_core::appkit::mount_view`), passing the same `App` context signal (`provide_context` at root). Selection in the sidebar column updates the shared `folder` signal, and the detail column's `Show` / `NavigationStack` reacts immediately without rebuilding the sidebar.
+- **GTK 4 (`gtk4::Paned` or `AdwOverlaySplitView`):**
+  In a native GTK host (see [Native Views](../06-native/native-views.md)), place a `gtk4::Paned` (for a user-resizable desktop divider) or libadwaita's `AdwOverlaySplitView` (for automatic collapsed-to-overlay sidebar transitions) as the root widget, and attach Reactive's sidebar and detail `gtk4::Widget`s to `start_child` / `end_child` (or `sidebar` / `content`) driven by the same `folder` and `selected` signals.
+- **WinUI 3 (`NavigationView` or `SplitView`):**
+  For a Fluent 2 collapsible left pane with built-in compact/expanded adaptive display modes (`NavigationViewPaneDisplayMode::Auto`), host a `NavigationView` (via `reactive::platform::winui`) whose `MenuItems` bind to your shared folder signal and whose `Content` hosts the Reactive message list + reader subtree. For an overlay-only leading drawer, `NavigationDrawer` already uses `Microsoft.UI.Xaml.Controls.SplitView` directly.
+- **Android (`DrawerLayout` + persistent pane):**
+  On phones (`CONTENT_BOUNDS.width < 960`), `NavigationDrawer` mounts a native `androidx.drawerlayout.widget.DrawerLayout` with edge-swipe, scrim, TalkBack isolation, and Back priority. On tablets and foldables (`width >= 960`), the `Show` branch swaps to a persistent leading navigation rail/pane beside the list and reader using the same shared signals.
+
+See [Navigation & Modals Architecture](../../navigation-and-modals.md#shipped-five-backend-control-matrix) for the complete five-backend control matrix.
+
+---
+
+**See Also:** [`demos/jmap-client`](../../../demos/jmap-client/src/lib.rs) for an adaptive five-platform mail shell using `CONTENT_BOUNDS`, `NavigationDrawer`, `NavigationStack`, and `ListState`, and [`examples/navigation-demo`](../../../examples/navigation-demo/src/lib.rs) for `TabView`, `NavigationStack`, `Sheet`, `Alert`, and `ContextMenu`.
 
 **Next:** [Sheets, Alerts & Context Menus →](./modals-and-menus.md)

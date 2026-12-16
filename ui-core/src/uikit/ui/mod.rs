@@ -8,6 +8,7 @@ mod accessibility;
 pub mod button;
 mod controller_host;
 pub mod divider;
+mod drawer;
 pub mod flex;
 pub mod image;
 pub mod label;
