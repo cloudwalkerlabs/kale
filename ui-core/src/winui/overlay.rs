@@ -3,17 +3,17 @@ use crate::widgets::{
     HostedView, NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
 };
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
-    Button as XamlButton, ContentDialog, ContentDialogResult, MenuFlyout, MenuFlyoutItem,
-    Orientation, StackPanel, TextBlock,
+    Border, Button as XamlButton, ContentControl, ContentDialog, ContentDialogResult, MenuFlyout,
+    MenuFlyoutItem, Orientation, Panel, ScrollViewer, StackPanel, TextBlock,
 };
 use naui_winui3::Microsoft::UI::Xaml::{
-    HorizontalAlignment, RoutedEventHandler, TextWrapping, XamlRoot,
+    FrameworkElement, HorizontalAlignment, RoutedEventHandler, TextWrapping, UIElement, XamlRoot,
 };
 use reactive_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use windows::Foundation::PropertyValue;
+use windows::Foundation::{PropertyValue, Rect, Size as WinSize};
 use windows_core::Interface;
 use windows_future::AsyncOperationCompletedHandler;
 
@@ -289,6 +289,130 @@ struct WinUISheetHandle {
     dialog: ContentDialog,
     dismissed: Rc<Cell<bool>>,
     id: usize,
+    panel_key: usize,
+}
+
+impl Drop for WinUISheetHandle {
+    fn drop(&mut self) {
+        super::panel::unregister_panel(self.panel_key);
+    }
+}
+
+/// Hosts a sheet's root view inside a WinUI `ContentDialog`.
+///
+/// Mirrors Android's `ReactiveSheetContainer`: if the sheet contains a
+/// flex-growing `ScrollViewer` (`flex_basis: 0`) that collapsed to 0 height
+/// under `ContentDialog`'s auto-height measure pass, measures the scroll
+/// content's natural height, clamps to the available dialog height, and
+/// re-measures the sheet root at that exact height so the scroll area expands
+/// naturally and scrolls when overflowing.
+struct SheetPanel {
+    child: UIElement,
+}
+
+fn collapsed_scroll_height(element: &UIElement, avail_w: f32, max_h: f32) -> f32 {
+    if max_h <= 0.0 {
+        return 0.0;
+    }
+    if let Ok(sv) = element.cast::<ScrollViewer>() {
+        let desired_h = sv.DesiredSize().map(|s| s.Height).unwrap_or(0.0);
+        if desired_h <= 0.5
+            && let Ok(content) = sv.Content()
+            && let Ok(inner) = content.cast::<UIElement>()
+        {
+            let sv_w = sv.DesiredSize().map(|s| s.Width).unwrap_or(0.0);
+            let inner_w = if sv_w > 0.5 { sv_w } else { avail_w };
+            super::ignore_error(inner.Measure(WinSize {
+                Width: inner_w,
+                Height: f32::INFINITY,
+            }));
+            return inner
+                .DesiredSize()
+                .map(|s| s.Height.min(max_h))
+                .unwrap_or(0.0);
+        }
+        return 0.0;
+    }
+    if let Ok(panel) = element.cast::<Panel>()
+        && let Ok(children) = panel.Children()
+    {
+        let mut total = 0.0_f32;
+        let count = children.Size().unwrap_or(0);
+        for i in 0..count {
+            if let Ok(child) = children.GetAt(i) {
+                total += collapsed_scroll_height(&child, avail_w, max_h);
+                if total >= max_h {
+                    return max_h;
+                }
+            }
+        }
+        return total;
+    }
+    if let Ok(border) = element.cast::<Border>()
+        && let Ok(child) = border.Child()
+    {
+        return collapsed_scroll_height(&child, avail_w, max_h);
+    }
+    if let Ok(cc) = element.cast::<ContentControl>()
+        && let Ok(content) = cc.Content()
+        && let Ok(child) = content.cast::<UIElement>()
+    {
+        return collapsed_scroll_height(&child, avail_w, max_h);
+    }
+    0.0
+}
+
+impl super::panel::PanelLayout for SheetPanel {
+    fn measure(&self, available: WinSize) -> WinSize {
+        let avail_w = if available.Width.is_finite() {
+            available.Width.max(0.0)
+        } else {
+            420.0
+        };
+        let max_h = if available.Height.is_finite() {
+            available.Height.max(0.0)
+        } else {
+            520.0
+        };
+        if let Ok(fe) = self.child.cast::<FrameworkElement>() {
+            super::ignore_error(fe.SetHeight(f64::NAN));
+        }
+        super::ignore_error(self.child.Measure(WinSize {
+            Width: avail_w,
+            Height: max_h,
+        }));
+        let desired = self.child.DesiredSize().unwrap_or_default();
+        let extra = collapsed_scroll_height(&self.child, avail_w, max_h);
+        if extra > 0.5 {
+            let target_h = (desired.Height + extra).min(max_h);
+            if let Ok(fe) = self.child.cast::<FrameworkElement>() {
+                super::ignore_error(fe.SetHeight(f64::from(target_h)));
+            }
+            super::ignore_error(self.child.Measure(WinSize {
+                Width: avail_w,
+                Height: target_h,
+            }));
+            let expanded = self.child.DesiredSize().unwrap_or_default();
+            return WinSize {
+                Width: expanded.Width.min(avail_w),
+                Height: target_h,
+            };
+        }
+        WinSize {
+            Width: desired.Width.min(avail_w),
+            Height: desired.Height.min(max_h),
+        }
+    }
+
+    fn arrange(&self, final_size: WinSize) -> WinSize {
+        super::ignore_error(self.child.Arrange(Rect {
+            X: 0.0,
+            Y: 0.0,
+            Width: final_size.Width.max(0.0),
+            Height: final_size.Height.max(0.0),
+        }));
+        final_size
+    }
 }
 
 impl SheetPlatform for super::WinUI {
@@ -308,7 +432,14 @@ impl SheetPlatform for super::WinUI {
                 if let Some(xaml_root) = xaml_root {
                     super::ignore_error(dialog.SetXamlRoot(&xaml_root));
                 }
-                super::ignore_error(dialog.SetContent(&view));
+                let layout = Rc::new(SheetPanel {
+                    child: view.clone(),
+                });
+                let (container, panel_key) = super::panel::create_owned_panel(layout);
+                if let Ok(children) = container.Children() {
+                    super::ignore_error(children.Append(&view));
+                }
+                super::ignore_error(dialog.SetContent(&container));
                 super::ignore_error(dialog.SetCloseButtonText(&super::hstring("Close")));
                 let dismissed = Rc::new(Cell::new(false));
                 let id = NEXT_SHEET.with(|next| next.replace(next.get() + 1));
@@ -350,6 +481,7 @@ impl SheetPlatform for super::WinUI {
                     dialog,
                     dismissed,
                     id,
+                    panel_key,
                 }
             },
             |handle| {

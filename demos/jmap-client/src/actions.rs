@@ -66,11 +66,7 @@ impl Dialogs {
         ctx.child(Sheet::new(self.moving.clone(), move |_| {
             let mail = mail.clone();
             column(10)
-                .modifier(
-                    Modifier::new()
-                        .height(340_usize)
-                        .paddings(EdgeInsets::all(16)),
-                )
+                .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
                 .with_child(|_| title("Move message to…", 19.0))
                 .with_child({
                     let mail = mail.clone();

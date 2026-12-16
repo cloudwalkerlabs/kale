@@ -74,17 +74,11 @@ selection or native dismissal. While modal, it contains focus and isolates the
 inbox. Back closes it before popping a message, and dismissal without a choice
 returns focus to the trigger.
 
-### Material bottom sheet on Android
+### Material bottom sheet on Android *(Resolved)*
 
-Android `Sheet` hosts a plain `android.app.Dialog` anchored to the bottom. The
-folder picker uses a fixed 390-logical-pixel height after its flex-growing body
-rendered an empty dimmed dialog at wrap content. A reusable Material
-`BottomSheetDialog` integration would serve flows such as **Move to folder**
-and **Attachment actions**. Provide a supported way to mount Reactive content
-in the Material-themed host, configure expansion and dismissal, and deliver
-native dismissal back to the reactive open state. UIKit already has a native
-sheet presentation path. [Android host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDialogs.java) ·
-[Picker workaround](src/panes.rs) · [Material BottomSheetDialog](https://developer.android.com/reference/com/google/android/material/bottomsheet/BottomSheetDialog)
+Android `Sheet` now mounts inside a Material 3 `BottomSheetDialog` via `MaterialBottomSheetHost` whenever `com.google.android.material:material` is on the classpath (provided automatically by `standalone-host`, with a platform `Dialog` fallback for minimal embedding hosts). `ReactiveSheetContainer` measures flex-growing scrollable sheet bodies against the available viewport height (accounting for system bars and IME insets) so sheets expand naturally up to the viewport cap and scroll beyond it, and vertical `ScrollView` uses `NestedScrollView` for nested bottom-sheet drag handoff. `Sheet` exposes `.peek_height(...)`, `.start_expanded(...)`, and `.draggable(...)` via `SheetOptions`, restores focus on close, and delivers a single state update across Back, scrim tap, drag, and explicit dismissal. WinUI `SheetPanel` applies the matching collapsed-`ScrollViewer` sizing contract in `ContentDialog`. The fixed `height(390)` and `height(340)` workarounds in `src/panes.rs` and `src/actions.rs` have been removed, and Material setup for custom/ejected Android hosts is documented in [native-project-upgrades.md](../../docs/native-project-upgrades.md#material-components-and-bottom-sheets). [Android host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDialogs.java) ·
+[Material host](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/MaterialBottomSheetHost.java) ·
+[Sheet container](../../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveSheetContainer.java)
 
 **Acceptance.** A long folder list measures against the available viewport and
 scrolls or expands naturally with large text and the keyboard open. Back,

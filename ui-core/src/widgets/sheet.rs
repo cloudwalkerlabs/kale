@@ -2,6 +2,48 @@ use super::Platform;
 use reactive_core::{BoxedComponent, Component, SetupContext, StoredSignal};
 use std::marker::PhantomData;
 
+/// Configuration for a [`Sheet`] presentation.
+///
+/// Backends apply the options supported by their native sheet host:
+/// - Android (`BottomSheetDialog`) honors `peek_height`, `start_expanded`, and
+///   `draggable`.
+/// - UIKit, AppKit, GTK, and WinUI use their native modal sheet presentation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SheetOptions {
+    /// Optional collapsed peek height in logical pixels.
+    ///
+    /// When `None`, the sheet opens fully expanded to its natural (or
+    /// viewport-capped) height and skips the collapsed state when dragged.
+    /// When `Some(h)`, the sheet supports a collapsed peek detent of `h`
+    /// logical pixels and opens collapsed unless `start_expanded` is set.
+    pub peek_height: Option<f32>,
+    /// Whether the sheet opens in the expanded state.
+    ///
+    /// Defaults to `true` when `peek_height` is `None`, and `false` when
+    /// `peek_height` is `Some(_)`.
+    pub start_expanded: Option<bool>,
+    /// Whether the user can drag the sheet to expand or dismiss it.
+    /// Defaults to `true`.
+    pub draggable: bool,
+}
+
+impl Default for SheetOptions {
+    fn default() -> Self {
+        Self {
+            peek_height: None,
+            start_expanded: None,
+            draggable: true,
+        }
+    }
+}
+
+impl SheetOptions {
+    /// Returns whether the sheet should open in the expanded state.
+    pub fn should_start_expanded(&self) -> bool {
+        self.start_expanded.unwrap_or(self.peek_height.is_none())
+    }
+}
+
 /// A native modal sheet controlled by an app-owned boolean signal.
 ///
 /// Setting `open` to `true` mounts `content` in a child component scope and
@@ -10,6 +52,7 @@ use std::marker::PhantomData;
 pub struct Sheet<P> {
     pub(crate) open: StoredSignal<bool>,
     pub(crate) content: Box<dyn Fn(&mut SetupContext) -> BoxedComponent>,
+    pub(crate) options: SheetOptions,
     platform: PhantomData<P>,
 }
 
@@ -21,8 +64,33 @@ impl<P> Sheet<P> {
         Self {
             open,
             content: Box::new(move |ctx| Box::new(content(ctx))),
+            options: SheetOptions::default(),
             platform: PhantomData,
         }
+    }
+
+    /// Sets a collapsed peek height (in logical pixels) for bottom-sheet hosts.
+    pub fn peek_height(mut self, height: f32) -> Self {
+        self.options.peek_height = Some(height.max(0.0));
+        self
+    }
+
+    /// Controls whether the sheet opens expanded (`true`) or collapsed at its
+    /// peek height (`false`).
+    pub fn start_expanded(mut self, expanded: bool) -> Self {
+        self.options.start_expanded = Some(expanded);
+        self
+    }
+
+    /// Controls whether the user can drag the sheet to resize or dismiss it.
+    pub fn draggable(mut self, draggable: bool) -> Self {
+        self.options.draggable = draggable;
+        self
+    }
+
+    /// Returns the sheet's presentation options.
+    pub fn options(&self) -> SheetOptions {
+        self.options
     }
 }
 
@@ -61,7 +129,7 @@ pub(crate) fn bind_sheet<P: Platform, H: 'static>(
     dismiss: impl FnMut(H) + 'static,
 ) {
     use super::HostedView;
-    use super::hosted_view::page_content;
+    use super::hosted_view::sheet_content;
     use reactive_core::Signal;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -95,7 +163,7 @@ pub(crate) fn bind_sheet<P: Platform, H: 'static>(
         if should_open && !is_open {
             let host = HostedView::new(scope, parent, P::native_view_registry_key(), |ctx| {
                 let child = content(ctx);
-                ctx.boxed_child(page_content::<P>(child));
+                ctx.boxed_child(sheet_content::<P>(child));
             });
             let view = host.view().expect("sheet Flex must register a root view");
             let open_on_dismiss = open.clone();

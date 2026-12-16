@@ -139,15 +139,15 @@ Goal: Replace visual-only workarounds with real native semantics for custom cont
 
 Goal: Replace `Sheet` workarounds with accessible, platform-idiomatic navigation and modal surfaces.
 
-### 4.1 Android Material `BottomSheetDialog` host and sizing contract
+### 4.1 Android Material `BottomSheetDialog` host and sizing contract *(Implemented)*
 
 - **Evidence:** [Material bottom sheet on Android](../demos/jmap-client/gaps.md#material-bottom-sheet-on-android).
-- **Root cause:** [`ReactiveDialogs.java`](../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveDialogs.java) hosts `Sheet` in a plain `android.app.Dialog`. When a sheet body uses flex growth (`ScrollView` inside a growing `Flex`), `WRAP_CONTENT` measures to 0 height, forcing `demos/jmap-client/src/panes.rs` and `src/actions.rs` to hardcode `height(390)` and `height(340)`.
-- **Proposed change:**
-  - Fix the sheet measurement contract on Android so a sheet body measures against available viewport height (capped reasonably when scrollable, expanding naturally up to viewport height when content grows) and handles IME overlap.
-  - Provide a supported Material `BottomSheetDialog` integration path (either as the default host when Material is present or via an explicit Material host recipe + `android-lib` / Gradle plugin support) with expansion/peek configuration, drag/scrim/Back dismissal delivering a single state update back to the reactive open signal, and focus restoration on close.
-  - Document adding the Material dependency and theme cleanly in an ejected or plugin-managed Android project ([native-project-upgrades.md](./native-project-upgrades.md)).
-- **Acceptance:** Remove the fixed `height(390)` / `height(340)` workarounds in `demos/jmap-client`; verify a long folder list scrolls and expands naturally with large system text and an open keyboard, and Back, scrim tap, drag, and explicit close each update the open signal once and restore focus.
+- **Implementation:**
+  - Added [`ReactiveSheetContainer.java`](../android-lib/src/main/java/io/cloudwalkerlabs/reactive/ReactiveSheetContainer.java) to measure sheet bodies against available viewport height (accounting for status bar/cutouts and `WindowInsetsCompat.Type.ime()`), detect collapsed flex-growing `ScrollView`/`NestedScrollView`/`RecyclerView` descendants, expand naturally up to the viewport cap, and scroll beyond it.
+  - Switched Android vertical `ScrollView` (`ui-core/src/android/ui/scroll_view.rs`) to `androidx.core.widget.NestedScrollView` so vertical scrolling inside a bottom sheet cooperates with `BottomSheetBehavior` drag gestures.
+  - Added [`MaterialBottomSheetHost.java`](../android-lib/src/main/java/io/cloudwalkerlabs/reactive/MaterialBottomSheetHost.java) with `compileOnly("com.google.android.material:material:1.12.0")` in `android-lib`: standalone apps (via `standalone-host`) automatically present `Sheet` in a Material 3 `BottomSheetDialog`, while minimal embedding hosts without Material fall back to a platform `Dialog` sharing the same container sizing, IME handling, single-update dismissal, and focus restoration.
+  - Added `SheetOptions` (`.peek_height(...)`, `.start_expanded(...)`, `.draggable(...)`) to [`Sheet`](../ui-core/src/widgets/sheet.rs) and `MockPlatform`, plus matching collapsed-`ScrollViewer` sizing in WinUI `SheetPanel` (`ui-core/src/winui/overlay.rs`).
+  - Removed the fixed `.height(390_usize)` and `.height(340_usize)` workarounds in `demos/jmap-client/src/panes.rs` and `demos/jmap-client/src/actions.rs`, and documented Material dependency and theme setup in [native-project-upgrades.md](./native-project-upgrades.md#material-components-and-bottom-sheets) and [modals-and-menus.md](./manual/04-navigation/modals-and-menus.md#presentation-options--sizing).
 
 ### 4.2 Leading-edge navigation drawer and adaptive sidebar/split-view recipes
 

@@ -155,6 +155,29 @@ pub(crate) fn create_styled_panel(
     panel
 }
 
+/// Creates a custom WinUI `Panel` backed by `layout` without tying its cleanup
+/// to a `SetupContext`. The caller must call [`unregister_panel`] with the
+/// returned key when the panel is no longer needed.
+pub(crate) fn create_owned_panel(layout: Rc<dyn PanelLayout>) -> (Panel, usize) {
+    let panel = Compose::compose(ReactivePanelImpl {
+        layout: Rc::downgrade(&layout),
+        decoration: None,
+    })
+    .expect("failed to compose WinUI Panel");
+    let key = super::com_identity(&panel);
+    ATTACHED_LAYOUTS.with(|map| {
+        map.borrow_mut().insert(key, layout);
+    });
+    (panel, key)
+}
+
+/// Removes a panel layout registered by [`create_owned_panel`].
+pub(crate) fn unregister_panel(key: usize) {
+    ATTACHED_LAYOUTS.with(|map| {
+        map.borrow_mut().remove(&key);
+    });
+}
+
 /// Returns the [`PanelLayout`] attached to `view`, if `view` is one of our
 /// custom `Panel`s.
 pub(crate) fn attached_layout(view: &UIElement) -> Option<Rc<dyn PanelLayout>> {

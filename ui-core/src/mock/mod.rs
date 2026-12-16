@@ -88,6 +88,7 @@ pub struct MockNode {
     alert_actions: Vec<AlertAction>,
     alert_open: Option<StoredSignal<bool>>,
     menu_items: Vec<MenuItem>,
+    pub sheet_options: Option<crate::widgets::SheetOptions>,
     dismiss_sheet: Option<Rc<dyn Fn()>>,
 }
 
@@ -129,6 +130,7 @@ impl MockNode {
             alert_actions: Vec::new(),
             alert_open: None,
             menu_items: Vec::new(),
+            sheet_options: None,
             dismiss_sheet: None,
         }
     }
@@ -1330,6 +1332,18 @@ impl SheetPlatform for MockPlatform {
         let Some(overlay_root) = ctx.use_context(&OVERLAY_ROOT_KEY).map(|s| s.read()) else {
             return;
         };
+        struct MockSheetHandle {
+            overlay_root: MockView,
+            component: ComponentId,
+            sheet_node: MockView,
+        }
+        impl Drop for MockSheetHandle {
+            fn drop(&mut self) {
+                self.overlay_root
+                    .remove_child(self.component, &self.sheet_node);
+            }
+        }
+        let options = sheet.options();
         let component = ctx.component_id();
         let overlay_present = overlay_root.clone();
         bind_sheet(
@@ -1337,16 +1351,21 @@ impl SheetPlatform for MockPlatform {
             sheet,
             move |view, on_native_dismiss| {
                 let sheet_node = MockView::new(MockKind::Sheet);
+                sheet_node.borrow_mut().sheet_options = Some(options);
                 sheet_node.borrow_mut().dismiss_sheet = Some(on_native_dismiss);
                 sheet_node.borrow_mut().children.push((component, view));
                 overlay_present
                     .borrow_mut()
                     .children
                     .push((component, sheet_node.clone()));
-                sheet_node
+                MockSheetHandle {
+                    overlay_root: overlay_present.clone(),
+                    component,
+                    sheet_node,
+                }
             },
-            move |sheet_node| {
-                overlay_root.remove_child(component, &sheet_node);
+            move |handle| {
+                drop(handle);
             },
         );
     }
@@ -1631,6 +1650,22 @@ impl TestHarness {
         } else {
             false
         }
+    }
+
+    /// Returns the [`SheetOptions`](crate::widgets::SheetOptions) of the
+    /// currently open [`Sheet`], if any.
+    pub fn sheet_options(&self) -> Option<crate::widgets::SheetOptions> {
+        let mut options = None;
+        self.root_view.visit_visible(&mut |view| {
+            if options.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::Sheet {
+                options = node.sheet_options;
+            }
+        });
+        options
     }
 
     /// Simulates a user-initiated dismissal of the currently open [`Sheet`].
@@ -2085,6 +2120,64 @@ mod tests {
         assert!(!harness.request_window_close());
         close_allowed.set(true);
         assert!(harness.request_window_close());
+    }
+
+    #[test]
+    fn sheet_options_and_single_dismiss_update() {
+        let transitions = Rc::new(RefCell::new(Vec::<bool>::new()));
+        let transitions_effect = transitions.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let open = ctx.create_signal(false);
+            {
+                let open = open.clone();
+                let transitions = transitions_effect.clone();
+                ctx.create_effect(move |_, _| {
+                    transitions.borrow_mut().push(open.read());
+                });
+            }
+            let open_btn = open.clone();
+            let open_close = open.clone();
+            let body = MockFlex::new(FlexProps::default().into_signal())
+                .with_child(move |_| {
+                    MockButton::new("Open", move || open_btn.update_if_changes(true))
+                })
+                .with_child(move |_| {
+                    Sheet::<MockPlatform>::new(open.clone(), move |_| {
+                        let close = open_close.clone();
+                        MockFlex::new(FlexProps::default().into_signal())
+                            .with_child(|_| MockLabel::new("Picker"))
+                            .with_child(move |_| {
+                                MockButton::new("Close", move || close.update_if_changes(false))
+                            })
+                    })
+                    .peek_height(280.0)
+                    .start_expanded(false)
+                    .draggable(true)
+                });
+            ctx.child(MockWindow::new("Sheet test", body, 400.0, 640.0));
+        });
+
+        assert_eq!(*transitions.borrow(), vec![false]);
+        assert!(harness.sheet_options().is_none());
+
+        assert!(harness.tap_button("Open"));
+        assert_eq!(*transitions.borrow(), vec![false, true]);
+        let opts = harness.sheet_options().expect("sheet should be open");
+        assert_eq!(opts.peek_height, Some(280.0));
+        assert!(!opts.should_start_expanded());
+        assert!(opts.draggable);
+
+        // Native dismissal updates `open` exactly once.
+        assert!(harness.dismiss_sheet());
+        assert_eq!(*transitions.borrow(), vec![false, true, false]);
+        assert!(!harness.dismiss_sheet());
+        assert_eq!(*transitions.borrow(), vec![false, true, false]);
+
+        // Re-opening and closing explicitly also produces a single false transition.
+        assert!(harness.tap_button("Open"));
+        assert!(harness.tap_button("Close"));
+        assert_eq!(*transitions.borrow(), vec![false, true, false, true, false]);
     }
 
     #[test]

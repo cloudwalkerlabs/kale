@@ -214,11 +214,16 @@ before adding new structural hosts.
 
 **Wave 4 — Native drawer, Android Material bottom sheet, and adaptive recipes**
 
-- [ ] **Android Material `BottomSheetDialog` host and sizing contract.** Fix
-  Android sheet viewport measurement so flex-growing scrollable sheets work
-  without fixed heights, provide a supported Material `BottomSheetDialog`
-  integration with expansion/dismissal/focus restoration, and document Material
-  dependency and theme setup.
+- [x] **Android Material `BottomSheetDialog` host and sizing contract.** Added
+  `ReactiveSheetContainer` (viewport-capped natural sizing for flex-growing
+  scrollable sheets + `WindowInsetsCompat.Type.ime()` avoidance), switched
+  Android vertical `ScrollView` to `NestedScrollView` for nested sheet drag,
+  added `MaterialBottomSheetHost` (`BottomSheetDialog` when Material is on the
+  classpath with platform `Dialog` fallback, focus restoration, and single
+  dismissal updates), exposed `SheetOptions` (`peek_height`, `start_expanded`,
+  `draggable`), matched collapsed-`ScrollViewer` sizing in WinUI `SheetPanel`,
+  removed the fixed-height workarounds in `demos/jmap-client`, and documented
+  Material setup in [native-project-upgrades.md](./native-project-upgrades.md#material-components-and-bottom-sheets).
 - [ ] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Add
   Android leading-edge drawer integration (RTL, focus containment, background
   isolation, Back priority) and document Apple sidebar/split-view, GTK, and

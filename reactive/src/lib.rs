@@ -134,8 +134,8 @@ pub mod prelude {
         FontWeight, JustifyContent, KeyboardType, LAYOUT_DIRECTION, LOCALE, LayoutDirection,
         LazyListBuilder, ListComparator, ListData, ListOrientation, ListState, MenuItemRole,
         Modifier, NavBarAction, NavRouteOptions, NavStack, Platform, ReturnKey, ScrollAlign,
-        ScrollDirection, Selection, SurfaceStyle, THEME, TextAlignment, TextEditor, TextStyle,
-        Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography, VectorAsset,
+        ScrollDirection, Selection, SheetOptions, SurfaceStyle, THEME, TextAlignment, TextEditor,
+        TextStyle, Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography, VectorAsset,
         WINDOW_INSETS, WindowInsets, WithModifier, use_theme,
     };
     pub use ui_core::widgets::{

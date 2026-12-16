@@ -177,3 +177,84 @@ pub(crate) fn page_content<P: super::Platform>(
         }
     }))
 }
+
+/// Wraps a [`Sheet`](super::Sheet) body in a column Flex so the sheet host
+/// always receives one stable root view.
+///
+/// Unlike [`page_content`], this leaves `flex_basis` as `Auto` so auto-height
+/// sheet hosts (such as Android `BottomSheetDialog` and WinUI `ContentDialog`)
+/// measure non-scrolling content at its natural height while still letting
+/// `flex_grow`/`flex_shrink` fill definite-height sheet hosts (UIKit, AppKit,
+/// GTK, and viewport-capped Android/WinUI sheets).
+#[cfg(any(
+    test,
+    feature = "android",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui",
+    feature = "test-utils"
+))]
+pub(crate) fn sheet_content<P: super::Platform>(
+    content: reactive_core::BoxedComponent,
+) -> reactive_core::BoxedComponent {
+    use super::{
+        AlignItems, CommonModifiers, Flex, FlexDirection, FlexProps, KEY_FLEX_GROW,
+        KEY_FLEX_SHRINK, SizeSpec,
+    };
+    use reactive_core::{IntoSignal, Signal};
+
+    struct SheetRegistry<V>(Rc<dyn NativeViewRegistry<V>>);
+
+    impl<V> NativeViewRegistry<V> for SheetRegistry<V> {
+        fn update_view(&self, component_id: ComponentId, view: V, modifier: Modifier) {
+            let modifier = if modifier.get(&KEY_FLEX_GROW).is_none() {
+                let size = modifier.get_size();
+                modifier.with(&KEY_FLEX_GROW, move || {
+                    if matches!(size.read().1, SizeSpec::Fixed(_)) {
+                        0.0_f32
+                    } else {
+                        1.0_f32
+                    }
+                })
+            } else {
+                modifier
+            };
+            let modifier = if modifier.get(&KEY_FLEX_SHRINK).is_none() {
+                let size = modifier.get_size();
+                modifier.with(&KEY_FLEX_SHRINK, move || {
+                    if matches!(size.read().1, SizeSpec::Fixed(_)) {
+                        0.0_f32
+                    } else {
+                        1.0_f32
+                    }
+                })
+            } else {
+                modifier
+            };
+            self.0.update_view(component_id, view, modifier);
+        }
+
+        fn clear_view(&self, component_id: ComponentId, view: V) {
+            self.0.clear_view(component_id, view);
+        }
+    }
+
+    let props = FlexProps {
+        direction: FlexDirection::Column,
+        align_items: AlignItems::Stretch,
+        ..Default::default()
+    };
+    Box::new(P::Flex::new(props.into_signal()).with_child(move |_| {
+        move |ctx: &mut SetupContext| {
+            let key = P::native_view_registry_key();
+            if let Some(inner) = ctx.use_context(key).read() {
+                ctx.set_static_context(
+                    key,
+                    Rc::new(SheetRegistry(inner)) as Rc<dyn NativeViewRegistry<_>>,
+                );
+            }
+            content.setup(ctx);
+        }
+    }))
+}

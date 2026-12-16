@@ -8,12 +8,16 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.core.view.WindowCompat;
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 
 /** Native Android dialog, bottom-sheet, and context-menu helpers for ui-core. */
@@ -101,21 +105,82 @@ public final class ReactiveDialogs {
     }
 
     public static Dialog showSheet(Activity activity, View content, NativeCallback onDismiss) {
-        Dialog dialog = new Dialog(activity);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setContentView(content);
-        dialog.setCancelable(true);
-        dialog.setCanceledOnTouchOutside(true);
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setGravity(Gravity.BOTTOM);
-            window.setLayout(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        return showSheet(activity, content, -1f, true, true, onDismiss);
+    }
+
+    public static Dialog showSheet(
+            Activity activity,
+            View content,
+            float peekHeightDp,
+            boolean startExpanded,
+            boolean draggable,
+            NativeCallback onDismiss) {
+        final WeakReference<View> previousFocus = new WeakReference<>(activity.getCurrentFocus());
+        int peekHeightPx = peekHeightDp >= 0f
+                ? Math.round(peekHeightDp * activity.getResources().getDisplayMetrics().density)
+                : -1;
+        ReactiveSheetContainer container = new ReactiveSheetContainer(activity, content);
+        Dialog dialog = null;
+        if (isMaterialBottomSheetAvailable()) {
+            try {
+                dialog = MaterialBottomSheetHost.show(
+                        activity, container, peekHeightPx, startExpanded, draggable);
+            } catch (Throwable ignored) {
+                // Fall back to the platform Dialog when the host Activity uses
+                // a theme incompatible with Material BottomSheetDialog.
+                if (container.getParent() instanceof ViewGroup parent) {
+                    parent.removeView(container);
+                }
+            }
         }
-        dialog.setOnDismissListener(d -> onDismiss.invoke());
+        if (dialog == null) {
+            dialog = new Dialog(activity);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setContentView(container);
+            dialog.setCancelable(true);
+            dialog.setCanceledOnTouchOutside(true);
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setGravity(Gravity.BOTTOM);
+                window.setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                WindowCompat.setDecorFitsSystemWindows(window, false);
+            }
+        }
+        dialog.setOnDismissListener(d -> {
+            onDismiss.invoke();
+            onDismiss.release();
+            restoreFocus(previousFocus);
+        });
         dialog.show();
         return dialog;
+    }
+
+    private static boolean isMaterialBottomSheetAvailable() {
+        try {
+            Class.forName(
+                    "com.google.android.material.bottomsheet.BottomSheetDialog",
+                    false,
+                    ReactiveDialogs.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError ignored) {
+            return false;
+        }
+    }
+
+    private static void restoreFocus(WeakReference<View> previousFocus) {
+        View target = previousFocus.get();
+        if (target == null) {
+            return;
+        }
+        target.post(() -> {
+            if (target.isAttachedToWindow() && target.isShown()) {
+                target.requestFocus();
+                target.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED);
+            }
+        });
     }
 
     public static void attachContextMenu(

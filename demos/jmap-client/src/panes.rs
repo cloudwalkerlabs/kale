@@ -270,12 +270,7 @@ pub fn folders(app: App, modifier: Modifier) -> Flex {
 pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
     column(8)
         .surface_style(paint(NAVY, 0.).into_signal())
-        // Android measures the native sheet at wrap content.
-        .modifier(
-            Modifier::new()
-                .height(390_usize)
-                .paddings(EdgeInsets::all(14)),
-        )
+        .modifier(Modifier::new().paddings(EdgeInsets::all(14)))
         .with_child({
             let close = open.clone();
             move |layout| {

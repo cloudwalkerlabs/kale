@@ -25,6 +25,10 @@ dependencies {
     api("androidx.activity:activity:1.10.1")
     // `List` is a RecyclerView; apps get it through this library.
     api("androidx.recyclerview:recyclerview:1.4.0")
+    // Optional Material Components host for `Sheet` (`BottomSheetDialog`).
+    // Standalone apps get Material through `standalone-host`; embedding hosts
+    // without Material fall back to a platform `Dialog` automatically.
+    compileOnly("com.google.android.material:material:1.12.0")
 }
 
 // `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.reactive:android-lib:<version>.
