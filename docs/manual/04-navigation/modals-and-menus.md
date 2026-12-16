@@ -114,6 +114,6 @@ ContextMenu::new(
 
 ---
 
-**See Also:** [`examples/navigation-demo`](../../../examples/navigation-demo/src/lib.rs) for a complete runnable demo of `Sheet`, `Alert`, and `ContextMenu`.
+**See Also:** [NavigationStack, TabView & NavigationDrawer](./navigation-and-tabs.md#navigationdrawer) for leading-edge navigation drawers and adaptive sidebar recipes, [Navigation & Modals Backend Matrix](../../navigation-and-modals.md#shipped-five-backend-control-matrix) for exact per-platform host mappings, and [`examples/navigation-demo`](../../../examples/navigation-demo/src/lib.rs) for a complete runnable demo of `Sheet`, `Alert`, and `ContextMenu`.
 
 **Next:** [Part 5: App Lifecycle & State Survival →](../05-app/app-lifecycle.md)

@@ -1,6 +1,7 @@
 mod accessibility;
 mod button;
 mod divider;
+mod drawer;
 mod flex;
 mod image;
 mod label;

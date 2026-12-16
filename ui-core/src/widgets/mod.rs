@@ -7,6 +7,7 @@ pub(crate) use color::prefers_black_foreground;
 mod common_modifiers;
 mod context_menu;
 mod divider;
+mod drawer;
 mod flex;
 mod focus;
 mod hosted_view;
@@ -61,6 +62,17 @@ pub use color::{COLOR_SCHEME, Color, ColorScheme};
 pub use common_modifiers::*;
 pub use context_menu::{ContextMenu, ContextMenuPlatform, MenuItem, MenuItemRole};
 pub use divider::{Divider, DividerOrientation, NativeDivider};
+#[cfg(any(
+    test,
+    feature = "android",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "uikit",
+    feature = "winui",
+    feature = "test-utils"
+))]
+pub(crate) use drawer::mount_drawer_panes;
+pub use drawer::{DEFAULT_DRAWER_WIDTH, DrawerPlatform, NavigationDrawer};
 pub use flex::*;
 pub use focus::FocusHandle;
 pub use hosted_view::HostedView;

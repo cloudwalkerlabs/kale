@@ -197,6 +197,7 @@ type BackHandler = Box<dyn FnMut() -> bool>;
 struct ActivityBack {
     activity: JavaObject,
     handler: RefCell<Option<BackHandler>>,
+    modal_scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
     scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
 }
 
@@ -227,6 +228,26 @@ pub(crate) fn register_scoped_back_handler(
             .call_void("enableReactiveBackHandler", "()V", &[]);
         ctx.on_cleanup(move || {
             back.scoped
+                .borrow_mut()
+                .retain(|registered| !Rc::ptr_eq(registered, &handler));
+        });
+    }
+}
+
+/// Registers a modal-priority scoped back handler that runs ahead of all
+/// non-modal scoped back handlers (such as `NavigationStack`), even for stacks
+/// mounted later inside dynamically pushed routes.
+pub(crate) fn register_modal_back_handler(
+    ctx: &SetupContext,
+    handler: impl Fn() -> bool + 'static,
+) {
+    if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
+        let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
+        back.modal_scoped.borrow_mut().push(handler.clone());
+        back.activity
+            .call_void("enableReactiveBackHandler", "()V", &[]);
+        ctx.on_cleanup(move || {
+            back.modal_scoped
                 .borrow_mut()
                 .retain(|registered| !Rc::ptr_eq(registered, &handler));
         });
@@ -277,6 +298,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
     super::ui::layout::register_natives(&mut env);
     super::callback::register_natives(&mut env);
     super::ui::list::register_natives(&mut env);
+    super::ui::drawer::register_class(&mut env);
     super::ui::overlay::register_class(&mut env);
     super::ui::picker::register_class(&mut env);
     super::ui::pressable::register_class(&mut env);
@@ -316,6 +338,7 @@ extern "system" fn native_create(env: JNIEnv, activity: JObject) -> jlong {
     let back = Rc::new(ActivityBack {
         activity: activity.clone(),
         handler: RefCell::new(None),
+        modal_scoped: RefCell::new(Vec::new()),
         scoped: RefCell::new(Vec::new()),
     });
     let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
@@ -502,6 +525,10 @@ extern "system" fn native_lifecycle(
 
 extern "system" fn native_on_back(_env: JNIEnv, _activity: JObject, handle: jlong) -> jboolean {
     let back = unsafe { &*(handle as *const ActivityState) }.back.clone();
+    let modal_scoped = back.modal_scoped.borrow().clone();
+    if modal_scoped.iter().rev().any(|handler| handler()) {
+        return 1;
+    }
     let scoped = back.scoped.borrow().clone();
     if scoped.iter().rev().any(|handler| handler()) {
         return 1;
