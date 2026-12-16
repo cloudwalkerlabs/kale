@@ -2,15 +2,14 @@
 //! `io.cloudwalkerlabs.reactive.ReactiveCanvasView` (`android.graphics.Canvas`).
 
 use crate::android::JavaObject;
-use crate::android::app::register;
-use crate::android::java::check;
+use crate::android::java::{app_class, check, keep_app_class};
 use crate::widgets::{
     self, CanvasSize, Color, DrawContext, LineCap, LineJoin, Modifier, NativeView, Path,
     PathSegment, Point, Rect, StrokeStyle, WithModifier,
 };
-use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JValue};
 use jni::sys::{jfloat, jlong};
+use jni::{JNIEnv, NativeMethod};
 use reactive_core::{Component, FunctionTracker, SetupContext};
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -50,6 +49,7 @@ struct EncodedCanvas<'a> {
     view: &'a JavaObject,
     ints: Vec<i32>,
     floats: Vec<f32>,
+    save_depth: usize,
 }
 
 impl<'a> EncodedCanvas<'a> {
@@ -58,6 +58,13 @@ impl<'a> EncodedCanvas<'a> {
             view,
             ints: Vec::new(),
             floats: Vec::new(),
+            save_depth: 0,
+        }
+    }
+
+    fn finish(&mut self) {
+        while self.save_depth > 0 {
+            self.restore();
         }
     }
 
@@ -87,14 +94,15 @@ impl<'a> EncodedCanvas<'a> {
         self.floats.push(stroke.miter_limit);
         if !dash.is_empty() {
             self.floats.extend_from_slice(&dash);
-            self.floats.push(stroke.dash_offset);
+            self.floats.push(stroke.normalized_dash_offset());
         }
     }
 
     fn push_path(&mut self, path: &Path) {
-        self.ints.push(path.segments().len() as i32);
-        for segment in path.segments() {
-            match *segment {
+        let segments = path.normalized_segments();
+        self.ints.push(segments.len() as i32);
+        for segment in segments {
+            match segment {
                 PathSegment::MoveTo(p) => {
                     self.ints.push(SEG_MOVE_TO);
                     self.floats.extend_from_slice(&[p.x, p.y]);
@@ -123,10 +131,15 @@ impl<'a> EncodedCanvas<'a> {
 
 impl DrawContext for EncodedCanvas<'_> {
     fn save(&mut self) {
+        self.save_depth += 1;
         self.ints.push(OP_SAVE);
     }
 
     fn restore(&mut self) {
+        if self.save_depth == 0 {
+            return;
+        }
+        self.save_depth -= 1;
         self.ints.push(OP_RESTORE);
     }
 
@@ -222,16 +235,22 @@ impl DrawContext for EncodedCanvas<'_> {
     }
 }
 
-pub(crate) fn register_natives(env: &mut JNIEnv) {
-    register(
-        env,
-        CLASS,
-        &[(
-            "nativeDraw",
-            "(JLandroid/graphics/Canvas;FF)V",
-            native_draw as *mut c_void,
-        )],
-    );
+/// Registers `ReactiveCanvasView` native methods if the class is present in the
+/// app's Android AAR. Missing classes are ignored during `JNI_OnLoad` so apps
+/// pinned to an older AAR that never mount a [`Canvas`] continue to start up.
+pub(crate) fn try_register_natives(env: &mut JNIEnv) {
+    let Ok(found) = env.find_class(CLASS) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    let methods = [NativeMethod {
+        name: "nativeDraw".into(),
+        sig: "(JLandroid/graphics/Canvas;FF)V".into(),
+        fn_ptr: native_draw as *mut c_void,
+    }];
+    let result = env.register_native_methods(&found, &methods);
+    check(env, result, CLASS);
+    keep_app_class(env, CLASS, &found);
 }
 
 extern "system" fn native_draw(
@@ -251,6 +270,7 @@ extern "system" fn native_draw(
     state
         .tracker
         .run_tracking(|| (state.draw)(&mut encoded, size));
+    encoded.finish();
     if encoded.ints.is_empty() {
         return;
     }
@@ -310,7 +330,16 @@ impl widgets::Canvas for Canvas {
         let draw: Rc<dyn Fn(&mut dyn DrawContext, CanvasSize)> = Rc::new(draw);
         Self(
             NativeView::from_parts(
-                |ctx| super::CanvasView(super::new_view(ctx, CLASS)),
+                |ctx| {
+                    if app_class(CLASS).is_none() {
+                        panic!(
+                            "Canvas requires Java class `{CLASS}`, which was not found in the \
+                             Android AAR at startup; update `io.cloudwalkerlabs.reactive:android-lib` \
+                             to a version that includes ReactiveCanvasView"
+                        );
+                    }
+                    super::CanvasView(super::new_view(ctx, CLASS))
+                },
                 JavaObject::from,
                 |_, _| {},
                 Modifier::default(),

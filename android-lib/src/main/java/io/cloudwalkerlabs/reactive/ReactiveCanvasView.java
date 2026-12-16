@@ -56,23 +56,28 @@ public final class ReactiveCanvasView extends View {
         if (density <= 0f) {
             density = 1f;
         }
-        canvas.save();
+        int checkpoint = canvas.save();
         canvas.scale(density, density);
         nativeDraw(nativeHandle, canvas, getWidth() / density, getHeight() / density);
-        canvas.restore();
+        canvas.restoreToCount(checkpoint);
     }
 
     public void replay(Canvas canvas, int[] ints, float[] floats) {
         int ii = 0;
         int fi = 0;
+        int saveDepth = 0;
         while (ii < ints.length) {
             int op = ints[ii++];
             switch (op) {
                 case OP_SAVE:
+                    saveDepth++;
                     canvas.save();
                     break;
                 case OP_RESTORE:
-                    canvas.restore();
+                    if (saveDepth > 0) {
+                        saveDepth--;
+                        canvas.restore();
+                    }
                     break;
                 case OP_TRANSLATE:
                     canvas.translate(floats[fi++], floats[fi++]);
@@ -108,7 +113,16 @@ public final class ReactiveCanvasView extends View {
                     float x2 = floats[fi++];
                     float y2 = floats[fi++];
                     fi = applyStroke(color, cap, join, dashLen, floats, fi);
-                    canvas.drawLine(x1, y1, x2, y2, paint);
+                    if (dashLen >= 2) {
+                        // Hardware-accelerated drawLine only honors Paint.setPathEffect
+                        // starting at API 28; drawPath honors it across all supported APIs (26+).
+                        path.rewind();
+                        path.moveTo(x1, y1);
+                        path.lineTo(x2, y2);
+                        canvas.drawPath(path, paint);
+                    } else {
+                        canvas.drawLine(x1, y1, x2, y2, paint);
+                    }
                     break;
                 }
                 case OP_FILL_RECT: {
@@ -204,8 +218,16 @@ public final class ReactiveCanvasView extends View {
                     break;
                 }
                 default:
+                    while (saveDepth > 0) {
+                        saveDepth--;
+                        canvas.restore();
+                    }
                     return;
             }
+        }
+        while (saveDepth > 0) {
+            saveDepth--;
+            canvas.restore();
         }
     }
 

@@ -9,6 +9,7 @@ use objc2_core_graphics::{CGColor, CGContext, CGLineCap, CGLineJoin, CGMutablePa
 pub(crate) struct CgDrawContext<'a, F> {
     ctx: &'a CGContext,
     resolve_color: F,
+    save_depth: usize,
 }
 
 impl<'a, F> CgDrawContext<'a, F>
@@ -16,7 +17,13 @@ where
     F: Fn(Color) -> CFRetained<CGColor>,
 {
     pub(crate) fn new(ctx: &'a CGContext, resolve_color: F) -> Self {
-        Self { ctx, resolve_color }
+        // Isolate the draw callback's state from the caller's CGContext.
+        CGContext::save_g_state(Some(ctx));
+        Self {
+            ctx,
+            resolve_color,
+            save_depth: 0,
+        }
     }
 
     fn cg_rect(rect: Rect) -> CGRect {
@@ -57,7 +64,7 @@ where
             unsafe {
                 CGContext::set_line_dash(
                     Some(self.ctx),
-                    stroke.dash_offset as CGFloat,
+                    stroke.normalized_dash_offset() as CGFloat,
                     lengths.as_ptr(),
                     lengths.len(),
                 );
@@ -67,8 +74,8 @@ where
 
     fn build_cg_path(path: &Path) -> CFRetained<CGMutablePath> {
         let cg_path = CGMutablePath::new();
-        for segment in path.segments() {
-            match *segment {
+        for segment in path.normalized_segments() {
+            match segment {
                 PathSegment::MoveTo(p) => unsafe {
                     CGMutablePath::move_to_point(
                         Some(&cg_path),
@@ -123,15 +130,31 @@ where
     }
 }
 
+impl<F> Drop for CgDrawContext<'_, F> {
+    fn drop(&mut self) {
+        while self.save_depth > 0 {
+            self.save_depth -= 1;
+            CGContext::restore_g_state(Some(self.ctx));
+        }
+        // Restore the outer isolation save taken in `new`.
+        CGContext::restore_g_state(Some(self.ctx));
+    }
+}
+
 impl<F> DrawContext for CgDrawContext<'_, F>
 where
     F: Fn(Color) -> CFRetained<CGColor>,
 {
     fn save(&mut self) {
+        self.save_depth += 1;
         CGContext::save_g_state(Some(self.ctx));
     }
 
     fn restore(&mut self) {
+        if self.save_depth == 0 {
+            return;
+        }
+        self.save_depth -= 1;
         CGContext::restore_g_state(Some(self.ctx));
     }
 

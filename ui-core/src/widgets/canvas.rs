@@ -154,23 +154,37 @@ impl StrokeStyle {
         self
     }
 
+    /// Sets the stroke dash pattern and phase offset.
+    ///
+    /// Invalid patterns (empty, containing negative or non-finite values, or
+    /// summing to `0`) are cleared and rendered as solid strokes. Valid
+    /// odd-length patterns are repeated once so every backend receives an even
+    /// interval count. Non-finite offsets are replaced with `0.0`.
     pub fn dash(mut self, pattern: impl Into<Vec<f32>>, offset: f32) -> Self {
         let mut pattern = pattern.into();
-        if pattern.len() % 2 == 1 {
+        if !is_valid_dash_pattern(&pattern) {
+            pattern.clear();
+        } else if pattern.len() % 2 == 1 {
             pattern.extend_from_within(..);
         }
         self.dash = pattern;
-        self.dash_offset = offset;
+        self.dash_offset = if offset.is_finite() { offset } else { 0.0 };
         self
     }
 
-    /// Returns the dash pattern normalized to an even number of intervals.
+    /// Returns the dash pattern validated and normalized to an even number of
+    /// intervals, or an empty slice (solid stroke) if the pattern is invalid.
     ///
-    /// Odd-length patterns (such as `[4.0]` or `[4.0, 2.0, 1.0]`) are repeated
-    /// once so every backend (including Android's `DashPathEffect`, which
-    /// requires an even count of at least two) renders the same dash cycle.
+    /// Applies the same rules as [`StrokeStyle::dash`] even when `StrokeStyle`
+    /// fields were populated directly:
+    /// - Empty, negative, non-finite, or all-zero patterns return `&[]`.
+    /// - Valid odd-length patterns (such as `[4.0]` or `[4.0, 2.0, 1.0]`) are
+    ///   repeated once so every backend (including Android's `DashPathEffect`
+    ///   and Cairo's `set_dash`) renders the same dash cycle without errors.
     pub fn normalized_dash(&self) -> Cow<'_, [f32]> {
-        if self.dash.len() % 2 == 1 {
+        if !is_valid_dash_pattern(&self.dash) {
+            Cow::Borrowed(&[])
+        } else if self.dash.len() % 2 == 1 {
             let mut doubled = Vec::with_capacity(self.dash.len() * 2);
             doubled.extend_from_slice(&self.dash);
             doubled.extend_from_slice(&self.dash);
@@ -179,6 +193,29 @@ impl StrokeStyle {
             Cow::Borrowed(&self.dash)
         }
     }
+
+    /// Returns [`Self::dash_offset`] if finite, or `0.0` otherwise.
+    pub fn normalized_dash_offset(&self) -> f32 {
+        if self.dash_offset.is_finite() {
+            self.dash_offset
+        } else {
+            0.0
+        }
+    }
+}
+
+fn is_valid_dash_pattern(pattern: &[f32]) -> bool {
+    if pattern.is_empty() {
+        return false;
+    }
+    let mut sum = 0.0f64;
+    for &v in pattern {
+        if !v.is_finite() || v < 0.0 {
+            return false;
+        }
+        sum += v as f64;
+    }
+    sum.is_finite() && sum > 0.0
 }
 
 /// A single geometric verb inside a [`Path`].
@@ -208,6 +245,69 @@ impl Path {
 
     pub fn segments(&self) -> &[PathSegment] {
         &self.segments
+    }
+
+    /// Returns a backend-ready segment sequence where every drawing verb
+    /// (`LineTo`, `QuadTo`, `CubicTo`) is guaranteed to have an open subpath.
+    ///
+    /// After [`Path::close`], the current point returns to the closed
+    /// subpath's start point; if a drawing verb follows without an explicit
+    /// `MoveTo`, a `MoveTo(current)` is inserted so every backend (including
+    /// Direct2D, whose `EndFigure` leaves no open figure) continues from that
+    /// start point identically. A leading drawing verb with no prior `MoveTo`
+    /// starts at [`Point::ZERO`]. Redundant `Close` verbs with no open subpath
+    /// are omitted.
+    pub fn normalized_segments(&self) -> Vec<PathSegment> {
+        let mut out = Vec::with_capacity(self.segments.len());
+        let mut subpath_open = false;
+        let mut current = Point::ZERO;
+        let mut subpath_start = Point::ZERO;
+
+        for &segment in &self.segments {
+            match segment {
+                PathSegment::MoveTo(p) => {
+                    out.push(PathSegment::MoveTo(p));
+                    subpath_open = true;
+                    current = p;
+                    subpath_start = p;
+                }
+                PathSegment::LineTo(p) => {
+                    if !subpath_open {
+                        out.push(PathSegment::MoveTo(current));
+                        subpath_open = true;
+                        subpath_start = current;
+                    }
+                    out.push(PathSegment::LineTo(p));
+                    current = p;
+                }
+                PathSegment::QuadTo { control, to } => {
+                    if !subpath_open {
+                        out.push(PathSegment::MoveTo(current));
+                        subpath_open = true;
+                        subpath_start = current;
+                    }
+                    out.push(PathSegment::QuadTo { control, to });
+                    current = to;
+                }
+                PathSegment::CubicTo { c1, c2, to } => {
+                    if !subpath_open {
+                        out.push(PathSegment::MoveTo(current));
+                        subpath_open = true;
+                        subpath_start = current;
+                    }
+                    out.push(PathSegment::CubicTo { c1, c2, to });
+                    current = to;
+                }
+                PathSegment::Close => {
+                    if subpath_open {
+                        out.push(PathSegment::Close);
+                        subpath_open = false;
+                        current = subpath_start;
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub fn move_to(&mut self, point: Point) -> &mut Self {
@@ -300,6 +400,13 @@ impl Path {
 }
 
 /// Immediate-mode 2D drawing context provided to a [`Canvas`] draw callback.
+///
+/// ### State stack contract
+/// - [`DrawContext::restore`] with no matching [`DrawContext::save`] in the
+///   current draw callback is a no-op (it never pops caller-owned native state
+///   or poisons the underlying graphics context).
+/// - Any outstanding [`DrawContext::save`] calls remaining when the draw
+///   callback returns are automatically unwound by the backend.
 pub trait DrawContext {
     fn save(&mut self);
     fn restore(&mut self);
@@ -584,5 +691,62 @@ mod tests {
 
         let empty = StrokeStyle::new(2.0).dash([], 0.0);
         assert!(empty.normalized_dash().is_empty());
+
+        // Invalid patterns (all-zero, negative, non-finite) fall back to solid.
+        assert!(StrokeStyle::new(2.0).dash([0.0, 0.0], 0.0).dash.is_empty());
+        assert!(StrokeStyle::new(2.0).dash([-2.0, 4.0], 0.0).dash.is_empty());
+        assert!(
+            StrokeStyle::new(2.0)
+                .dash([f32::NAN, 2.0], f32::INFINITY)
+                .dash
+                .is_empty()
+        );
+        assert_eq!(
+            StrokeStyle::new(2.0).dash([4.0, 2.0], f32::NAN).dash_offset,
+            0.0
+        );
+
+        let direct_zero = StrokeStyle {
+            dash: vec![0.0, 0.0],
+            dash_offset: f32::NAN,
+            ..StrokeStyle::default()
+        };
+        assert!(direct_zero.normalized_dash().is_empty());
+        assert_eq!(direct_zero.normalized_dash_offset(), 0.0);
+
+        let direct_neg = StrokeStyle {
+            dash: vec![-1.0, 3.0],
+            ..StrokeStyle::default()
+        };
+        assert!(direct_neg.normalized_dash().is_empty());
+    }
+
+    #[test]
+    fn path_normalized_segments_continues_closed_subpath_from_start() {
+        let mut path = Path::new();
+        path.rect(Rect::new(5.0, 5.0, 10.0, 10.0))
+            .line_to(Point::new(30.0, 5.0))
+            .close()
+            .quad_to(Point::new(20.0, 20.0), Point::new(40.0, 5.0));
+
+        let segs = path.normalized_segments();
+        assert_eq!(
+            segs,
+            vec![
+                PathSegment::MoveTo(Point::new(5.0, 5.0)),
+                PathSegment::LineTo(Point::new(15.0, 5.0)),
+                PathSegment::LineTo(Point::new(15.0, 15.0)),
+                PathSegment::LineTo(Point::new(5.0, 15.0)),
+                PathSegment::Close,
+                PathSegment::MoveTo(Point::new(5.0, 5.0)),
+                PathSegment::LineTo(Point::new(30.0, 5.0)),
+                PathSegment::Close,
+                PathSegment::MoveTo(Point::new(5.0, 5.0)),
+                PathSegment::QuadTo {
+                    control: Point::new(20.0, 20.0),
+                    to: Point::new(40.0, 5.0),
+                },
+            ]
+        );
     }
 }

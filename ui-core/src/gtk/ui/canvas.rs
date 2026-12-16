@@ -104,7 +104,14 @@ impl<'a> CairoDrawContext<'a> {
             self.cr.set_dash(&[], 0.0);
         } else {
             let dashes: Vec<f64> = dash.iter().map(|&v| v as f64).collect();
-            self.cr.set_dash(&dashes, stroke.dash_offset as f64);
+            self.cr
+                .set_dash(&dashes, stroke.normalized_dash_offset() as f64);
+        }
+    }
+
+    fn finish(&mut self) {
+        while !self.singular_stack.is_empty() {
+            self.restore();
         }
     }
 
@@ -112,8 +119,8 @@ impl<'a> CairoDrawContext<'a> {
         self.cr.new_path();
         let mut current = Point::ZERO;
         let mut subpath_start = Point::ZERO;
-        for segment in path.segments() {
-            match *segment {
+        for segment in path.normalized_segments() {
+            match segment {
                 PathSegment::MoveTo(p) => {
                     self.cr.move_to(p.x as f64, p.y as f64);
                     current = p;
@@ -184,9 +191,10 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn restore(&mut self) {
-        if let Some(was_singular) = self.singular_stack.pop() {
-            self.is_singular = was_singular;
-        }
+        let Some(was_singular) = self.singular_stack.pop() else {
+            return;
+        };
+        self.is_singular = was_singular;
         let _ = self.cr.restore();
     }
 
@@ -419,8 +427,11 @@ impl widgets::Canvas for Canvas {
                             .as_ref()
                             .map(Signal::read)
                             .unwrap_or(ColorScheme::Light);
+                        let _ = cr.save();
                         let mut dc = CairoDrawContext::new(area, cr, scheme);
                         draw(&mut dc, size);
+                        dc.finish();
+                        let _ = cr.restore();
                     });
                 });
                 let area_cleanup = area.clone();
@@ -473,5 +484,111 @@ mod tests {
         assert_eq!(data[idx + 3], 255);
         assert_eq!(data[idx + 1], 255);
         assert_eq!(data[idx + 2], 0);
+    }
+
+    #[test]
+    fn extra_restore_and_unbalanced_save_preserve_cairo_state() {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            let _ = cr.save();
+            let mut dc = CairoDrawContext {
+                area: None,
+                cr: &cr,
+                scheme: ColorScheme::Light,
+                is_singular: false,
+                singular_stack: Vec::new(),
+            };
+            // Extra restore with empty stack must be a no-op (no CAIRO_STATUS_INVALID_RESTORE).
+            dc.restore();
+            dc.save();
+            dc.translate(4.0, 4.0);
+            dc.fill_rect(
+                Rect::new(0.0, 0.0, 4.0, 4.0),
+                Color::rgba(0.0, 0.0, 1.0, 1.0),
+            );
+            // Unmatched save is unwound by finish().
+            dc.finish();
+            assert_eq!(cr.status(), Ok(()));
+            // Outer caller save is still intact and restorable.
+            let _ = cr.restore();
+            assert_eq!(cr.status(), Ok(()));
+        }
+
+        surface.flush();
+        let data = surface.data().unwrap();
+        let idx = (5 * 16 + 5) * 4;
+        assert_eq!(data[idx + 3], 255);
+        assert_eq!(data[idx], 255); // Blue in BGRA
+    }
+
+    #[test]
+    fn invalid_dash_pattern_falls_back_to_solid_without_poisoning_cairo() {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            let mut dc = CairoDrawContext {
+                area: None,
+                cr: &cr,
+                scheme: ColorScheme::Light,
+                is_singular: false,
+                singular_stack: Vec::new(),
+            };
+            let invalid = StrokeStyle {
+                width: 2.0,
+                dash: vec![0.0, 0.0],
+                dash_offset: f32::NAN,
+                ..StrokeStyle::default()
+            };
+            dc.draw_line(
+                Point::new(0.0, 4.0),
+                Point::new(16.0, 4.0),
+                Color::rgba(1.0, 0.0, 0.0, 1.0),
+                &invalid,
+            );
+            dc.fill_rect(
+                Rect::new(2.0, 10.0, 6.0, 4.0),
+                Color::rgba(0.0, 1.0, 0.0, 1.0),
+            );
+            assert_eq!(cr.status(), Ok(()));
+        }
+
+        surface.flush();
+        let data = surface.data().unwrap();
+        // Subsequent green rect must still render.
+        let idx = (12 * 16 + 4) * 4;
+        assert_eq!(data[idx + 3], 255);
+        assert_eq!(data[idx + 1], 255);
+    }
+
+    #[test]
+    fn closed_subpath_continuation_draws_extension_from_start() {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 40, 20).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            let mut dc = CairoDrawContext {
+                area: None,
+                cr: &cr,
+                scheme: ColorScheme::Light,
+                is_singular: false,
+                singular_stack: Vec::new(),
+            };
+            let mut path = Path::new();
+            path.rect(Rect::new(5.0, 5.0, 10.0, 10.0))
+                .line_to(Point::new(30.0, 5.0));
+            dc.stroke_path(
+                &path,
+                Color::rgba(1.0, 0.0, 0.0, 1.0),
+                &StrokeStyle::new(2.0),
+            );
+            assert_eq!(cr.status(), Ok(()));
+        }
+
+        surface.flush();
+        let data = surface.data().unwrap();
+        // Extension passes through (25, 5).
+        let idx = (5 * 40 + 25) * 4;
+        assert_eq!(data[idx + 3], 255);
+        assert_eq!(data[idx + 2], 255); // Red in BGRA
     }
 }
