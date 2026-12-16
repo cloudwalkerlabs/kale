@@ -1,8 +1,11 @@
 use crate::android::JavaObject;
+use crate::android::java;
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView, ScrollDirection};
 use jni::objects::JValue;
 use reactive_core::{Component, SetupContext};
+
+const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
 
 #[derive(Clone)]
 pub struct Viewport(JavaObject);
@@ -18,18 +21,24 @@ impl widgets::ScrollView for ScrollView {
             move |ctx| {
                 const MATCH_PARENT: i32 = -1;
                 const WRAP_CONTENT: i32 = -2;
-                let (class, width, height) = match direction {
+                let (view, width, height) = match direction {
                     ScrollDirection::Vertical => {
-                        ("android/widget/ScrollView", MATCH_PARENT, WRAP_CONTENT)
+                        let activity = super::activity(ctx);
+                        let view = java::call_static_object(
+                            DIALOGS_CLASS,
+                            "createVerticalScrollView",
+                            "(Landroid/content/Context;)Landroid/view/View;",
+                            &[JValue::Object(activity.as_obj())],
+                        )
+                        .expect("createVerticalScrollView returned null");
+                        (view, MATCH_PARENT, WRAP_CONTENT)
                     }
-                    ScrollDirection::Horizontal => (
-                        "android/widget/HorizontalScrollView",
-                        WRAP_CONTENT,
-                        MATCH_PARENT,
-                    ),
+                    ScrollDirection::Horizontal => {
+                        let view = super::new_view(ctx, "android/widget/HorizontalScrollView");
+                        view.call_void("setFillViewport", "(Z)V", &[JValue::Bool(1)]);
+                        (view, WRAP_CONTENT, MATCH_PARENT)
+                    }
                 };
-                let view = super::new_view(ctx, class);
-                view.call_void("setFillViewport", "(Z)V", &[JValue::Bool(1)]);
                 host_content::<super::platform::Android, C>(ctx, content, |child| {
                     let params = JavaObject::construct(
                         "android/widget/FrameLayout$LayoutParams",

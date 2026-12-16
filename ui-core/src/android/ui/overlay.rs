@@ -178,6 +178,10 @@ struct AndroidSheetHandle {
 impl SheetPlatform for super::platform::Android {
     fn mount_sheet(ctx: &mut SetupContext, sheet: Sheet<Self>) {
         let activity = super::activity(ctx);
+        let options = sheet.options();
+        let peek_height_dp = options.peek_height.unwrap_or(-1.0);
+        let start_expanded = options.should_start_expanded();
+        let draggable = options.draggable;
         bind_sheet(
             ctx,
             sheet,
@@ -192,10 +196,13 @@ impl SheetPlatform for super::platform::Android {
                 let dialog = java::call_static_object(
                     CLASS,
                     "showSheet",
-                    "(Landroid/app/Activity;Landroid/view/View;Lio/cloudwalkerlabs/reactive/NativeCallback;)Landroid/app/Dialog;",
+                    "(Landroid/app/Activity;Landroid/view/View;FZZLio/cloudwalkerlabs/reactive/NativeCallback;)Landroid/app/Dialog;",
                     &[
                         JValue::Object(activity.as_obj()),
                         JValue::Object(view.as_obj()),
+                        JValue::Float(peek_height_dp),
+                        JValue::Bool(u8::from(start_expanded)),
+                        JValue::Bool(u8::from(draggable)),
                         JValue::Object(on_dismiss.as_obj()),
                     ],
                 )

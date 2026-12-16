@@ -487,7 +487,8 @@ fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
     };
     let window = window.clone();
     let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
-        if let Some(view) = window.contentView() {
+        let target_window = window.attachedSheet().unwrap_or_else(|| window.clone());
+        if let Some(view) = target_window.contentView() {
             let bounds = view.bounds();
             if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(bounds) {
                 view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);

@@ -117,7 +117,7 @@ pub use secure_input::SecureInput;
     feature = "test-utils"
 ))]
 pub(crate) use sheet::bind_sheet;
-pub use sheet::{Sheet, SheetPlatform};
+pub use sheet::{Sheet, SheetOptions, SheetPlatform};
 pub use slider::Slider;
 pub use stack::*;
 pub use surface::SurfaceStyle;

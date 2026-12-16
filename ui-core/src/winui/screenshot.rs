@@ -104,10 +104,12 @@ fn start_capture(window: XamlWindow, root: UIElement, path: PathBuf) -> windows_
     let rtb_raw = find_render_target_bitmap_iface(&obj)?;
     let rtb_addr = rtb_raw as usize;
 
+    let target = super::overlay::active_sheet_element().unwrap_or(root);
+
     let render_op: IAsyncAction = unsafe {
         let vtbl = &*(*(rtb_raw as *const *const IRenderTargetBitmapVtbl));
         let mut op_raw: *mut c_void = std::ptr::null_mut();
-        (vtbl.render_async)(rtb_raw, root.as_raw(), &mut op_raw).ok()?;
+        (vtbl.render_async)(rtb_raw, target.as_raw(), &mut op_raw).ok()?;
         IAsyncAction::from_abi(op_raw)?
     };
 
