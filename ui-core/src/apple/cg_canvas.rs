@@ -47,12 +47,13 @@ where
             },
         );
         CGContext::set_miter_limit(Some(self.ctx), stroke.miter_limit as CGFloat);
-        if stroke.dash.is_empty() {
+        let dash = stroke.normalized_dash();
+        if dash.is_empty() {
             unsafe {
                 CGContext::set_line_dash(Some(self.ctx), 0.0, std::ptr::null(), 0);
             }
         } else {
-            let lengths: Vec<CGFloat> = stroke.dash.iter().map(|&v| v as CGFloat).collect();
+            let lengths: Vec<CGFloat> = dash.iter().map(|&v| v as CGFloat).collect();
             unsafe {
                 CGContext::set_line_dash(
                     Some(self.ctx),

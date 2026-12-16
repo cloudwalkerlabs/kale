@@ -13,14 +13,22 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
 struct CairoDrawContext<'a> {
-    area: &'a gtk4::DrawingArea,
+    area: Option<&'a gtk4::DrawingArea>,
     cr: &'a cairo::Context,
     scheme: ColorScheme,
+    is_singular: bool,
+    singular_stack: Vec<bool>,
 }
 
 impl<'a> CairoDrawContext<'a> {
     fn new(area: &'a gtk4::DrawingArea, cr: &'a cairo::Context, scheme: ColorScheme) -> Self {
-        Self { area, cr, scheme }
+        Self {
+            area: Some(area),
+            cr,
+            scheme,
+            is_singular: false,
+            singular_stack: Vec::new(),
+        }
     }
 
     #[allow(deprecated)]
@@ -45,19 +53,16 @@ impl<'a> CairoDrawContext<'a> {
             },
             Color::Accent | Color::Selection => self
                 .area
-                .style_context()
-                .lookup_color("theme_selected_bg_color")
+                .and_then(|area| area.style_context().lookup_color("theme_selected_bg_color"))
                 .unwrap_or_else(|| gdk::RGBA::new(0.21, 0.52, 0.89, 1.0)),
             Color::OnAccent | Color::OnSelection => self
                 .area
-                .style_context()
-                .lookup_color("theme_selected_fg_color")
+                .and_then(|area| area.style_context().lookup_color("theme_selected_fg_color"))
                 .unwrap_or(gdk::RGBA::WHITE),
             Color::InverseSurface => {
                 let mut fg = self
                     .area
-                    .style_context()
-                    .lookup_color("theme_fg_color")
+                    .and_then(|area| area.style_context().lookup_color("theme_fg_color"))
                     .unwrap_or_else(|| self.resolve_rgba(Color::Label));
                 fg.set_alpha(1.0);
                 fg
@@ -94,10 +99,11 @@ impl<'a> CairoDrawContext<'a> {
             LineJoin::Bevel => cairo::LineJoin::Bevel,
         });
         self.cr.set_miter_limit(stroke.miter_limit as f64);
-        if stroke.dash.is_empty() {
+        let dash = stroke.normalized_dash();
+        if dash.is_empty() {
             self.cr.set_dash(&[], 0.0);
         } else {
-            let dashes: Vec<f64> = stroke.dash.iter().map(|&v| v as f64).collect();
+            let dashes: Vec<f64> = dash.iter().map(|&v| v as f64).collect();
             self.cr.set_dash(&dashes, stroke.dash_offset as f64);
         }
     }
@@ -173,26 +179,60 @@ impl<'a> CairoDrawContext<'a> {
 
 impl DrawContext for CairoDrawContext<'_> {
     fn save(&mut self) {
+        self.singular_stack.push(self.is_singular);
         let _ = self.cr.save();
     }
 
     fn restore(&mut self) {
+        if let Some(was_singular) = self.singular_stack.pop() {
+            self.is_singular = was_singular;
+        }
         let _ = self.cr.restore();
     }
 
     fn translate(&mut self, dx: f32, dy: f32) {
+        if self.is_singular {
+            return;
+        }
+        if !dx.is_finite() || !dy.is_finite() {
+            self.is_singular = true;
+            return;
+        }
         self.cr.translate(dx as f64, dy as f64);
     }
 
     fn scale(&mut self, sx: f32, sy: f32) {
+        if self.is_singular {
+            return;
+        }
+        if sx == 0.0 || sy == 0.0 || !sx.is_finite() || !sy.is_finite() {
+            self.is_singular = true;
+            return;
+        }
+        let mut next = self.cr.matrix();
+        next.scale(sx as f64, sy as f64);
+        if next.try_invert().is_err() {
+            self.is_singular = true;
+            return;
+        }
         self.cr.scale(sx as f64, sy as f64);
     }
 
     fn rotate(&mut self, radians: f32) {
+        if self.is_singular {
+            return;
+        }
+        if !radians.is_finite() {
+            self.is_singular = true;
+            return;
+        }
         self.cr.rotate(radians as f64);
     }
 
     fn clip_rect(&mut self, rect: Rect) {
+        if self.is_singular {
+            return;
+        }
         self.cr.new_path();
         self.cr.rectangle(
             rect.x as f64,
@@ -204,11 +244,17 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn clip_path(&mut self, path: &Path) {
+        if self.is_singular {
+            return;
+        }
         self.append_path(path);
         self.cr.clip();
     }
 
     fn draw_line(&mut self, from: Point, to: Point, color: Color, stroke: &StrokeStyle) {
+        if self.is_singular {
+            return;
+        }
         let _ = self.cr.save();
         self.apply_stroke(color, stroke);
         self.cr.new_path();
@@ -219,6 +265,9 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn fill_rect(&mut self, rect: Rect, color: Color) {
+        if self.is_singular {
+            return;
+        }
         self.set_color(color);
         self.cr.new_path();
         self.cr.rectangle(
@@ -231,6 +280,9 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn stroke_rect(&mut self, rect: Rect, color: Color, stroke: &StrokeStyle) {
+        if self.is_singular {
+            return;
+        }
         let _ = self.cr.save();
         self.apply_stroke(color, stroke);
         self.cr.new_path();
@@ -245,6 +297,9 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn fill_rounded_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        if self.is_singular {
+            return;
+        }
         self.set_color(color);
         self.cr.new_path();
         self.append_rounded_rect(rect, radius);
@@ -252,6 +307,9 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn stroke_rounded_rect(&mut self, rect: Rect, radius: f32, color: Color, stroke: &StrokeStyle) {
+        if self.is_singular {
+            return;
+        }
         let _ = self.cr.save();
         self.apply_stroke(color, stroke);
         self.cr.new_path();
@@ -261,7 +319,7 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn fill_oval(&mut self, rect: Rect, color: Color) {
-        if rect.width <= 0.0 || rect.height <= 0.0 {
+        if self.is_singular || rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
         let _ = self.cr.save();
@@ -279,7 +337,7 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn stroke_oval(&mut self, rect: Rect, color: Color, stroke: &StrokeStyle) {
-        if rect.width <= 0.0 || rect.height <= 0.0 {
+        if self.is_singular || rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
         let _ = self.cr.save();
@@ -300,12 +358,18 @@ impl DrawContext for CairoDrawContext<'_> {
     }
 
     fn fill_path(&mut self, path: &Path, color: Color) {
+        if self.is_singular {
+            return;
+        }
         self.set_color(color);
         self.append_path(path);
         let _ = self.cr.fill();
     }
 
     fn stroke_path(&mut self, path: &Path, color: Color, stroke: &StrokeStyle) {
+        if self.is_singular {
+            return;
+        }
         let _ = self.cr.save();
         self.apply_stroke(color, stroke);
         self.append_path(path);
@@ -365,5 +429,49 @@ impl widgets::Canvas for Canvas {
                 });
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_scale_inside_save_restore_does_not_poison_subsequent_draws() {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 16, 16).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            let mut dc = CairoDrawContext {
+                area: None,
+                cr: &cr,
+                scheme: ColorScheme::Light,
+                is_singular: false,
+                singular_stack: Vec::new(),
+            };
+            dc.save();
+            dc.scale(0.0, 1.0);
+            dc.fill_rect(
+                Rect::new(0.0, 0.0, 16.0, 16.0),
+                Color::rgba(1.0, 0.0, 0.0, 1.0),
+            );
+            dc.restore();
+
+            // Subsequent draw after restore must succeed and paint pixels.
+            dc.fill_rect(
+                Rect::new(4.0, 4.0, 8.0, 8.0),
+                Color::rgba(0.0, 1.0, 0.0, 1.0),
+            );
+            assert_eq!(cr.status(), Ok(()));
+        }
+
+        surface.flush();
+        let data = surface.data().unwrap();
+        // Pixel (0, 0) was only touched under scale(0, 1) -> must remain transparent.
+        assert_eq!(&data[0..4], &[0, 0, 0, 0]);
+        // Pixel (6, 6) was painted opaque green after restore (BGRA premultiplied).
+        let idx = (6 * 16 + 6) * 4;
+        assert_eq!(data[idx + 3], 255);
+        assert_eq!(data[idx + 1], 255);
+        assert_eq!(data[idx + 2], 0);
     }
 }

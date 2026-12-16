@@ -5,6 +5,7 @@
 
 use crate::widgets::{Color, WithModifier};
 use reactive_core::Component;
+use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 
 /// A 2D point in logical pixels, with `(0.0, 0.0)` at the canvas's top-left corner.
@@ -154,9 +155,29 @@ impl StrokeStyle {
     }
 
     pub fn dash(mut self, pattern: impl Into<Vec<f32>>, offset: f32) -> Self {
-        self.dash = pattern.into();
+        let mut pattern = pattern.into();
+        if pattern.len() % 2 == 1 {
+            pattern.extend_from_within(..);
+        }
+        self.dash = pattern;
         self.dash_offset = offset;
         self
+    }
+
+    /// Returns the dash pattern normalized to an even number of intervals.
+    ///
+    /// Odd-length patterns (such as `[4.0]` or `[4.0, 2.0, 1.0]`) are repeated
+    /// once so every backend (including Android's `DashPathEffect`, which
+    /// requires an even count of at least two) renders the same dash cycle.
+    pub fn normalized_dash(&self) -> Cow<'_, [f32]> {
+        if self.dash.len() % 2 == 1 {
+            let mut doubled = Vec::with_capacity(self.dash.len() * 2);
+            doubled.extend_from_slice(&self.dash);
+            doubled.extend_from_slice(&self.dash);
+            Cow::Owned(doubled)
+        } else {
+            Cow::Borrowed(&self.dash)
+        }
     }
 }
 
@@ -536,5 +557,32 @@ mod tests {
                 DrawCommand::Restore,
             ]
         );
+    }
+
+    #[test]
+    fn stroke_style_normalizes_odd_length_dash_patterns() {
+        let single = StrokeStyle::new(2.0).dash([4.0], 1.0);
+        assert_eq!(single.dash, vec![4.0, 4.0]);
+        assert_eq!(single.normalized_dash().as_ref(), &[4.0, 4.0]);
+
+        let triple = StrokeStyle::new(2.0).dash([4.0, 2.0, 1.0], 0.5);
+        assert_eq!(triple.dash, vec![4.0, 2.0, 1.0, 4.0, 2.0, 1.0]);
+        assert_eq!(
+            triple.normalized_dash().as_ref(),
+            &[4.0, 2.0, 1.0, 4.0, 2.0, 1.0]
+        );
+
+        let even = StrokeStyle::new(2.0).dash([6.0, 3.0], 0.0);
+        assert_eq!(even.dash, vec![6.0, 3.0]);
+        assert_eq!(even.normalized_dash().as_ref(), &[6.0, 3.0]);
+
+        let direct = StrokeStyle {
+            dash: vec![5.0],
+            ..StrokeStyle::default()
+        };
+        assert_eq!(direct.normalized_dash().as_ref(), &[5.0, 5.0]);
+
+        let empty = StrokeStyle::new(2.0).dash([], 0.0);
+        assert!(empty.normalized_dash().is_empty());
     }
 }

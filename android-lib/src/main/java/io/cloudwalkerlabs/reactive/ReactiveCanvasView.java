@@ -225,8 +225,15 @@ public final class ReactiveCanvasView extends View {
         paint.setStrokeJoin(
                 join == 1 ? Paint.Join.ROUND : (join == 2 ? Paint.Join.BEVEL : Paint.Join.MITER));
         if (dashLen >= 2) {
-            float[] intervals = new float[dashLen];
-            System.arraycopy(floats, fi, intervals, 0, dashLen);
+            float[] intervals;
+            if ((dashLen & 1) == 1) {
+                intervals = new float[dashLen * 2];
+                System.arraycopy(floats, fi, intervals, 0, dashLen);
+                System.arraycopy(floats, fi, intervals, dashLen, dashLen);
+            } else {
+                intervals = new float[dashLen];
+                System.arraycopy(floats, fi, intervals, 0, dashLen);
+            }
             fi += dashLen;
             float phase = floats[fi++];
             paint.setPathEffect(new DashPathEffect(intervals, phase));

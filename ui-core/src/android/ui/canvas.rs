@@ -77,17 +77,17 @@ impl<'a> EncodedCanvas<'a> {
             LineJoin::Round => 1,
             LineJoin::Bevel => 2,
         });
-        self.ints.push(stroke.dash.len() as i32);
+        let dash = stroke.normalized_dash();
+        self.ints.push(dash.len() as i32);
     }
 
     fn push_stroke_floats(&mut self, stroke: &StrokeStyle) {
+        let dash = stroke.normalized_dash();
         self.floats.push(stroke.width);
         self.floats.push(stroke.miter_limit);
-        if stroke.dash.len() >= 2 {
-            self.floats.extend_from_slice(&stroke.dash);
+        if !dash.is_empty() {
+            self.floats.extend_from_slice(&dash);
             self.floats.push(stroke.dash_offset);
-        } else {
-            self.floats.extend_from_slice(&stroke.dash);
         }
     }
 
