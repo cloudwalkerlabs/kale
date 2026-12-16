@@ -237,10 +237,19 @@ before adding new structural hosts.
 
 **Wave 5 — Next mail-workflow probes (prototype in demo before standardizing)**
 
-- [ ] Prototype native search chrome and desktop shortcuts, keyed multi-selection
-  and undo/status banners, compose/IME/draft recovery, isolated HTML reader and
-  OS attachment handling, OS secret storage and offline recovery, and background
-  sync + notification deep-linking.
+- [x] **Search chrome and desktop shortcuts.** Added window-scoped keyboard
+  shortcuts (`Key`, `KeyModifiers`, `KeyShortcut`, `ShortcutRegistry`,
+  `register_shortcut`, and `TestHarness::press_shortcut`) across AppKit, GTK 4,
+  WinUI 3, UIKit, Android, and `MockPlatform` (LIFO scoping, automatic cleanup,
+  and text-input focus guarding), and prototyped JMAP Mail search chrome
+  (compact `NavigationStack` Search action + expandable bar with `FocusHandle`,
+  `ReturnKey::Search`, Clear/Cancel, and filter chips; wide `⌘K`/`Ctrl+K` hint
+  badge; `Primary+K`/`Primary+F`/`/`/`Escape`/`Primary+R` shortcuts; query,
+  filter, and scroll retention across reader Back navigation).
+- [ ] Prototype keyed multi-selection and undo/status banners,
+  compose/IME/draft recovery, isolated HTML reader and OS attachment handling,
+  OS secret storage and offline recovery, and background sync + notification
+  deep-linking.
 
 ## Phase 5: Distribution
 
