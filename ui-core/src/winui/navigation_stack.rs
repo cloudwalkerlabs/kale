@@ -130,23 +130,32 @@ impl NavBarCache {
             || (a.is_finite() && b.is_finite() && (a - b).abs() <= 0.5)
     }
 
-    /// Chooses the effective bar width to plan against during `MeasureOverride`.
-    /// When a prior `ArrangeOverride` saw a different width under the same
-    /// measure constraint, keeps planning at that arranged width so the
-    /// follow-up measure converges with zero visibility oscillation.
-    fn resolve_measure_width(&mut self, available_width: f32) -> f32 {
+    /// Returns `(desired_width, plan_width)` for `MeasureOverride`.
+    ///
+    /// - `desired_width` is ALWAYS derived from the current measure constraint
+    ///   and cached intrinsic metrics so a temporary narrow `ArrangeOverride`
+    ///   never pins the toolbar's parent-facing `DesiredSize` narrow.
+    /// - `plan_width` uses the remembered arranged width while the measure
+    ///   constraint is unchanged so child visibility and child measurements
+    ///   converge without oscillating across repeated mismatched passes.
+    fn resolve_measure_widths(&mut self, available_width: f32) -> (f32, f32) {
         self.last_measure_avail_w = Some(available_width);
-        if let Some((orig_avail, arranged_w)) = self.reconcile_override {
-            if Self::same_constraint(available_width, orig_avail) {
-                return arranged_w;
-            }
-            self.reconcile_override = None;
-        }
-        if available_width.is_finite() {
+        let desired_w = if available_width.is_finite() {
             available_width.max(0.0)
         } else {
             self.preferred_width()
-        }
+        };
+        let plan_w = if let Some((orig_avail, arranged_w)) = self.reconcile_override {
+            if Self::same_constraint(available_width, orig_avail) {
+                arranged_w
+            } else {
+                self.reconcile_override = None;
+                desired_w
+            }
+        } else {
+            desired_w
+        };
+        (desired_w, plan_w)
     }
 
     /// Records the final arranged width and returns `true` when native
@@ -765,21 +774,16 @@ impl PanelLayout for NavBarPanel {
         };
         self.refresh_dirty_metrics(bar_h);
 
-        let (bar_w, placed) = {
+        let (desired_w, placed) = {
             let mut cache = self.cache.borrow_mut();
-            let bar_w = cache.resolve_measure_width(available.Width);
-            let placed = cache.plan(bar_w, self.rtl.get());
-            (bar_w, placed)
+            let (desired_w, plan_w) = cache.resolve_measure_widths(available.Width);
+            let placed = cache.plan(plan_w, self.rtl.get());
+            (desired_w, placed)
         };
 
         self.commit_visibility_and_measure_visible(&placed, bar_h);
         self.update_overflow_actions(&placed);
 
-        let desired_w = if available.Width.is_finite() {
-            bar_w.min(available.Width.max(0.0))
-        } else {
-            bar_w
-        };
         WinSize {
             Width: desired_w,
             Height: bar_h,
@@ -1226,9 +1230,10 @@ mod tests {
         };
 
         // Pass 1: Measure at finite 600 DIP, then arrange at finite 240 DIP.
-        let measure_w1 = cache.resolve_measure_width(600.0);
-        assert_eq!(measure_w1, 600.0);
-        let wide_plan = cache.plan(measure_w1, false);
+        let (desired_w1, plan_w1) = cache.resolve_measure_widths(600.0);
+        assert_eq!(desired_w1, 600.0);
+        assert_eq!(plan_w1, 600.0);
+        let wide_plan = cache.plan(plan_w1, false);
         assert!(wide_plan.overflow.is_none());
         assert!(wide_plan.overflow_trailing.is_empty());
         assert!(commit_all(&mut cache, &wide_plan) > 0);
@@ -1250,11 +1255,13 @@ mod tests {
         assert_eq!(cache.vis_overflow, Some(true));
 
         // Repeated passes with BOTH finite widths held constant (measure=600, arrange=240)
-        // must converge immediately with zero visibility toggles and zero further syncs.
+        // must converge immediately with zero visibility toggles and zero further syncs,
+        // while keeping the parent-facing desired width at 600 DIP.
         for _ in 0..4 {
-            let mw = cache.resolve_measure_width(600.0);
-            assert_eq!(mw, 240.0);
-            let mp = cache.plan(mw, false);
+            let (dw, pw) = cache.resolve_measure_widths(600.0);
+            assert_eq!(dw, 600.0);
+            assert_eq!(pw, 240.0);
+            let mp = cache.plan(pw, false);
             assert_eq!(commit_all(&mut cache, &mp), 0);
             assert_eq!(cache.vis_overflow, Some(true));
 
@@ -1264,9 +1271,10 @@ mod tests {
 
         // Reverse mismatch with both finite widths held constant (measure=240, arrange=600):
         // converges after one post-arrange sync with zero oscillation on subsequent passes.
-        let mw_narrow = cache.resolve_measure_width(240.0);
-        assert_eq!(mw_narrow, 240.0);
-        let mp_narrow = cache.plan(mw_narrow, false);
+        let (dw_narrow, pw_narrow) = cache.resolve_measure_widths(240.0);
+        assert_eq!(dw_narrow, 240.0);
+        assert_eq!(pw_narrow, 240.0);
+        let mp_narrow = cache.plan(pw_narrow, false);
         assert_eq!(commit_all(&mut cache, &mp_narrow), 0);
 
         let restored_plan = cache.plan(600.0, false);
@@ -1278,14 +1286,115 @@ mod tests {
         assert!(cache.vis_trailing.iter().all(|v| *v == Some(true)));
 
         for _ in 0..4 {
-            let mw = cache.resolve_measure_width(240.0);
-            assert_eq!(mw, 600.0);
-            let mp = cache.plan(mw, false);
+            let (dw, pw) = cache.resolve_measure_widths(240.0);
+            assert_eq!(dw, 240.0);
+            assert_eq!(pw, 600.0);
+            let mp = cache.plan(pw, false);
             assert_eq!(commit_all(&mut cache, &mp), 0);
             assert_eq!(cache.vis_overflow, Some(false));
 
             let ap = cache.plan(600.0, false);
             assert!(!cache.record_arrange(600.0, &ap));
+        }
+    }
+
+    #[test]
+    fn unconstrained_measure_keeps_intrinsic_desired_width_after_temporary_narrow_arrange() {
+        let mut cache = NavBarCache::new(false, 1, 2);
+        cache.leading_sz[0] = WinSize {
+            Width: 48.0,
+            Height: 36.0,
+        };
+        cache.trailing_sz[0] = WinSize {
+            Width: 48.0,
+            Height: 36.0,
+        };
+        cache.trailing_sz[1] = WinSize {
+            Width: 48.0,
+            Height: 36.0,
+        };
+        cache.overflow_sz = WinSize {
+            Width: 36.0,
+            Height: 36.0,
+        };
+        cache.title_sz = WinSize {
+            Width: 96.0,
+            Height: 24.0,
+        };
+
+        let commit_all = |cache: &mut NavBarCache, plan: &crate::widgets::NavBarLayoutResult| {
+            let mut toggles = 0usize;
+            for (slot, span) in cache.vis_leading.iter_mut().zip(&plan.leading) {
+                if NavBarCache::diff_visibility(slot, span.is_some()).is_some() {
+                    toggles += 1;
+                }
+            }
+            for (slot, span) in cache.vis_trailing.iter_mut().zip(&plan.trailing) {
+                if NavBarCache::diff_visibility(slot, span.is_some()).is_some() {
+                    toggles += 1;
+                }
+            }
+            if NavBarCache::diff_visibility(&mut cache.vis_overflow, plan.overflow.is_some())
+                .is_some()
+            {
+                toggles += 1;
+            }
+            if NavBarCache::diff_visibility(&mut cache.vis_title, plan.title.width > 0.5).is_some()
+            {
+                toggles += 1;
+            }
+            toggles
+        };
+
+        // 1. Initial unconstrained measure reports full intrinsic preferred width.
+        let initial_pref = cache.preferred_width();
+        let (dw1, pw1) = cache.resolve_measure_widths(f32::INFINITY);
+        assert_eq!(dw1, initial_pref);
+        assert_eq!(pw1, initial_pref);
+        commit_all(&mut cache, &cache.plan(pw1, false));
+        assert_eq!(cache.vis_overflow, Some(false));
+
+        // 2. Temporary narrow arrange at 140 DIP triggers overflow and schedules sync.
+        let narrow_plan = cache.plan(140.0, false);
+        assert!(narrow_plan.overflow.is_some());
+        assert!(cache.record_arrange(140.0, &narrow_plan));
+        commit_all(
+            &mut cache,
+            &cache.plan(cache.pending_reconcile_width().unwrap(), false),
+        );
+        assert_eq!(cache.vis_overflow, Some(true));
+
+        // 3. An action label grows (+80 DIP) while the measure constraint stays unconstrained.
+        //    Parent-facing desired width MUST rise to the new intrinsic preferred width
+        //    (not stay pinned to 140 DIP), while child planning still matches 140 DIP until
+        //    the parent actually allocates the larger width.
+        cache.trailing_sz[0].Width += 80.0;
+        let grown_pref = cache.preferred_width();
+        assert!((grown_pref - (initial_pref + 80.0)).abs() < 0.01);
+
+        let (dw2, pw2) = cache.resolve_measure_widths(f32::INFINITY);
+        assert_eq!(dw2, grown_pref);
+        assert_eq!(pw2, 140.0);
+        commit_all(&mut cache, &cache.plan(pw2, false));
+
+        // 4. Parent releases the temporary width limit and arranges at the reported desired width.
+        let released_plan = cache.plan(dw2, false);
+        assert!(released_plan.overflow.is_none());
+        assert!(cache.record_arrange(dw2, &released_plan));
+        commit_all(
+            &mut cache,
+            &cache.plan(cache.pending_reconcile_width().unwrap(), false),
+        );
+        assert_eq!(cache.vis_overflow, Some(false));
+        assert!(cache.vis_trailing.iter().all(|v| *v == Some(true)));
+
+        // 5. Subsequent unconstrained passes stay converged at the full grown width.
+        for _ in 0..3 {
+            let (dw, pw) = cache.resolve_measure_widths(f32::INFINITY);
+            assert_eq!(dw, grown_pref);
+            assert_eq!(pw, grown_pref);
+            assert_eq!(commit_all(&mut cache, &cache.plan(pw, false)), 0);
+            assert!(!cache.record_arrange(grown_pref, &cache.plan(grown_pref, false)));
         }
     }
 }
