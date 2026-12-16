@@ -27,10 +27,15 @@ const MIN_SCRIM_WIDTH: f64 = 56.0;
 const ACCESSIBILITY_VIEW_RAW: i32 = 0;
 
 /// Calls `IAutomationPropertiesStatics::GetAccessibilityView` via its COM
-/// vtable slot (not generated as a Rust wrapper in `naui-winui3 0.20.1`).
+/// vtable slot right after `AccessibilityViewProperty` (the slot is private in
+/// `naui-winui3 0.20.1`).
 fn get_accessibility_view(dep: &DependencyObject) -> windows_core::Result<i32> {
     let statics = windows_core::factory::<AutomationProperties, IAutomationPropertiesStatics>()?;
-    let raw_fn: usize = Interface::vtable(&statics).GetAccessibilityView;
+    let vtable = Interface::vtable(&statics);
+    let raw_fn: usize = unsafe {
+        let base = (&vtable.AccessibilityViewProperty as *const _) as *const usize;
+        *base.add(1)
+    };
     let func: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut i32) -> HRESULT =
         unsafe { std::mem::transmute(raw_fn) };
     let mut out = 0i32;
@@ -39,10 +44,15 @@ fn get_accessibility_view(dep: &DependencyObject) -> windows_core::Result<i32> {
 }
 
 /// Calls `IAutomationPropertiesStatics::SetAccessibilityView` via its COM
-/// vtable slot (`0 = Raw`, `1 = Control`, `2 = Content`).
+/// vtable slot right after `GetAccessibilityView` (`0 = Raw`, `1 = Control`,
+/// `2 = Content`).
 fn set_accessibility_view(dep: &DependencyObject, view: i32) -> windows_core::Result<()> {
     let statics = windows_core::factory::<AutomationProperties, IAutomationPropertiesStatics>()?;
-    let raw_fn: usize = Interface::vtable(&statics).SetAccessibilityView;
+    let vtable = Interface::vtable(&statics);
+    let raw_fn: usize = unsafe {
+        let base = (&vtable.AccessibilityViewProperty as *const _) as *const usize;
+        *base.add(2)
+    };
     let func: unsafe extern "system" fn(*mut c_void, *mut c_void, i32) -> HRESULT =
         unsafe { std::mem::transmute(raw_fn) };
     unsafe { func(statics.as_raw(), dep.as_raw(), view) }.ok()
