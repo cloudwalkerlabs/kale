@@ -27,7 +27,7 @@ impl widgets::ScrollView for ScrollView {
                         let view = java::call_static_object(
                             DIALOGS_CLASS,
                             "createVerticalScrollView",
-                            "(Landroid/content/Context;)Landroidx/core/widget/NestedScrollView;",
+                            "(Landroid/content/Context;)Landroid/view/View;",
                             &[JValue::Object(activity.as_obj())],
                         )
                         .expect("createVerticalScrollView returned null");

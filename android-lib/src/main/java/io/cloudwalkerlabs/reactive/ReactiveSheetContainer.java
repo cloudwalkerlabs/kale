@@ -45,21 +45,27 @@ final class ReactiveSheetContainer extends FrameLayout {
             int top = bars.top;
             int totalBottom = Math.max(bars.bottom, ime.bottom);
             // Material 3's BottomSheetBehavior already applies left/right system-bar
-            // margins and bottom system-window padding on the outer sheet container.
-            // In that host, only pad for the extra IME height above the nav bar so
-            // system-bar insets are not reserved twice.
+            // margins and bottom system-window padding on the outer sheet container
+            // (and on pre-API 30 with adjustResize, that outer padding can already
+            // include the IME height). Subtract the outer host's applied bottom
+            // padding so neither system-bar nor IME insets are reserved twice.
             int left = applySystemBarPadding ? bars.left : 0;
             int right = applySystemBarPadding ? bars.right : 0;
+            int outerBottom = 0;
+            if (!applySystemBarPadding && getParent() instanceof View parent) {
+                outerBottom = parent.getPaddingBottom();
+            }
             int bottom = applySystemBarPadding
                     ? totalBottom
-                    : Math.max(0, ime.bottom - bars.bottom);
+                    : Math.max(0, totalBottom - Math.max(bars.bottom, outerBottom));
+            int reservedBottom = Math.max(totalBottom, outerBottom);
             if (top != insetTop
-                    || totalBottom != viewportBottomInset
+                    || reservedBottom != viewportBottomInset
                     || left != padLeft
                     || bottom != padBottom
                     || right != padRight) {
                 insetTop = top;
-                viewportBottomInset = totalBottom;
+                viewportBottomInset = reservedBottom;
                 padLeft = left;
                 padBottom = bottom;
                 padRight = right;

@@ -110,7 +110,7 @@ public final class ReactiveDialogs {
      * {@code NestedScrollView(Context)} and {@code setFillViewport(boolean)}
      * in minified builds without requiring JNI reflection on AndroidX classes.
      */
-    public static NestedScrollView createVerticalScrollView(Context context) {
+    public static View createVerticalScrollView(Context context) {
         NestedScrollView view = new NestedScrollView(context);
         view.setFillViewport(true);
         return view;

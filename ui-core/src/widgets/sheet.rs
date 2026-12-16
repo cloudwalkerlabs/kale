@@ -20,10 +20,13 @@ pub struct SheetOptions {
     /// Whether the sheet opens in the expanded state.
     ///
     /// Defaults to `true` when `peek_height` is `None`, and `false` when
-    /// `peek_height` is `Some(_)`.
+    /// `peek_height` is `Some(_)`. Ignored when `draggable` is `false` — a
+    /// non-draggable sheet always opens expanded so content below the peek
+    /// height stays reachable.
     pub start_expanded: Option<bool>,
     /// Whether the user can drag the sheet to expand or dismiss it.
-    /// Defaults to `true`.
+    /// Defaults to `true`. When `false`, the sheet always opens expanded
+    /// (overriding `start_expanded(false)`).
     pub draggable: bool,
 }
 
@@ -84,12 +87,20 @@ impl<P> Sheet<P> {
 
     /// Controls whether the sheet opens expanded (`true`) or collapsed at its
     /// peek height (`false`).
+    ///
+    /// When [`draggable(false)`](Self::draggable) is set, the sheet always
+    /// opens expanded regardless of this setting so content below the peek
+    /// height remains reachable.
     pub fn start_expanded(mut self, expanded: bool) -> Self {
         self.options.start_expanded = Some(expanded);
         self
     }
 
     /// Controls whether the user can drag the sheet to resize or dismiss it.
+    ///
+    /// Setting `draggable(false)` forces the sheet to open expanded (overriding
+    /// [`start_expanded(false)`](Self::start_expanded)) so touch users are not
+    /// trapped in a collapsed peek state.
     pub fn draggable(mut self, draggable: bool) -> Self {
         self.options.draggable = draggable;
         self

@@ -49,8 +49,8 @@ fn settings_trigger(ctx: &mut SetupContext) {
 `Sheet` supports optional presentation modifiers for bottom-sheet hosts (such as Android Material `BottomSheetDialog`):
 
 - `.peek_height(height)` — sets a collapsed peek height in logical pixels and enables the collapsed detent. When omitted, the sheet opens fully expanded to its natural (or viewport-capped) height and skips the collapsed state when dragged.
-- `.start_expanded(bool)` — overrides whether a sheet with a `peek_height` opens expanded (`true`) or collapsed (`false`).
-- `.draggable(bool)` — controls whether the user can drag the sheet to expand or dismiss it (default `true`).
+- `.start_expanded(bool)` — overrides whether a draggable sheet with a `peek_height` opens expanded (`true`) or collapsed (`false`). Ignored when `.draggable(false)` is set.
+- `.draggable(bool)` — controls whether the user can drag the sheet to expand or dismiss it (default `true`). When `false`, the sheet always opens expanded (overriding `.start_expanded(false)`) so content below the peek height stays reachable.
 
 Scrollable sheet bodies (such as a `ScrollView` using flex grow inside a column `Flex`) measure naturally against the available viewport height and scroll when content exceeds the viewport or when the soft keyboard (IME) is open—no hardcoded sheet height is required.
 
