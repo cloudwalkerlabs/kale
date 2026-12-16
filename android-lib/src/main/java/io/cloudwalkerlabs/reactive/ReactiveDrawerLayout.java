@@ -57,6 +57,9 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
         private final TransitionHost host;
         private boolean modalIsolated = false;
         private boolean requestedOpen = false;
+        // Distinguishes an explicit app reopen while a close is in flight from
+        // an already-open drawer being dismissed natively (scrim tap / swipe).
+        private boolean pendingReopen = false;
         private boolean focusCaptured = false;
         private float lastSlideOffset = 0f;
 
@@ -85,12 +88,16 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
                 // close until it settles, so isDrawerOpen() can still be true
                 // while closing. Re-invoke openDrawer() whenever the previous
                 // request was closed or the drawer is not fully settled open.
+                if (!wasRequestedOpen) {
+                    pendingReopen = true;
+                }
                 if (!currentlyOpen || !wasRequestedOpen || lastSlideOffset < 1f) {
                     captureFocusIfNeeded();
                     setIsolated(true);
                     host.openDrawer();
                 }
             } else {
+                pendingReopen = false;
                 host.closeDrawer();
                 if (!currentlyOpen && !host.isDrawerVisible()) {
                     reconcileSettledClosed();
@@ -103,7 +110,10 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
             if (slideOffset > 0f) {
                 captureFocusIfNeeded();
             }
-            if (slideOffset == 0f && !requestedOpen && !host.isDrawerOpen()) {
+            if (slideOffset == 0f
+                    && !pendingReopen
+                    && !requestedOpen
+                    && !host.isDrawerOpen()) {
                 reconcileSettledClosed();
             }
         }
@@ -112,7 +122,8 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
             if (newState == DrawerLayout.STATE_IDLE
                     && !host.isDrawerOpen()
                     && lastSlideOffset == 0f) {
-                if (requestedOpen) {
+                if (pendingReopen) {
+                    pendingReopen = false;
                     captureFocusIfNeeded();
                     setIsolated(true);
                     host.openDrawer();
@@ -124,6 +135,7 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
         void onDrawerOpened() {
             lastSlideOffset = 1f;
+            pendingReopen = false;
             if (!requestedOpen) {
                 // User opened via edge-swipe; sync requested state.
                 requestedOpen = true;
@@ -136,8 +148,9 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
         void onDrawerClosed() {
             lastSlideOffset = 0f;
-            if (requestedOpen) {
-                // A newer open request arrived while the close was finishing.
+            if (pendingReopen) {
+                // An explicit app reopen arrived while a previous close was finishing.
+                pendingReopen = false;
                 captureFocusIfNeeded();
                 setIsolated(true);
                 host.openDrawer();
@@ -148,6 +161,7 @@ public final class ReactiveDrawerLayout extends DrawerLayout {
 
         void release() {
             requestedOpen = false;
+            pendingReopen = false;
             focusCaptured = false;
             setIsolated(false);
         }

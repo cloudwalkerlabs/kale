@@ -20,8 +20,9 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use windows::Foundation::EventHandler;
 use windows::System::VirtualKey;
-use windows_core::{HRESULT, Interface};
+use windows_core::{HRESULT, IInspectable, Interface};
 
 const MIN_SCRIM_WIDTH: f64 = 56.0;
 const ACCESSIBILITY_VIEW_RAW: i32 = 0;
@@ -58,35 +59,42 @@ fn set_accessibility_view(dep: &DependencyObject, view: i32) -> windows_core::Re
     unsafe { func(statics.as_raw(), dep.as_raw(), view) }.ok()
 }
 
-/// Captures previous `AccessibilityView` state for every visual descendant and
-/// sets `AccessibilityView::Raw` so UI Automation Control and Content views
-/// (Narrator, Accessibility Insights) cannot traverse the obscured background.
-fn isolate_uia_subtree(
+type IsolatedUiaMap = HashMap<usize, (DependencyObject, Option<i32>)>;
+
+/// Incrementally captures previous `AccessibilityView` state for any visual
+/// descendant not yet tracked and sets `AccessibilityView::Raw` so UI
+/// Automation Control and Content views (Narrator, Accessibility Insights)
+/// cannot traverse either initial or newly-mounted background nodes while the
+/// drawer is open.
+fn isolate_uia_subtree_incremental(
     root: &DependencyObject,
     prop: &DependencyProperty,
-    saved: &mut Vec<(DependencyObject, Option<i32>)>,
+    unset: Option<&IInspectable>,
+    saved: &mut IsolatedUiaMap,
 ) {
-    let unset = DependencyProperty::UnsetValue().ok();
-    let local = root.ReadLocalValue(prop).ok();
-    let prev = if local.is_some() && local != unset {
-        get_accessibility_view(root).ok()
-    } else {
-        None
-    };
-    if set_accessibility_view(root, ACCESSIBILITY_VIEW_RAW).is_ok() {
-        saved.push((root.clone(), prev));
+    let key = super::com_identity(root);
+    if !saved.contains_key(&key) {
+        let local = root.ReadLocalValue(prop).ok();
+        let prev = if local.is_some() && local.as_ref() != unset {
+            get_accessibility_view(root).ok()
+        } else {
+            None
+        };
+        if set_accessibility_view(root, ACCESSIBILITY_VIEW_RAW).is_ok() {
+            saved.insert(key, (root.clone(), prev));
+        }
     }
     let count = VisualTreeHelper::GetChildrenCount(root).unwrap_or(0);
     for i in 0..count {
         if let Ok(child) = VisualTreeHelper::GetChild(root, i) {
-            isolate_uia_subtree(&child, prop, saved);
+            isolate_uia_subtree_incremental(&child, prop, unset, saved);
         }
     }
 }
 
-fn restore_uia_subtree(saved: &mut Vec<(DependencyObject, Option<i32>)>) {
+fn restore_uia_subtree(saved: &mut IsolatedUiaMap) {
     let prop = AutomationProperties::AccessibilityViewProperty().ok();
-    for (dep, prev) in saved.drain(..) {
+    for (_, (dep, prev)) in saved.drain() {
         match prev {
             Some(view) => {
                 let _ = set_accessibility_view(&dep, view);
@@ -108,7 +116,7 @@ struct DrawerState {
     drawer_view: super::NativeViewHandle,
     scrim: Button,
     preferred_width: f64,
-    isolated_uia: Rc<RefCell<Vec<(DependencyObject, Option<i32>)>>>,
+    isolated_uia: Rc<RefCell<IsolatedUiaMap>>,
 }
 
 thread_local! {
@@ -172,17 +180,14 @@ fn focus_drawer_or_scrim(drawer_view: &super::NativeViewHandle, scrim: &Button) 
     }
 }
 
-fn apply_uia_isolation(
-    content_shell: &ContentControl,
-    isolated_uia: &RefCell<Vec<(DependencyObject, Option<i32>)>>,
-) {
+fn apply_uia_isolation(content_shell: &ContentControl, isolated_uia: &RefCell<IsolatedUiaMap>) {
     let mut saved = isolated_uia.borrow_mut();
-    restore_uia_subtree(&mut saved);
     if let (Ok(dep), Ok(prop)) = (
         content_shell.cast::<DependencyObject>(),
         AutomationProperties::AccessibilityViewProperty(),
     ) {
-        isolate_uia_subtree(&dep, &prop, &mut saved);
+        let unset = DependencyProperty::UnsetValue().ok();
+        isolate_uia_subtree_incremental(&dep, &prop, unset.as_ref(), &mut saved);
     }
 }
 
@@ -283,8 +288,9 @@ impl DrawerPlatform for super::WinUI {
                     });
                 }
 
-                let isolated_uia: Rc<RefCell<Vec<(DependencyObject, Option<i32>)>>> =
-                    Rc::new(RefCell::new(Vec::new()));
+                let isolated_uia: Rc<RefCell<IsolatedUiaMap>> =
+                    Rc::new(RefCell::new(HashMap::new()));
+                let layout_token: Rc<RefCell<Option<i64>>> = Rc::new(RefCell::new(None));
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                 DRAWERS.with(|drawers| {
                     drawers.borrow_mut().insert(
@@ -383,6 +389,7 @@ impl DrawerPlatform for super::WinUI {
                     let was_open = was_open.clone();
                     let previous_focus = previous_focus.clone();
                     let isolated_uia_eff = isolated_uia.clone();
+                    let layout_token_eff = layout_token.clone();
                     ctx.create_effect(move |_, _| {
                         let is_open = open_eff.read();
                         if was_open.replace(is_open) == is_open {
@@ -401,8 +408,34 @@ impl DrawerPlatform for super::WinUI {
                             super::ignore_error(content_shell_eff.SetIsHitTestVisible(false));
                             super::ignore_error(content_shell_eff.SetIsEnabled(false));
                             apply_uia_isolation(&content_shell_eff, &isolated_uia_eff);
+                            // Keep UIA isolation up to date if a reactive branch or
+                            // virtualized list realizes new background descendants while
+                            // the drawer stays open.
+                            if layout_token_eff.borrow().is_none()
+                                && let Ok(token) =
+                                    content_shell_eff.LayoutUpdated(
+                                        &EventHandler::<IInspectable>::new(move |_, _| {
+                                            DRAWERS.with(|drawers| {
+                                                if let Some(state) = drawers.borrow().get(&id)
+                                                    && state.open.read()
+                                                {
+                                                    apply_uia_isolation(
+                                                        &state.content_shell,
+                                                        &state.isolated_uia,
+                                                    );
+                                                }
+                                            });
+                                            Ok(())
+                                        }),
+                                    )
+                            {
+                                *layout_token_eff.borrow_mut() = Some(token);
+                            }
                             focus_drawer_or_scrim(&drawer_view_eff, &scrim_eff);
                         } else {
+                            if let Some(token) = layout_token_eff.borrow_mut().take() {
+                                super::ignore_error(content_shell_eff.RemoveLayoutUpdated(token));
+                            }
                             super::ignore_error(scrim_eff.SetVisibility(Visibility::Collapsed));
                             super::ignore_error(pane_eff.SetVisibility(Visibility::Collapsed));
                             super::ignore_error(content_shell_eff.SetIsHitTestVisible(true));
@@ -422,6 +455,9 @@ impl DrawerPlatform for super::WinUI {
                     let scrim_cleanup = scrim.clone();
                     let content_shell_cleanup = content_shell.clone();
                     ctx.on_cleanup(move || {
+                        if let Some(token) = layout_token.borrow_mut().take() {
+                            super::ignore_error(content_shell_cleanup.RemoveLayoutUpdated(token));
+                        }
                         if let Ok(token) = loaded_token {
                             super::ignore_error(grid_cleanup.RemoveLoaded(token));
                         }

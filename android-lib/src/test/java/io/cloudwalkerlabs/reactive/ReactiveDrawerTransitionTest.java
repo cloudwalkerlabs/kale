@@ -155,4 +155,36 @@ public final class ReactiveDrawerTransitionTest {
         assertEquals(1, host.closedCallbacks);
         assertEquals(1, host.focusRestores);
     }
+
+    @Test
+    public void nativeDismissalOfOpenDrawerClosesAndClearsIsolation() {
+        FakeHost host = new FakeHost();
+        ReactiveDrawerLayout.TransitionCoordinator coordinator =
+                new ReactiveDrawerLayout.TransitionCoordinator(host);
+
+        // 1. Open and settle fully open.
+        coordinator.setDrawerOpen(true);
+        host.drawerOpenFlag = true;
+        host.drawerVisibleFlag = true;
+        coordinator.onDrawerSlide(1.0f);
+        coordinator.onDrawerOpened();
+        assertEquals(1, host.openCalls);
+        assertTrue(coordinator.isModalIsolated());
+
+        // 2. User taps scrim or swipes drawer shut: DrawerLayout closes directly
+        //    and dispatches onDrawerClosed without any preceding setDrawerOpen(false).
+        coordinator.onDrawerSlide(0.4f);
+        host.drawerOpenFlag = false;
+        host.drawerVisibleFlag = false;
+        coordinator.onDrawerSlide(0.0f);
+        coordinator.onDrawerClosed();
+        coordinator.onDrawerStateChanged(DrawerLayout.STATE_IDLE);
+
+        // Must NOT reopen; must clear isolation, notify Rust once, and restore focus.
+        assertEquals(1, host.openCalls);
+        assertFalse(coordinator.isRequestedOpen());
+        assertFalse(coordinator.isModalIsolated());
+        assertEquals(1, host.closedCallbacks);
+        assertEquals(1, host.focusRestores);
+    }
 }
