@@ -216,7 +216,7 @@ fn compose_button(app: App) -> Pressable {
         WHITE,
         PANEL,
         move || !busy.read(),
-        move || app.compose_open.update(true),
+        move || app.open_compose(),
     )
 }
 

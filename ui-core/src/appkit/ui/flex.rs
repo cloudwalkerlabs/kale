@@ -387,6 +387,13 @@ fn finite_or_fallback(measured: CGFloat, fallback: CGFloat) -> f32 {
 }
 
 fn size_that_fits(v: &NSView, width: CGFloat, height: CGFloat) -> Size<f32> {
+    if let Some(size) = super::text_view::measure_multiline(v, width) {
+        return Size {
+            width: finite_or_fallback(size.width, 0.0),
+            height: finite_or_fallback(size.height, 0.0),
+        };
+    }
+
     if let Some(control) = v.downcast_ref::<NSControl>() {
         // Some AppKit controls (such as NSSlider) echo back an unconstrained
         // `CGFloat::INFINITY` from `sizeThatFits:`; fall back to `fittingSize`

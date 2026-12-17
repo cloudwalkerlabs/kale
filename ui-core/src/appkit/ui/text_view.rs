@@ -18,17 +18,21 @@ use crate::widgets::{
     Edit, EditOrigin, FocusHandle, Modifier, NativeView, ReturnKey, Selection, TextEditor,
     WithModifier,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSTextDelegate,
-    NSTextInputClient, NSTextView, NSTextViewDelegate,
+    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSStringDrawingOptions,
+    NSStringNSExtendedStringDrawing, NSTextDelegate, NSTextInputClient, NSTextView,
+    NSTextViewDelegate, NSView,
 };
-use objc2_foundation::{NSDictionary, NSNotification, NSObjectProtocol, NSRange, NSRect, NSString};
+use objc2_foundation::{
+    NSDictionary, NSNotification, NSObjectProtocol, NSRange, NSRect, NSSize, NSString,
+};
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
+use std::rc::Rc;
 
 pub struct TextInput {
     editor: TextEditor,
@@ -64,6 +68,7 @@ struct Ivars {
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
     placeholder: RefCell<Option<Retained<NSString>>>,
     placeholder_color: RefCell<Option<Retained<NSColor>>>,
+    reveal_selection: OnceCell<Rc<dyn Fn()>>,
 }
 
 define_class!(
@@ -160,6 +165,7 @@ define_class!(
     unsafe impl NSTextDelegate for ReactiveTextView {
         #[unsafe(method(textDidChange:))]
         fn text_did_change(&self, _notification: &NSNotification) {
+            self.text_layout_changed();
             if !self.hasMarkedText() {
                 self.end_composition();
             }
@@ -239,10 +245,69 @@ impl ReactiveTextView {
         if single_line && let Some(container) = unsafe { this.textContainer() } {
             container.setMaximumNumberOfLines(1);
         }
+        if !single_line {
+            let weak = Weak::new(&*this);
+            let reveal = crate::apple::app_loop::after_native_callback(mtm, move || {
+                if let Some(view) = weak.load()
+                    && view.has_keyboard_focus()
+                {
+                    if let Some(scroll) = view.enclosingScrollView() {
+                        scroll.layoutSubtreeIfNeeded();
+                        view.scrollRangeToVisible(view.selectedRange());
+                    }
+                }
+            });
+            let _ = this.ivars().reveal_selection.set(reveal);
+        }
         this.setRichText(false);
         this.setAllowsUndo(false);
         this.setDelegate(Some(ProtocolObject::from_ref(&*this)));
         this
+    }
+
+    fn text_layout_changed(&self) {
+        if let Some(reveal) = self.ivars().reveal_selection.get() {
+            invalidate_layout(self);
+            if self.has_keyboard_focus() {
+                reveal();
+            }
+        }
+    }
+
+    fn measure_multiline(&self, width: f64) -> Option<NSSize> {
+        if self.shared().single_line {
+            return None;
+        }
+        let inset = self.textContainerInset();
+        let line_padding = unsafe { self.textContainer() }
+            .map_or(0.0, |container| container.lineFragmentPadding());
+        let horizontal_padding = 2.0 * (inset.width + line_padding);
+        let font = self
+            .font()
+            .unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
+        let attributes =
+            unsafe { NSDictionary::from_slices(&[NSFontAttributeName], &[&*font as &AnyObject]) };
+        let mut text = self.string().to_string();
+        // The final empty line still has to fit its insertion point.
+        if text.is_empty() || text.ends_with(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']) {
+            text.push('\u{200b}');
+        }
+        let measured = unsafe {
+            NSString::from_str(&text).boundingRectWithSize_options_attributes_context(
+                NSSize::new(
+                    (width.min(f64::MAX) - horizontal_padding).max(1.0),
+                    f64::MAX,
+                ),
+                NSStringDrawingOptions::UsesLineFragmentOrigin
+                    | NSStringDrawingOptions::UsesFontLeading,
+                Some(&attributes),
+                None,
+            )
+        };
+        Some(NSSize::new(
+            (measured.size.width + horizontal_padding).ceil(),
+            (measured.size.height + 2.0 * inset.height).ceil(),
+        ))
     }
 
     fn has_keyboard_focus(&self) -> bool {
@@ -290,6 +355,7 @@ impl ReactiveTextView {
             Some(edit) => {
                 self.apply_edits(before, [edit]);
                 self.show_selection();
+                self.text_layout_changed();
                 false
             }
         }
@@ -376,9 +442,15 @@ impl ReactiveTextView {
         if let Some(correction) = editor.end_composition() {
             self.apply_edits(before, [correction]);
             self.show_selection();
+            self.text_layout_changed();
         }
         shared.synced.set(Some(editor.revision()));
     }
+}
+
+pub(super) fn measure_multiline(view: &NSView, width: f64) -> Option<NSSize> {
+    view.downcast_ref::<ReactiveTextView>()?
+        .measure_multiline(width)
 }
 
 fn byte_range(text: &str, range: NSRange) -> Range<usize> {

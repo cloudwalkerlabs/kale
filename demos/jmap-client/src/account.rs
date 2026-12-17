@@ -15,6 +15,11 @@ pub enum Screen {
     Mail,
 }
 
+pub(crate) enum AppRoute {
+    Home,
+    Compose,
+}
+
 #[derive(Clone)]
 enum Action {
     Restore,
@@ -100,7 +105,7 @@ pub struct App {
     pub screen: StoredSignal<Screen>,
     pub mail: Mail,
     pub(crate) compose: crate::compose::Compose,
-    pub(crate) compose_open: StoredSignal<bool>,
+    pub(crate) routes: NavStack<AppRoute>,
     pub busy: StoredSignal<bool>,
     pub error: StoredSignal<Option<Error>>,
     pub saved_url: StoredSignal<String>,
@@ -117,7 +122,7 @@ impl App {
             screen: ctx.create_signal(Screen::Starting),
             mail: Mail::new(ctx),
             compose: crate::compose::Compose::new(ctx),
-            compose_open: ctx.create_signal(false),
+            routes: NavStack::new(ctx, AppRoute::Home),
             busy: ctx.create_signal(false),
             error: ctx.create_signal(None),
             saved_url: ctx.create_signal(String::new()),
@@ -165,7 +170,7 @@ impl App {
             #[cfg(debug_assertions)]
             if std::env::var_os("REACTIVE_JMAP_COMPOSE").is_some() {
                 self.screen.update_if_changes(Screen::Setup);
-                self.compose_open.update(true);
+                self.open_compose();
                 return;
             }
             #[cfg(debug_assertions)]
@@ -198,6 +203,12 @@ impl App {
         match ConnectionConfig::validate(url, token) {
             Ok(config) => self.begin(Action::Connect(config)),
             Err(error) => self.error.update(Some(error)),
+        }
+    }
+
+    pub(crate) fn open_compose(&self) {
+        if !self.routes.can_pop().read() {
+            self.routes.push(AppRoute::Compose);
         }
     }
 

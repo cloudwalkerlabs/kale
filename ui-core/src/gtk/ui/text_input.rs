@@ -22,8 +22,8 @@
 use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
-    TextEditor, TextInput, WithModifier,
+    CommonModifiers, Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeAccessibility,
+    NativeView, ReturnKey, Selection, TextEditor, TextInput, WithModifier,
 };
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
@@ -56,6 +56,7 @@ struct Shared {
     in_user_action: Cell<bool>,
     /// A deletion the buffer has made and the editor has not seen yet.
     staged: RefCell<Option<Deletion>>,
+    reveal_pending: Cell<bool>,
 }
 
 /// Text deleted from the buffer at a codepoint offset.
@@ -246,14 +247,31 @@ impl Component for GtkTextInputWidget {
             modifier,
         } = *self;
 
-        let text_view = NativeView::from_parts(
-            |_| gtk4::TextView::new(),
-            |view| view.upcast(),
+        let accessibility = modifier.get_accessibility();
+        let (text_view, _host) = NativeView::from_parts(
+            move |_| {
+                let view = gtk4::TextView::new();
+                let host: gtk4::Widget = if single_line {
+                    view.clone().upcast()
+                } else {
+                    gtk4::ScrolledWindow::builder()
+                        .hscrollbar_policy(gtk4::PolicyType::Never)
+                        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+                        .child(&view)
+                        .build()
+                        .upcast()
+                };
+                (view, host)
+            },
+            |(_, host)| host,
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+        if !single_line && let Some(accessibility) = accessibility {
+            gtk4::Widget::bind_accessibility(ctx, text_view.clone().upcast(), accessibility);
+        }
 
         if keyboard != KeyboardType::Default {
             let purpose = match keyboard {
@@ -328,6 +346,7 @@ impl Component for GtkTextInputWidget {
             applying: Cell::new(false),
             in_user_action: Cell::new(false),
             staged: RefCell::new(None),
+            reveal_pending: Cell::new(false),
         });
         let theme = crate::widgets::use_theme(ctx);
         if let Some(color) = color {
@@ -552,6 +571,23 @@ impl Component for GtkTextInputWidget {
             let Some(shared) = upgrade() else { return };
             if !shared.applying.get() && shared.staged.borrow().is_none() {
                 shared.propose_native_selection();
+            }
+            if !single_line && shared.view.is_focus() && !shared.reveal_pending.replace(true) {
+                let shared = Rc::downgrade(&shared);
+                glib::idle_add_local_once(move || {
+                    if let Some(shared) = shared.upgrade() {
+                        shared.reveal_pending.set(false);
+                        if shared.view.is_focus() {
+                            shared.view.scroll_to_mark(
+                                &shared.buffer().get_insert(),
+                                0.0,
+                                false,
+                                0.0,
+                                0.0,
+                            );
+                        }
+                    }
+                });
             }
         });
 

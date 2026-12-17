@@ -1,6 +1,6 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use reactive::prelude::*;
+use reactive::{prelude::*, widgets::EditOrigin};
 
 use crate::{App, column, fill, title};
 
@@ -189,20 +189,31 @@ pub(crate) struct Compose {
     redo: StoredSignal<Vec<Draft>>,
     // TextEditor calls its filter for committed replacements, including the
     // net edit of a composition. Replay those ranges against the rich draft.
-    committed: Rc<RefCell<Vec<(Selection, Edit)>>>,
+    committed: Rc<RefCell<Vec<(Selection, Edit, EditOrigin)>>>,
 }
 
 impl Compose {
     pub(crate) fn new(ctx: &SetupContext) -> Self {
         let draft = Draft::sample();
         let committed = Rc::new(RefCell::new(Vec::new()));
-        let editor = TextEditor::new(ctx, draft.content.text()).with_edit_filter({
+        let editor = TextEditor::new(ctx, draft.content.text()).with_edit_filter_origin({
             let committed = committed.clone();
-            move |before, edit| {
-                if before.text[edit.range.clone()] != edit.text {
+            move |before, edit, origin| {
+                let replaced = &before.text[edit.range.clone()];
+                let changed = match origin {
+                    EditOrigin::Composition => {
+                        Edit::between(replaced, &edit.text).map(|mut change| {
+                            change.range.start += edit.range.start;
+                            change.range.end += edit.range.start;
+                            change
+                        })
+                    }
+                    EditOrigin::User => (replaced != edit.text).then(|| edit.clone()),
+                };
+                if let Some(change) = changed {
                     committed
                         .borrow_mut()
-                        .push((before.selection, edit.clone()));
+                        .push((before.selection, change, origin));
                 }
                 EditDecision::Accept
             }
@@ -228,9 +239,12 @@ impl Compose {
     fn sync(&self, state: &EditorState) {
         let mut draft = self.draft.read();
         let edits = self.committed.take();
-        for (before, edit) in edits {
+        for (before, edit, origin) in edits {
             draft.select(before);
             self.record(&draft);
+            if origin == EditOrigin::Composition && edit.range.start != before.focus {
+                draft.typing = None;
+            }
             draft.apply(edit);
         }
         if state.composition.is_none() {
@@ -297,8 +311,10 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
                 ..EdgeInsets::all(16)
             }))
             .with_child(move |_| {
-                Button::new("Back", move || app.compose_open.update(false))
-                    .modifier(Modifier::new().height(44_usize).width(90_usize))
+                Button::new("Back", move || {
+                    app.routes.pop();
+                })
+                .modifier(Modifier::new().height(44_usize).width(90_usize))
             })
             .with_child(|_| title("Sample draft", 26.))
             .with_child(|_| Label::new("Subject: Café Atlas proof"))
@@ -306,7 +322,7 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
             .with_child(move |_| {
                 TextInput::new(editor).font_size(17.).modifier(
                     Modifier::new()
-                        .height(200_usize)
+                        .min_height(200_usize)
                         .accessibility(Accessibility::new().label("Message body")),
                 )
             })
@@ -381,7 +397,7 @@ fn toolbar(compose: Compose) -> Flex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reactive::{core::ReactiveScope, widgets::EditOrigin};
+    use reactive::core::ReactiveScope;
     use std::task::{Context, Waker};
 
     #[test]
@@ -444,6 +460,53 @@ mod tests {
         assert!(compose.restore(&compose.redo, &compose.undo));
         assert!(compose.restore(&compose.redo, &compose.undo));
         assert_eq!(compose.draft.read(), edited);
+    }
+
+    #[test]
+    fn composing_over_an_existing_word_preserves_runs_and_caret_format() {
+        let scope = ReactiveScope::new();
+        let compose = Compose::new(&SetupContext::new_root(&scope));
+        let start = compose.editor.text().find("photo").unwrap();
+        let middle = start + "ph".len();
+        let end = start + "photo".len();
+        compose.editor.set_selection(start..middle);
+        compose.toggle(Format::Italic);
+        compose.editor.set_selection(Selection::caret(end));
+        compose.toggle(Format::Bold);
+        let original = compose.draft.read();
+
+        compose
+            .editor
+            .propose_edit(Edit::new(start..end, "photos"), EditOrigin::Composition);
+        compose.editor.end_composition();
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+
+        let draft = compose.draft.read();
+        assert_eq!(draft.content.text().get(start..end + 1), Some("photos"));
+        assert_eq!(draft.inherited(start), original.inherited(start));
+        assert_eq!(draft.inherited(middle), original.inherited(middle));
+        assert!(!draft.inherited(end).italic);
+        assert_eq!(draft.inherited(end).weight, Some(FontWeight::Bold));
+        assert!(draft.inherited(end).underline);
+        assert!(compose.restore(&compose.undo, &compose.redo));
+        assert_eq!(compose.draft.read(), original);
+    }
+
+    #[test]
+    fn a_plain_replacement_formats_its_whole_range_even_with_matching_affixes() {
+        let scope = ReactiveScope::new();
+        let compose = Compose::new(&SetupContext::new_root(&scope));
+        let start = compose.editor.text().find("photo").unwrap();
+        let middle = start + "ph".len();
+        let end = start + "photo".len();
+        compose.editor.set_selection(start..middle);
+        compose.toggle(Format::Italic);
+        compose.editor.set_selection(start..end);
+        compose
+            .editor
+            .propose_edit(Edit::new(start..end, "photos"), EditOrigin::User);
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert!(compose.draft.read().inherited(middle).italic);
     }
 
     #[test]
