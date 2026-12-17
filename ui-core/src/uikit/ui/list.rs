@@ -28,7 +28,7 @@ use crate::widgets::{
 };
 use block2::RcBlock;
 use objc2::rc::{Allocated, Retained, Weak};
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::{NSArray, NSIndexPath, NSInteger, NSObject, NSObjectProtocol, NSString};
@@ -46,6 +46,7 @@ use reactive_core::{
 };
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::task::Waker;
 use taffy::{AvailableSpace, Size};
@@ -281,18 +282,20 @@ impl ReactiveListDataSource {
 // ListView
 // ---------------------------------------------------------------------------
 
-type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
+type SetupFn =
+    Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, bool, &mut SetupContext)>;
 
 pub struct ListView {
     orientation: ListOrientation,
     modifier: Modifier,
     state: Option<ListState>,
+    swipe: bool,
     setup_fn: SetupFn,
 }
 
 impl Component for ListView {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        (self.setup_fn)(self.orientation, self.modifier, self.state, ctx);
+        (self.setup_fn)(self.orientation, self.modifier, self.state, self.swipe, ctx);
     }
 }
 
@@ -320,12 +323,14 @@ impl widgets::List for ListView {
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
             state: None,
-            setup_fn: Box::new(move |orientation, modifier, state, ctx| {
+            swipe: false,
+            setup_fn: Box::new(move |orientation, modifier, state, swipe, ctx| {
                 setup_list(
                     ctx,
                     orientation,
                     modifier,
                     state,
+                    swipe,
                     list_data,
                     factory,
                     Rc::new(list_comparator),
@@ -339,10 +344,74 @@ impl widgets::List for ListView {
         self
     }
 
+    fn trailing_swipe_actions(mut self) -> Self {
+        self.swipe = true;
+        self
+    }
+
     fn orientation(mut self, orientation: ListOrientation) -> Self {
         self.orientation = orientation;
         self
     }
+}
+
+fn swipe_layout<I: 'static>(
+    mtm: MainThreadMarker,
+    view: Rc<RefCell<Option<Weak<UICollectionView>>>>,
+) -> Retained<UICollectionViewCompositionalLayout> {
+    use objc2_ui_kit::{
+        UICollectionLayoutListAppearance, UICollectionLayoutListConfiguration, UIContextualAction,
+        UIContextualActionStyle, UISwipeActionsConfiguration,
+    };
+
+    let config = UICollectionLayoutListConfiguration::initWithAppearance(
+        UICollectionLayoutListConfiguration::alloc(mtm),
+        UICollectionLayoutListAppearance::Plain,
+    );
+    config.setShowsSeparators(false);
+    config.setBackgroundColor(Some(&UIColor::clearColor()));
+    let provider = RcBlock::new(move |path: NonNull<NSIndexPath>| {
+        // UIKit hands the provider a live index path for the duration of the block.
+        let path = unsafe { path.as_ref() };
+        let action = (|| {
+            let view = view.borrow().as_ref()?.load()?;
+            let cell = view.cellForItemAtIndexPath(path)?;
+            let cell = cell.downcast_ref::<ReactiveListCell>()?;
+            let mut action = None;
+            cell.with_row::<I>(|row| action = row.swipe_action());
+            action
+        })();
+        let Some(action) = action else {
+            return std::ptr::null_mut();
+        };
+        let handler = RcBlock::new(
+            move |_: NonNull<UIContextualAction>,
+                  _: NonNull<UIView>,
+                  completion: NonNull<block2::DynBlock<dyn Fn(Bool)>>| {
+                let handled = (action.run)();
+                // UIKit guarantees a live completion block for this invocation.
+                unsafe { completion.as_ref() }.call((Bool::new(handled),));
+            },
+        );
+        // UIKit copies the action handler and the configuration provider.
+        let native_action = unsafe {
+            UIContextualAction::contextualActionWithStyle_title_handler(
+                UIContextualActionStyle::Normal,
+                Some(&NSString::from_str(&action.title)),
+                RcBlock::as_ptr(&handler),
+                mtm,
+            )
+        };
+        native_action.setBackgroundColor(Some(&UIColor::systemBlueColor()));
+        let actions = UISwipeActionsConfiguration::configurationWithActions(
+            &NSArray::from_retained_slice(&[native_action]),
+            mtm,
+        );
+        actions.setPerformsFirstActionWithFullSwipe(true);
+        Retained::autorelease_return(actions)
+    });
+    unsafe { config.setTrailingSwipeActionsConfigurationProvider(RcBlock::as_ptr(&provider)) };
+    UICollectionViewCompositionalLayout::layoutWithListConfiguration(&config)
 }
 
 /// One item per line along the scroll axis, filling the cross axis, with an
@@ -579,6 +648,7 @@ fn setup_list<I, L, Comp>(
     orientation: ListOrientation,
     modifier: Modifier,
     state: Option<ListState>,
+    swipe: bool,
     list_data: impl Signal<Value = L> + 'static,
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
@@ -594,7 +664,11 @@ fn setup_list<I, L, Comp>(
         .expect("List must be set up under a UIKit app")
         .read();
 
-    let layout = new_layout(mtm, horizontal);
+    let swipe_view = (swipe && !horizontal).then(|| Rc::new(RefCell::new(None)));
+    let layout = match &swipe_view {
+        Some(view) => swipe_layout::<I>(mtm, view.clone()),
+        None => new_layout(mtm, horizontal),
+    };
     let view = ReactiveListCollectionView::alloc(mtm).set_ivars(RefCell::new(None));
     let view: Retained<ReactiveListCollectionView> = unsafe {
         msg_send![super(view), initWithFrame: CGRect::default(), collectionViewLayout: &*layout]
@@ -603,6 +677,9 @@ fn setup_list<I, L, Comp>(
         .and_then(|state| state.bind(ctx))
         .map(|state| attach_scroll(ctx, &view, state, horizontal, mtm));
     let collection_view: Retained<UICollectionView> = view.into_super();
+    if let Some(view) = swipe_view {
+        *view.borrow_mut() = Some(Weak::new(&*collection_view));
+    }
     collection_view.setBackgroundColor(Some(&UIColor::clearColor()));
     collection_view.setShowsHorizontalScrollIndicator(false);
     // SAFETY: ReactiveListCell is a UICollectionViewCell subclass.

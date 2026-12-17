@@ -1,4 +1,4 @@
-mod accessibility;
+pub(crate) mod accessibility;
 mod alert;
 mod button;
 mod canvas;
@@ -90,8 +90,8 @@ pub use image_codec::ImageCodec;
 pub use label::*;
 pub use lazy_list::{LazyList, LazyListBuilder};
 pub use list::{
-    List, ListComparator, ListData, ListItems, ListOrientation, ListRow, RowFactory, row_content,
-    row_factory,
+    List, ListComparator, ListData, ListItems, ListOrientation, ListRow, RowFactory, SwipeAction,
+    register_trailing_swipe_action, row_content, row_factory,
 };
 pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use list_state::{ListState, ScrollAlign};

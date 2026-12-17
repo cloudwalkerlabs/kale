@@ -39,3 +39,22 @@ impl NativeAccessibility for gtk4::Widget {
         });
     }
 }
+
+pub(super) fn announce(widget: &gtk4::Widget, text: &str) {
+    use glib::translate::ToGlibPtr;
+    use std::ffi::{CString, c_char, c_int};
+    use std::sync::OnceLock;
+
+    type Announce = unsafe extern "C" fn(*mut gtk4::ffi::GtkAccessible, *const c_char, c_int);
+    static ANNOUNCE: OnceLock<Option<Announce>> = OnceLock::new();
+    // GTK 4.14 added this entry point. The backend still links with GTK 4.12.
+    let announce = ANNOUNCE.get_or_init(|| unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"gtk_accessible_announce".as_ptr());
+        (!symbol.is_null()).then(|| std::mem::transmute::<*mut std::ffi::c_void, Announce>(symbol))
+    });
+    if let (Some(announce), Ok(text)) = (announce, CString::new(text)) {
+        let accessible = widget.upcast_ref::<gtk4::Accessible>();
+        // GtkAccessibleAnnouncementPriority: LOW queues speech politely.
+        unsafe { announce(accessible.to_glib_none().0, text.as_ptr(), 0) };
+    }
+}

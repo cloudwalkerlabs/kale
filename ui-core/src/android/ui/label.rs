@@ -146,6 +146,14 @@ static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectabl
 });
 
 impl widgets::Label for Label {
+    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+        Self::new("").bind_setup(move |view, ctx| {
+            // View.ACCESSIBILITY_LIVE_REGION_POLITE
+            view.call_void("setAccessibilityLiveRegion", "(I)V", &[JValue::Int(1)]);
+            PROP_TEXT.bind_if_changed(ctx, view, text);
+        })
+    }
+
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
             |ctx| TextView(super::new_view(ctx, "android/widget/TextView")),

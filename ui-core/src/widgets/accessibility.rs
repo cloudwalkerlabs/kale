@@ -69,3 +69,23 @@ pub trait NativeAccessibility: Sized {
 }
 
 impl NativeAccessibility for () {}
+
+#[cfg(any(
+    feature = "appkit",
+    feature = "uikit",
+    feature = "gtk",
+    feature = "winui"
+))]
+pub(crate) fn observe_status(
+    ctx: &SetupContext,
+    text: Rc<dyn Signal<Value = String>>,
+    announce: impl Fn(String) + 'static,
+) {
+    ctx.create_effect(move |_, previous: Option<String>| {
+        let next = text.read();
+        if !next.is_empty() && previous.as_ref() != Some(&next) {
+            announce(next.clone());
+        }
+        next
+    });
+}

@@ -2,7 +2,7 @@ use crate::Prop;
 use crate::widgets;
 use crate::widgets::FontWeight;
 use crate::widgets::{Color, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment};
-use glib::object::Cast;
+use glib::object::{Cast, ObjectExt};
 use gtk4::pango;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
@@ -74,6 +74,22 @@ fn bind_label_color(
 }
 
 impl widgets::Label for Label {
+    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+        use crate::widgets::accessibility::observe_status;
+
+        let text: std::rc::Rc<dyn Signal<Value = String>> = std::rc::Rc::new(text);
+        Self::new(text.clone()).bind_setup(move |view, ctx| {
+            observe_status(ctx, text, move |text| {
+                let view = view.downgrade();
+                glib::idle_add_local_once(move || {
+                    if let Some(view) = view.upgrade().filter(|view| view.is_mapped()) {
+                        super::accessibility::announce(view.upcast_ref(), &text);
+                    }
+                });
+            });
+        })
+    }
+
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
             |_| {

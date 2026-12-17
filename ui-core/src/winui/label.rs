@@ -57,6 +57,52 @@ static PROP_SELECTABLE: Prop<Label, TextBlock, bool> = Prop::new(|view, selectab
 });
 
 impl widgets::Label for Label {
+    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+        use crate::widgets::accessibility::observe_status;
+        use naui_winui3::Microsoft::UI::Dispatching::DispatcherQueueHandler;
+        use windows::Win32::UI::Accessibility::{
+            NotificationKind_Other, NotificationProcessing_MostRecent, UiaClientsAreListening,
+            UiaHostProviderFromHwnd, UiaRaiseNotificationEvent,
+        };
+        use windows_core::BSTR;
+
+        let text: std::rc::Rc<dyn Signal<Value = String>> = std::rc::Rc::new(text);
+        Self::new(text.clone()).bind_setup(move |view, ctx| {
+            let Some(hwnd) = ctx.use_context(&super::window::WINDOW_HANDLE) else {
+                return;
+            };
+            let hwnd = hwnd.read().0 as usize;
+            observe_status(ctx, text, move |text| {
+                let Ok(dispatcher) = view.DispatcherQueue() else {
+                    return;
+                };
+                let view = view.clone();
+                let handler = DispatcherQueueHandler::new(move || {
+                    // The loaded view belongs to this window. Send UI Automation
+                    // status speech through its host provider without moving focus.
+                    if view.IsLoaded().unwrap_or(false)
+                        && unsafe { UiaClientsAreListening() }.as_bool()
+                    {
+                        let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut _);
+                        if let Ok(provider) = unsafe { UiaHostProviderFromHwnd(hwnd) } {
+                            let _ = unsafe {
+                                UiaRaiseNotificationEvent(
+                                    &provider,
+                                    NotificationKind_Other,
+                                    NotificationProcessing_MostRecent,
+                                    &BSTR::from(text.as_str()),
+                                    &BSTR::from("Reactive.Status"),
+                                )
+                            };
+                        }
+                    }
+                    Ok(())
+                });
+                let _ = dispatcher.TryEnqueue(&handler);
+            });
+        })
+    }
+
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
             |_| {

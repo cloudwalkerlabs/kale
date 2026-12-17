@@ -28,7 +28,7 @@ use crate::widgets::{
 };
 use jni::objects::{JClass, JObject, JValue};
 use jni::refs::{IntoAuto, LoaderContext};
-use jni::sys::{jboolean, jfloat, jint, jlong};
+use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::{Env, EnvUnowned};
 use reactive_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
@@ -41,18 +41,20 @@ use std::task::Waker;
 
 const ADAPTER_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveListAdapter";
 
-type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
+type SetupFn =
+    Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, bool, &mut SetupContext)>;
 
 pub struct ListView {
     orientation: ListOrientation,
     modifier: Modifier,
     state: Option<ListState>,
+    swipe: bool,
     setup_fn: SetupFn,
 }
 
 impl Component for ListView {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        (self.setup_fn)(self.orientation, self.modifier, self.state, ctx)
+        (self.setup_fn)(self.orientation, self.modifier, self.state, self.swipe, ctx)
     }
 }
 
@@ -80,12 +82,14 @@ impl widgets::List for ListView {
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
             state: None,
-            setup_fn: Box::new(move |orientation, modifier, state, ctx| {
+            swipe: false,
+            setup_fn: Box::new(move |orientation, modifier, state, swipe, ctx| {
                 setup_list(
                     ctx,
                     orientation,
                     modifier,
                     state,
+                    swipe,
                     list_data,
                     factory,
                     list_comparator,
@@ -96,6 +100,11 @@ impl widgets::List for ListView {
 
     fn state(mut self, state: ListState) -> Self {
         self.state = Some(state);
+        self
+    }
+
+    fn trailing_swipe_actions(mut self) -> Self {
+        self.swipe = true;
         self
     }
 
@@ -115,6 +124,8 @@ trait AdapterHost {
     fn release(&self, row: jlong);
 
     fn scrolled(&self, count: usize, metrics: ScrollMetrics);
+    fn start_swipe(&self, row: jlong) -> Option<String>;
+    fn finish_swipe(&self, row: jlong) -> bool;
 }
 
 struct ScrollMetrics {
@@ -139,6 +150,7 @@ struct Adapter<I: 'static, Comp> {
     items: RefCell<ListItems<I>>,
     rows: RefCell<HashMap<jlong, ListRow<JavaObject, I>>>,
     next_row: Cell<jlong>,
+    pending_swipe: RefCell<Option<(jlong, widgets::SwipeAction)>>,
     scroll: Option<Rc<ListScroll>>,
 }
 
@@ -182,6 +194,20 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Com
         // Dispose outside the borrow: cleanups may reach back into the list.
         let removed = self.rows.borrow_mut().remove(&row);
         drop(removed);
+    }
+
+    fn start_swipe(&self, row: jlong) -> Option<String> {
+        let action = self.rows.borrow().get(&row).and_then(ListRow::swipe_action);
+        let title = action.as_ref().map(|action| action.title.clone());
+        self.pending_swipe
+            .replace(action.map(|action| (row, action)));
+        title
+    }
+
+    fn finish_swipe(&self, row: jlong) -> bool {
+        self.pending_swipe
+            .take()
+            .is_some_and(|(started, action)| row == started && (action.run)())
     }
 
     fn scrolled(&self, count: usize, metrics: ScrollMetrics) {
@@ -290,6 +316,7 @@ fn setup_list<I, L, Comp>(
     orientation: ListOrientation,
     modifier: Modifier,
     state: Option<ListState>,
+    swipe: bool,
     list_data: impl Signal<Value = L> + 'static,
     factory: RowFactory<I>,
     comparator: Comp,
@@ -326,16 +353,23 @@ fn setup_list<I, L, Comp>(
         items: RefCell::default(),
         rows: RefCell::new(HashMap::new()),
         next_row: Cell::new(1),
+        pending_swipe: RefCell::new(None),
         scroll: scroll.clone(),
     });
 
     // A thin pointer to the fat `Rc<dyn _>` fits the Java `long` field.
     let handle = Box::into_raw(Box::new(host.clone() as Rc<dyn AdapterHost>));
     adapter.set_long_field("nativeHandle", handle as jlong);
+    if swipe && !horizontal {
+        adapter.call_void("setSwipeEnabled", "(Z)V", &[JValue::Bool(true)]);
+    }
     ctx.on_cleanup({
         let adapter = adapter.clone();
         move || {
             adapter.set_long_field("nativeHandle", 0);
+            if swipe && !horizontal {
+                adapter.call_void("setSwipeEnabled", "(Z)V", &[JValue::Bool(false)]);
+            }
             // Drops the rows, disposing their components.
             drop(unsafe { Box::from_raw(handle) });
         }
@@ -390,6 +424,16 @@ pub(crate) fn register_natives(env: &mut Env) {
             ),
             ("nativeScroll", "(JIIIFZZZ)V", native_scroll as *mut c_void),
             ("nativeRelease", "(JJ)V", native_release as *mut c_void),
+            (
+                "nativeStartSwipe",
+                "(JJ)Ljava/lang/String;",
+                native_start_swipe as *mut c_void,
+            ),
+            (
+                "nativeFinishSwipe",
+                "(JJ)Z",
+                native_finish_swipe as *mut c_void,
+            ),
         ],
     );
     // Both adapter bindings must resolve with the app loader, including when
@@ -445,4 +489,28 @@ extern "system" fn native_scroll(
             forward,
         },
     );
+}
+
+extern "system" fn native_start_swipe(
+    _env: EnvUnowned,
+    _class: JClass,
+    handle: jlong,
+    row: jlong,
+) -> jstring {
+    let Some(title) = unsafe { host_from_handle(handle) }.start_swipe(row) else {
+        return std::ptr::null_mut();
+    };
+    with_env(|env| {
+        let string = env.new_string(&title);
+        check(env, string, "swipe action title").into_raw()
+    })
+}
+
+extern "system" fn native_finish_swipe(
+    _env: EnvUnowned,
+    _class: JClass,
+    handle: jlong,
+    row: jlong,
+) -> jboolean {
+    unsafe { host_from_handle(handle) }.finish_swipe(row)
 }

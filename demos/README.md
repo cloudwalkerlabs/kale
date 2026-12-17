@@ -62,6 +62,9 @@ The reader buttons and row context menu (right-click or long-press) change
 read status, set or remove flags, move mail between folders, and delete mail.
 **Confirming Delete permanently removes the message from every folder on the
 server.** A rejected change shows an error and restores the previous state.
+Choose **Archive** from a message's row menu, or swipe the row toward the
+leading edge on iOS or Android. On iOS, a short swipe reveals the Archive
+button. The confirmation banner offers **Undo**.
 
 **Open sample mailbox** exercises the same shell with offline messages, including
 sample bodies. Its Inbox starts with 12 messages, Archive has six, and Drafts is

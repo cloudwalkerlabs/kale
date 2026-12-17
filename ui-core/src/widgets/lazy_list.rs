@@ -40,6 +40,7 @@ pub struct LazyList<L> {
     orientation: ListOrientation,
     modifier: Modifier,
     state: Option<ListState>,
+    swipe: bool,
     _list: PhantomData<fn() -> L>,
 }
 
@@ -55,6 +56,7 @@ impl<L: List> LazyList<L> {
             orientation: ListOrientation::Vertical,
             modifier: Modifier::default(),
             state: None,
+            swipe: false,
             _list: PhantomData,
         }
     }
@@ -62,6 +64,12 @@ impl<L: List> LazyList<L> {
     /// Binds app-owned scroll state. Indices refer to the flattened list.
     pub fn state(mut self, state: ListState) -> Self {
         self.state = Some(state);
+        self
+    }
+
+    /// Enables trailing-edge swipe actions on supported vertical lists.
+    pub fn trailing_swipe_actions(mut self) -> Self {
+        self.swipe = true;
         self
     }
 
@@ -99,6 +107,9 @@ impl<L: List> Component for LazyList<L> {
             .modifier(self.modifier);
         if let Some(state) = self.state {
             list = list.state(state);
+        }
+        if self.swipe {
+            list = list.trailing_swipe_actions();
         }
         Box::new(list).setup(ctx);
     }

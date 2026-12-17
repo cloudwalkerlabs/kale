@@ -35,6 +35,12 @@ pub enum FontWeight {
 
 pub trait Label: Component + WithModifier + Sized + 'static {
     fn new(text: impl Signal<Value = String> + 'static) -> Self;
+    /// A label whose nonempty text is announced when shown or updated.
+    /// The label remains available to normal assistive-technology navigation.
+    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+        Self::new(text)
+    }
+
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self;
     /// Limits wrapping and adds a trailing ellipsis when text is truncated.
     /// `None` allows the label to use as many lines as it needs.

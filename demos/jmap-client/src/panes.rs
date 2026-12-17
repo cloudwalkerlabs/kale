@@ -520,7 +520,7 @@ fn bulk_status(mail: Mail) -> impl Component {
                     .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 12)))
                     .surface_style(paint(Color::SecondaryBackground, 0.).into_signal())
                     .with_child(move |layout| {
-                        Label::new(move || {
+                        Label::status(move || {
                             text.read().map_or_else(String::new, |status| status.text)
                         })
                         .max_lines(None.into_signal())
@@ -750,6 +750,7 @@ pub fn messages(mail: Mail, compact: bool, open: impl Fn(MessageId) + 'static) -
                 );
             })
             .state(scroll)
+            .trailing_swipe_actions()
             .modifier(fill(&layout))
         })
 }
@@ -955,7 +956,32 @@ fn message_row(
     selected: ReadStoredSignal<Option<MessageId>>,
     mail: Mail,
     open: Rc<impl Fn(MessageId) + 'static>,
-) -> ContextMenu {
+) -> impl Component {
+    use reactive::widgets::{SwipeAction, register_trailing_swipe_action};
+
+    let archive_item = item.clone();
+    let archive_mail = mail.clone();
+    let swipe = {
+        let item = item.clone();
+        let mail = mail.clone();
+        move || {
+            let folder = mail.folder.read()?;
+            let id = item.read().id;
+            if !mail.can_archive_row(&id) {
+                return None;
+            }
+            let mail = mail.clone();
+            Some(SwipeAction {
+                title: "Archive".into(),
+                run: Box::new(move || {
+                    mail.folder
+                        .read()
+                        .is_some_and(|current| current.id == folder.id)
+                        && mail.archive_row(id.clone())
+                }),
+            })
+        }
+    };
     let is_selected = {
         let item = item.clone();
         let selecting = mail.selecting.clone();
@@ -1046,7 +1072,10 @@ fn message_row(
             Accessibility::new().label(label)
         }
     }));
-    ContextMenu::new(row)
+    let menu = ContextMenu::new(row)
+        .item("Archive", move || {
+            archive_mail.archive_row(archive_item.read().id);
+        })
         .item("Toggle selection", {
             let item = item.clone();
             let mail = mail.clone();
@@ -1084,7 +1113,11 @@ fn message_row(
             if mail.can_mutate() {
                 mail.dialogs.confirm_delete(item.read());
             }
-        })
+        });
+    move |ctx: &mut SetupContext| {
+        register_trailing_swipe_action(ctx, swipe);
+        ctx.child(menu);
+    }
 }
 
 fn action_error(mail: Mail) -> impl Component {
