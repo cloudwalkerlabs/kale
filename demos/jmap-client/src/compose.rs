@@ -306,7 +306,7 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
             .with_child(move |_| {
                 TextInput::new(editor).font_size(17.).modifier(
                     Modifier::new()
-                        .height(180_usize)
+                        .height(200_usize)
                         .accessibility(Accessibility::new().label("Message body")),
                 )
             })
