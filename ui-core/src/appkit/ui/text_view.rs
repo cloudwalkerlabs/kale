@@ -15,19 +15,23 @@ use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, Modifier, NativeView, ReturnKey, Selection, TextEditor,
-    WithModifier,
+    Color, Edit, EditOrigin, FocusHandle, Modifier, NativeView, ReturnKey, RichText, RichTextStyle,
+    Selection, TextEditor, WithModifier,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
 use objc2_app_kit::{
-    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSStringDrawingOptions,
+    NSAttributedStringNSExtendedStringDrawing, NSColor, NSFont, NSFontAttributeName, NSFontManager,
+    NSFontTraitMask, NSForegroundColorAttributeName, NSStringDrawingOptions,
     NSStringNSExtendedStringDrawing, NSTextDelegate, NSTextInputClient, NSTextView,
-    NSTextViewDelegate, NSView,
+    NSTextViewDelegate, NSUnderlineStyleAttributeName, NSView,
 };
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSObjectProtocol, NSRange, NSRect, NSSize, NSString,
+    NSDictionary, NSMutableAttributedString, NSNotification, NSNumber, NSObjectProtocol, NSRange,
+    NSRect, NSSize, NSString,
 };
 use reactive_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -45,10 +49,25 @@ pub struct TextInput {
     placeholder: Option<Box<dyn Signal<Value = String>>>,
     enabled: Option<Box<dyn Signal<Value = bool>>>,
     read_only: Option<Box<dyn Signal<Value = bool>>>,
+    formatting: Option<Box<dyn Signal<Value = (RichText, RichTextStyle)>>>,
     modifier: Modifier,
 }
 
 pub type TextView = TextInput;
+
+impl TextInput {
+    /// Experimental AppKit projection of a committed rich-text snapshot and
+    /// the active typing style. The snapshot must match the editor's text once
+    /// composition has ended.
+    #[doc(hidden)]
+    pub fn experimental_formatting(
+        mut self,
+        formatting: impl Signal<Value = (RichText, RichTextStyle)> + 'static,
+    ) -> Self {
+        self.formatting = Some(Box::new(formatting));
+        self
+    }
+}
 
 struct Shared {
     editor: TextEditor,
@@ -60,6 +79,8 @@ struct Shared {
     applying: Cell<bool>,
     /// Set while the input method is setting marked text.
     marking: Cell<bool>,
+    rich: bool,
+    formatting_dirty: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -160,11 +181,25 @@ define_class!(
             }
             self.end_composition();
         }
+
+        #[unsafe(method(paste:))]
+        fn paste(&self, sender: Option<&AnyObject>) {
+            unsafe {
+                if self.shared().rich {
+                    self.pasteAsPlainText(sender);
+                } else {
+                    let _: () = msg_send![super(self), paste: sender];
+                }
+            }
+        }
     }
 
     unsafe impl NSTextDelegate for ReactiveTextView {
         #[unsafe(method(textDidChange:))]
         fn text_did_change(&self, _notification: &NSNotification) {
+            if self.shared().rich {
+                self.shared().formatting_dirty.set(true);
+            }
             self.text_layout_changed();
             if !self.hasMarkedText() {
                 self.end_composition();
@@ -231,6 +266,7 @@ impl ReactiveTextView {
         editor: TextEditor,
         single_line: bool,
         submit: Option<Box<dyn Fn()>>,
+        rich: bool,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars::default());
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -241,6 +277,8 @@ impl ReactiveTextView {
             synced: Cell::new(None),
             applying: Cell::new(false),
             marking: Cell::new(false),
+            rich,
+            formatting_dirty: Cell::new(rich),
         });
         if single_line && let Some(container) = unsafe { this.textContainer() } {
             container.setMaximumNumberOfLines(1);
@@ -259,7 +297,12 @@ impl ReactiveTextView {
             });
             let _ = this.ivars().reveal_selection.set(reveal);
         }
-        this.setRichText(false);
+        this.setRichText(rich);
+        if rich {
+            this.setUsesFontPanel(false);
+            this.setUsesRuler(false);
+            this.setImportsGraphics(false);
+        }
         this.setAllowsUndo(false);
         this.setDelegate(Some(ProtocolObject::from_ref(&*this)));
         this
@@ -288,21 +331,44 @@ impl ReactiveTextView {
         let attributes =
             unsafe { NSDictionary::from_slices(&[NSFontAttributeName], &[&*font as &AnyObject]) };
         let mut text = self.string().to_string();
-        // The final empty line still has to fit its insertion point.
-        if text.is_empty() || text.ends_with(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']) {
-            text.push('\u{200b}');
-        }
-        let measured = unsafe {
-            NSString::from_str(&text).boundingRectWithSize_options_attributes_context(
-                NSSize::new(
-                    (width.min(f64::MAX) - horizontal_padding).max(1.0),
-                    f64::MAX,
-                ),
-                NSStringDrawingOptions::UsesLineFragmentOrigin
-                    | NSStringDrawingOptions::UsesFontLeading,
-                Some(&attributes),
-                None,
-            )
+        let has_empty_line =
+            text.is_empty() || text.ends_with(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']);
+        let bounds = NSSize::new(
+            (width.min(f64::MAX) - horizontal_padding).max(1.0),
+            f64::MAX,
+        );
+        let options = NSStringDrawingOptions::UsesLineFragmentOrigin
+            | NSStringDrawingOptions::UsesFontLeading;
+        let measured = if self.shared().rich
+            && let Some(storage) = unsafe { self.textStorage() }
+        {
+            let measured_text = NSMutableAttributedString::initWithAttributedString(
+                NSMutableAttributedString::alloc(),
+                &storage,
+            );
+            if has_empty_line {
+                let end = unsafe {
+                    NSMutableAttributedString::initWithString_attributes(
+                        NSMutableAttributedString::alloc(),
+                        &NSString::from_str("\u{200b}"),
+                        Some(&self.typingAttributes()),
+                    )
+                };
+                measured_text.appendAttributedString(&end);
+            }
+            measured_text.boundingRectWithSize_options_context(bounds, options, None)
+        } else {
+            if has_empty_line {
+                text.push('\u{200b}');
+            }
+            unsafe {
+                NSString::from_str(&text).boundingRectWithSize_options_attributes_context(
+                    bounds,
+                    options,
+                    Some(&attributes),
+                    None,
+                )
+            }
         };
         Some(NSSize::new(
             (measured.size.width + horizontal_padding).ceil(),
@@ -323,7 +389,7 @@ impl ReactiveTextView {
         }
         // Attribute-only changes have no replacement string.
         let Some(replacement) = replacement else {
-            return true;
+            return !shared.rich;
         };
         if shared.single_line && contains_line_break(&replacement.to_string()) {
             return false;
@@ -388,10 +454,15 @@ impl ReactiveTextView {
         }
 
         match shared.synced.get().and_then(|s| editor.changes_since(s)) {
-            Some(edits) => self.apply_edits(self.string().to_string(), edits),
+            Some(edits) if !edits.is_empty() => {
+                self.apply_edits(self.string().to_string(), edits);
+                shared.formatting_dirty.set(shared.rich);
+            }
+            Some(_) => {}
             None => {
                 let text = editor.with_state_untracked(|state| state.text.clone());
                 self.setString(&NSString::from_str(&text));
+                shared.formatting_dirty.set(shared.rich);
             }
         }
         shared.applying.set(applying);
@@ -438,6 +509,9 @@ impl ReactiveTextView {
         // view has applied.
         self.sync();
         let editor = &shared.editor;
+        if shared.rich && editor.with_state_untracked(|state| state.composition.is_some()) {
+            shared.formatting_dirty.set(true);
+        }
         let before = self.string().to_string();
         if let Some(correction) = editor.end_composition() {
             self.apply_edits(before, [correction]);
@@ -445,6 +519,64 @@ impl ReactiveTextView {
             self.text_layout_changed();
         }
         shared.synced.set(Some(editor.revision()));
+    }
+
+    fn attributes(
+        &self,
+        style: RichTextStyle,
+        size: f64,
+        base_color: Color,
+    ) -> Retained<NSDictionary<NSString, AnyObject>> {
+        let mut font = super::label::rich_font(size, style.weight.unwrap_or_default());
+        if style.italic {
+            font = NSFontManager::sharedFontManager(self.mtm())
+                .convertFont_toHaveTrait(&font, NSFontTraitMask::ItalicFontMask);
+        }
+        let color = super::label::native_color(style.color.unwrap_or(base_color));
+        let underline = NSNumber::new_i32(i32::from(style.underline));
+        unsafe {
+            NSDictionary::from_slices(
+                &[
+                    NSFontAttributeName,
+                    NSForegroundColorAttributeName,
+                    NSUnderlineStyleAttributeName,
+                ],
+                &[&*font, &*color, &*underline],
+            )
+        }
+    }
+
+    fn show_formatting(
+        &self,
+        content: &RichText,
+        typing: RichTextStyle,
+        size: f64,
+        color: Color,
+        update_runs: bool,
+    ) {
+        let shared = self.shared();
+        let applying = shared.applying.replace(true);
+        if update_runs && let Some(storage) = unsafe { self.textStorage() } {
+            let selection = self.selectedRange();
+            let base = self.attributes(RichTextStyle::default(), size, color);
+            storage.beginEditing();
+            unsafe {
+                storage.setAttributes_range(Some(&base), NSRange::new(0, storage.length()));
+                for (range, style) in crate::apple::rich_text::utf16_runs(content) {
+                    let attributes = self.attributes(style, size, color);
+                    storage.setAttributes_range(Some(&attributes), range);
+                }
+            }
+            storage.endEditing();
+            if self.selectedRange() != selection {
+                self.setSelectedRange(selection);
+            }
+        }
+        unsafe { self.setTypingAttributes(&self.attributes(typing, size, color)) };
+        shared.applying.set(applying);
+        if update_runs {
+            invalidate_layout(self);
+        }
     }
 }
 
@@ -476,10 +608,12 @@ impl Component for TextInput {
             placeholder,
             enabled,
             read_only,
+            formatting,
             modifier,
         } = *self;
 
         let on_submit = submit.map(|(_, callback)| callback);
+        let rich = formatting.is_some();
         let text_view = NativeView::from_parts(
             move |_| {
                 ReactiveTextView::new(
@@ -487,6 +621,7 @@ impl Component for TextInput {
                     editor,
                     single_line,
                     on_submit,
+                    rich,
                 )
             },
             |v| v.into_super().into_super().into_super(),
@@ -529,7 +664,8 @@ impl Component for TextInput {
             }
         }
 
-        if let Some(font_size) = font_size {
+        let mut font_size = font_size;
+        if !rich && let Some(font_size) = font_size.take() {
             let text_view = text_view.clone();
             ctx.create_effect(move |_, _| {
                 text_view.setFont(Some(&NSFont::systemFontOfSize(font_size.read())));
@@ -538,7 +674,10 @@ impl Component for TextInput {
         }
 
         let theme = crate::widgets::use_theme(ctx);
-        if let Some(color) = color {
+        let mut color = color;
+        if rich {
+            text_view.setDrawsBackground(false);
+        } else if let Some(color) = color.take() {
             let view = text_view.clone();
             view.setDrawsBackground(false);
             ctx.create_effect(move |_, _| {
@@ -563,7 +702,7 @@ impl Component for TextInput {
                     Some(super::label::native_color(placeholder_color.read()));
                 view.setNeedsDisplay(true);
             });
-        } else if let Some(theme) = theme {
+        } else if let Some(theme) = theme.clone() {
             let view = text_view.clone();
             ctx.create_effect(move |_, _| {
                 *view.ivars().placeholder_color.borrow_mut() = Some(super::label::native_color(
@@ -584,11 +723,41 @@ impl Component for TextInput {
         }
 
         let view = text_view.clone();
+        let mut projected = None;
         ctx.create_effect(move |_, _| {
             view.shared().editor.with_state(|_| ());
             if view.sync() && view.ivars().placeholder.borrow().is_some() {
                 view.setNeedsDisplay(true);
             }
+            let Some(formatting) = &formatting else {
+                return;
+            };
+            let (content, typing) = formatting.read();
+            let size = font_size
+                .as_ref()
+                .map_or_else(NSFont::systemFontSize, |size| size.read());
+            let color = color.as_ref().map_or_else(
+                || {
+                    theme
+                        .as_ref()
+                        .map_or(Color::Label, |theme| theme.read().colors.text_primary)
+                },
+                |color| color.read(),
+            );
+            let shared = view.shared();
+            if view.hasMarkedText()
+                || shared.editor.with_state_untracked(|state| {
+                    state.composition.is_some() || state.text != content.text()
+                })
+            {
+                return;
+            }
+            let current = (content, size, color);
+            let update_runs =
+                shared.formatting_dirty.replace(false) || projected.as_ref() != Some(&current);
+            view.show_formatting(&current.0, typing, size, color, update_runs);
+            view.setInsertionPointColor(Some(&super::label::native_color(color)));
+            projected = Some(current);
         });
 
         ctx.on_cleanup(move || text_view.setDelegate(None));
@@ -615,6 +784,7 @@ impl crate::widgets::TextInput for TextInput {
             placeholder: None,
             enabled: None,
             read_only: None,
+            formatting: None,
             modifier: Modifier::default(),
         }
     }

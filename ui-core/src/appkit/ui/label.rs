@@ -372,7 +372,7 @@ fn apply_rich_text(
     invalidate_layout(view);
 }
 
-fn rich_font(size: f64, weight: FontWeight) -> Retained<NSFont> {
+pub(super) fn rich_font(size: f64, weight: FontWeight) -> Retained<NSFont> {
     use objc2_app_kit::{
         NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
     };
