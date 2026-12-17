@@ -11,10 +11,10 @@ use crate::widgets::{
     ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider, NativePressable,
     NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer, NavigationPlatform,
     NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
-    ReturnKey, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput, Sheet, SheetPlatform,
-    ShortcutRegistry, Slider, Stack, SurfaceStyle, TabPlatform, TabView, TextAlignment, TextEditor,
-    TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier, bind_routes,
-    bind_sheet, bind_tabs, mount_drawer_panes, row_content, row_factory,
+    ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput,
+    Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, SurfaceStyle, TabPlatform, TabView,
+    TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets,
+    WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, row_content, row_factory,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -59,6 +59,7 @@ pub enum MockKind {
 pub struct MockNode {
     pub kind: MockKind,
     pub text: String,
+    pub rich_text: Option<RichText>,
     pub detail: String,
     pub visible: bool,
     pub enabled: bool,
@@ -107,6 +108,7 @@ impl MockNode {
         Self {
             kind,
             text: String::new(),
+            rich_text: None,
             detail: String::new(),
             visible: true,
             enabled: true,
@@ -327,6 +329,23 @@ macro_rules! mock_view_type {
 }
 
 mock_view_type!(MockLabel);
+
+impl RichLabel for MockLabel {
+    fn rich(text: impl Signal<Value = RichText> + 'static) -> Self {
+        Self(Self::new(String::new()).0.bind_setup(move |view, ctx| {
+            ctx.create_effect(move |_, previous: Option<RichText>| {
+                let content = text.read();
+                if previous.as_ref() != Some(&content) {
+                    let mut node = view.borrow_mut();
+                    node.text = content.text().to_owned();
+                    node.rich_text = Some(content.clone());
+                    node.layout_invalidations += 1;
+                }
+                content
+            });
+        }))
+    }
+}
 
 impl Label for MockLabel {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
@@ -2079,6 +2098,42 @@ mod tests {
             }
             .into_signal(),
         )
+    }
+
+    #[test]
+    fn rich_label_updates_text_and_runs_together() {
+        use crate::widgets::RichTextStyle;
+
+        let signal = RefCell::new(None);
+        let harness = TestHarness::new(|ctx| {
+            let text = ctx.create_signal(RichText::default());
+            signal.replace(Some(text.clone()));
+            ctx.child(MockLabel::rich(text).selectable(true));
+        });
+        let signal = signal.into_inner().unwrap();
+        let label = harness.root().borrow().children[0].1.clone();
+        let mut builder = RichText::builder();
+        builder.push("A 🦀 ").push_styled(
+            "bold",
+            RichTextStyle {
+                weight: Some(FontWeight::Bold),
+                ..Default::default()
+            },
+        );
+        let content = builder.build();
+        signal.update(content.clone());
+        harness.tick();
+        {
+            let node = label.borrow();
+            assert_eq!(node.text, "A 🦀 bold");
+            assert_eq!(node.rich_text.as_ref(), Some(&content));
+            assert!(node.selectable);
+        }
+        signal.update(RichText::default());
+        harness.tick();
+        let node = label.borrow();
+        assert!(node.text.is_empty());
+        assert!(node.rich_text.as_ref().unwrap().runs().is_empty());
     }
 
     #[test]

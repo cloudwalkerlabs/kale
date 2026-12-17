@@ -42,6 +42,25 @@ Every builder method takes a `Signal`, so font size, color, weight, alignment, l
 
 `selectable(...)` defaults to `false` to preserve lightweight label behavior (including `UILabel` on iOS). When enabled, each backend exposes native text selection and copy (`NSTextField::setSelectable` on AppKit, a non-editable non-scrolling `UITextView` on UIKit, `TextView::setTextIsSelectable` on Android, `gtk4::Label::set_selectable` on GTK, and `TextBlock::SetIsTextSelectionEnabled` on WinUI). Use `TextInput::read_only(true)` when you want full caret/editor semantics instead of read-only prose selection.
 
+### Inline styles
+
+Use `Label::rich` with a `Signal<Value = RichText>` when parts of one label need different styling. Build the value from plain and styled fragments.
+
+```rust
+let mut text = RichText::builder();
+text.push("Status: ").push_styled(
+    "Ready",
+    RichTextStyle {
+        weight: Some(FontWeight::Bold),
+        color: Some(Color::Accent),
+        ..Default::default()
+    },
+);
+Label::rich(text.build().into_signal()).selectable(true)
+```
+
+Styled fragments can combine weight, italic, underline, and foreground color. The label's own font and color provide the defaults, and the usual alignment, line limit, and selection builders apply to the whole label.
+
 ---
 
 ## `Button` and `Pressable`
