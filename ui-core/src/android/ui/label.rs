@@ -145,36 +145,27 @@ static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectabl
     view.call_void("setRevealOnFocusHint", "(Z)V", &[JValue::Bool(!selectable)]);
 });
 
+const STATUS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveStatusLabel";
+
+pub(crate) fn register_class(env: &mut jni::Env) {
+    use crate::android::java::{check, keep_app_class};
+
+    let class = env.find_class(jni::strings::JNIString::new(STATUS_CLASS));
+    let class = check(env, class, STATUS_CLASS);
+    keep_app_class(env, STATUS_CLASS, &class);
+}
+
 impl widgets::Label for Label {
-    fn new(text: impl Signal<Value = String> + 'static) -> Self {
-        NativeView::from_parts(
-            |ctx| TextView(super::new_view(ctx, "android/widget/TextView")),
-            Into::into,
-            |_, _| {},
-            Default::default(),
-            &super::VIEW_REGISTRY_KEY,
-        )
-        .bind(PROP_TEXT, text)
-        .bind_keyed("alignment", |view, ctx| {
-            let direction = ctx.use_context(&LAYOUT_DIRECTION);
-            PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
-                let dir = direction
-                    .as_ref()
-                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
-                TextAlignment::Leading.resolve(dir)
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
+        base_label(STATUS_CLASS).bind_setup(move |view, ctx| {
+            crate::widgets::accessibility::observe_status(ctx, status, move |text| {
+                view.set_text("setStatusText", &text);
             });
         })
-        .bind_theme_default("color", |view, ctx, theme| {
-            PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
-        })
-        .bind_theme_default("font_size", |view, ctx, theme| {
-            PROP_FONT_SIZE
-                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
-        })
-        .bind_theme_default("font_weight", |view, ctx, theme| {
-            PROP_WEIGHT
-                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
-        })
+    }
+
+    fn new(text: impl Signal<Value = String> + 'static) -> Self {
+        base_label("android/widget/TextView").bind(PROP_TEXT, text)
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
@@ -216,6 +207,34 @@ impl widgets::Label for Label {
             PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
         })
     }
+}
+
+fn base_label(class: &'static str) -> Label {
+    NativeView::from_parts(
+        move |ctx| TextView(super::new_view(ctx, class)),
+        Into::into,
+        |_, _| {},
+        Default::default(),
+        &super::VIEW_REGISTRY_KEY,
+    )
+    .bind_keyed("alignment", |view, ctx| {
+        let direction = ctx.use_context(&LAYOUT_DIRECTION);
+        PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
+            let dir = direction
+                .as_ref()
+                .map_or(LayoutDirection::Ltr, |dir| dir.read());
+            TextAlignment::Leading.resolve(dir)
+        });
+    })
+    .bind_theme_default("color", |view, ctx, theme| {
+        PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
+    })
+    .bind_theme_default("font_size", |view, ctx, theme| {
+        PROP_FONT_SIZE.bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
+    })
+    .bind_theme_default("font_weight", |view, ctx, theme| {
+        PROP_WEIGHT.bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+    })
 }
 
 pub(super) fn semantic_color(view: &JavaObject, attribute: &str, fallback: u32) -> u32 {

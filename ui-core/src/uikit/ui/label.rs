@@ -213,6 +213,63 @@ static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, select
 });
 
 impl crate::widgets::Label for Label {
+    // The queued speech attribute also works on the iOS 16 deployment target.
+    #[allow(deprecated)]
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
+        use crate::apple::app_loop::after_native_callback;
+        use crate::widgets::accessibility::observe_status;
+        use objc2::runtime::AnyObject;
+        use objc2::{AnyThread, MainThreadOnly};
+        use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber};
+        use objc2_ui_kit::{
+            UIAccessibilityAnnouncementNotification, UIAccessibilityPostNotification,
+            UIAccessibilitySpeechAttributeQueueAnnouncement,
+        };
+        use std::cell::RefCell;
+
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        let mut label = Self::new(move || text.read().text);
+        label.view = label.view.bind_setup(move |view, ctx| {
+            let pending = Rc::new(RefCell::new(String::new()));
+            let post = after_native_callback(view.as_ui_view().mtm(), {
+                let pending = pending.clone();
+                move || {
+                    if view.as_ui_view().window().is_none() {
+                        return;
+                    }
+                    let text = NSString::from_str(&pending.borrow());
+                    let queue = NSNumber::new_bool(true);
+                    // Queue polite status speech behind speech already in progress.
+                    unsafe {
+                        let attributes = NSDictionary::<NSString, AnyObject>::from_slices(
+                            &[UIAccessibilitySpeechAttributeQueueAnnouncement],
+                            &[&queue],
+                        );
+                        let announcement = NSAttributedString::initWithString_attributes(
+                            NSAttributedString::alloc(),
+                            &text,
+                            Some(&attributes),
+                        );
+                        UIAccessibilityPostNotification(
+                            UIAccessibilityAnnouncementNotification,
+                            Some(&announcement),
+                        );
+                    }
+                }
+            });
+            observe_status(ctx, status, move |text| {
+                if text.is_empty() {
+                    return;
+                }
+                *pending.borrow_mut() = text;
+                post();
+            });
+        });
+        label
+    }
+
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         let use_text_view = Rc::new(Cell::new(false));
         let create_text_view = use_text_view.clone();

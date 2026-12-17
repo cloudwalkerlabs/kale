@@ -249,8 +249,9 @@ before adding new structural hosts.
   `Primary+K`/`Primary+F`/`/`/`Escape` scoped to visible messages + `Primary+R`
   refresh; query, filter, and scroll retention across reader Back navigation).
 - [x] Prototype keyed multi-selection, bulk actions, and move/archive undo in JMAP Mail.
-- [ ] Prototype native row swipe actions and automatic accessibility announcements
-  for status banners.
+- [x] Prototype swipe-to-archive on UIKit and Android, with the row context menu
+  offering Archive across all backends. Mail status banners request native
+  accessibility announcements on all five backends (GTK 4.14+ for speech).
 - [ ] Prototype compose/IME/draft recovery, isolated HTML reader and OS attachment handling,
   OS secret storage and offline recovery, and background sync + notification
   deep-linking.

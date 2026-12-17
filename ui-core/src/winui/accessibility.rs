@@ -50,3 +50,78 @@ impl NativeAccessibility for UIElement {
         });
     }
 }
+
+// The current naui-winui3 projection omits Microsoft.UI.Xaml.Automation.Peers.
+// This subset uses the interface IDs and vtable order in Microsoft.UI.Xaml.winmd.
+mod peers {
+    use std::ffi::c_void;
+    use windows_core::{HRESULT, IInspectable_Vtbl, RuntimeName, imp::define_interface};
+
+    pub struct FrameworkElementAutomationPeer;
+
+    impl RuntimeName for FrameworkElementAutomationPeer {
+        const NAME: &'static str =
+            "Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer";
+    }
+
+    define_interface!(
+        FrameworkElementAutomationPeerStatics,
+        FrameworkElementAutomationPeerStaticsVtable,
+        0x081f6fbe_6500_528a_a506_f5a4d41ddf6c
+    );
+    #[repr(C)]
+    pub struct FrameworkElementAutomationPeerStaticsVtable {
+        base: IInspectable_Vtbl,
+        from_element: usize,
+        pub create_peer_for_element:
+            unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT,
+    }
+
+    define_interface!(
+        AutomationPeer,
+        AutomationPeerVtable,
+        0xe51d3e4e_34f0_568c_999f_6277e2afe6d7
+    );
+    #[repr(C)]
+    pub struct AutomationPeerVtable {
+        base: IInspectable_Vtbl,
+        preceding_methods: [usize; 51],
+        pub raise_notification_event:
+            unsafe extern "system" fn(*mut c_void, i32, i32, *mut c_void, *mut c_void) -> HRESULT,
+    }
+
+    pub const OTHER: i32 = 4;
+    pub const CURRENT_THEN_MOST_RECENT: i32 = 4;
+}
+
+pub(super) fn announce(view: &UIElement, text: &str) -> windows_core::Result<()> {
+    use peers::{
+        AutomationPeer, CURRENT_THEN_MOST_RECENT, FrameworkElementAutomationPeer,
+        FrameworkElementAutomationPeerStatics, OTHER,
+    };
+    use windows_core::{Interface, factory};
+
+    let statics =
+        factory::<FrameworkElementAutomationPeer, FrameworkElementAutomationPeerStatics>()?;
+    let mut peer = std::ptr::null_mut();
+    let message = super::hstring(text);
+    let activity = super::hstring("Reactive.Status");
+    // CreatePeerForElement returns an owned IAutomationPeer pointer when the
+    // element supports automation. Both strings live through the synchronous call.
+    unsafe {
+        (statics.vtable().create_peer_for_element)(statics.as_raw(), view.as_raw(), &mut peer)
+            .ok()?;
+        if !peer.is_null() {
+            let peer = AutomationPeer::from_raw(peer);
+            (peer.vtable().raise_notification_event)(
+                peer.as_raw(),
+                OTHER,
+                CURRENT_THEN_MOST_RECENT,
+                std::mem::transmute_copy(&message),
+                std::mem::transmute_copy(&activity),
+            )
+            .ok()?;
+        }
+    }
+    Ok(())
+}

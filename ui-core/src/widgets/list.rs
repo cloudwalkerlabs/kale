@@ -100,6 +100,12 @@ pub trait List: Component + WithModifier + Sized + 'static {
 
     fn orientation(self, orientation: ListOrientation) -> Self;
 
+    /// Enables native trailing-edge swipe actions for a vertical list on UIKit
+    /// and Android. Rows supply their action with [`register_trailing_swipe_action`].
+    fn trailing_swipe_actions(self) -> Self {
+        self
+    }
+
     /// Binds app-owned scroll state to this list.
     fn state(self, state: ListState) -> Self;
 }
@@ -128,6 +134,50 @@ pub(crate) type RowItemHook = Rc<RefCell<Option<Box<dyn Fn(&dyn Any)>>>>;
 
 pub(crate) static ROW_ITEM_HOOK: ContextKey<RowItemHook> = ContextKey::new();
 
+/// A single native swipe action. The callback returns whether it could run.
+pub struct SwipeAction {
+    pub title: String,
+    pub run: Box<dyn Fn() -> bool>,
+}
+
+type SwipeProvider = Rc<dyn Fn() -> Option<SwipeAction>>;
+#[derive(Default)]
+struct RowSwipeState {
+    provider: Option<SwipeProvider>,
+    revision: u64,
+}
+
+type SwipeSlot = Rc<RefCell<RowSwipeState>>;
+static ROW_SWIPE_ACTION: ContextKey<SwipeSlot> = ContextKey::new();
+
+/// Installs a trailing action for the current row. The provider is queried
+/// when the native gesture starts and should read the row's current item.
+pub fn register_trailing_swipe_action(
+    ctx: &SetupContext,
+    action: impl Fn() -> Option<SwipeAction> + 'static,
+) {
+    if let Some(slot) = ctx.use_context(&ROW_SWIPE_ACTION) {
+        let slot = slot.read();
+        let action: SwipeProvider = Rc::new(action);
+        {
+            let mut state = slot.borrow_mut();
+            state.provider = Some(action.clone());
+            state.revision = state.revision.wrapping_add(1);
+        }
+        ctx.on_cleanup(move || {
+            let mut state = slot.borrow_mut();
+            if state
+                .provider
+                .as_ref()
+                .is_some_and(|value| Rc::ptr_eq(value, &action))
+            {
+                state.provider = None;
+                state.revision = state.revision.wrapping_add(1);
+            }
+        });
+    }
+}
+
 /// One row of a platform list: a component set up under the list, the native
 /// view it produced, and the signal that carries its item. Dropping the row
 /// disposes the component.
@@ -135,6 +185,7 @@ pub struct ListRow<V: 'static, I: 'static> {
     host: HostedView<V>,
     item: StoredSignal<I>,
     on_item: RowItemHook,
+    swipe: SwipeSlot,
 }
 
 impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
@@ -149,7 +200,9 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
     ) -> Self {
         let item = scope.create_signal(item);
         let on_item: RowItemHook = Rc::new(RefCell::new(None));
+        let swipe: SwipeSlot = Rc::default();
         let host = HostedView::new(scope, list, registry_key, |ctx| {
+            ctx.set_static_context(&ROW_SWIPE_ACTION, swipe.clone());
             ctx.set_static_context(&ROW_ITEM_HOOK, on_item.clone());
             factory(item.clone().read_only()).setup(ctx);
         });
@@ -157,12 +210,32 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             host,
             item,
             on_item,
+            swipe,
         }
     }
 
     /// The row's native view, if its component registered one.
     pub fn view(&self) -> Option<V> {
         self.host.view()
+    }
+
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
+    pub(crate) fn swipe_action(&self) -> Option<SwipeAction> {
+        let (provider, revision) = {
+            let state = self.swipe.borrow();
+            (state.provider.clone()?, state.revision)
+        };
+        let SwipeAction { title, run } = provider()?;
+        let current = Rc::downgrade(&self.swipe);
+        Some(SwipeAction {
+            title,
+            run: Box::new(move || {
+                current
+                    .upgrade()
+                    .is_some_and(|state| state.borrow().revision == revision)
+                    && run()
+            }),
+        })
     }
 
     /// Hands the row a new item; the signal only stays quiet if `comparator`
@@ -184,6 +257,10 @@ impl<V: Clone + 'static, I: 'static> ListRow<V, I> {
             changed
         });
         if changed {
+            {
+                let mut state = self.swipe.borrow_mut();
+                state.revision = state.revision.wrapping_add(1);
+            }
             if let Some(hook) = self.on_item.borrow().as_ref() {
                 hook(item);
             }
@@ -404,6 +481,33 @@ mod tests {
         row.set_item(&entry(2), &ByLabel);
         tick(&scope);
         assert_eq!(*seen_id.borrow(), 2);
+    }
+
+    #[test]
+    fn a_swipe_started_before_rebinding_cannot_act_on_the_recycled_row() {
+        let scope = ReactiveScope::new();
+        let row = ListRow::new(&scope, list_component(&scope), &KEY, "a", |item| {
+            Box::new(move |ctx: &mut SetupContext| {
+                register_trailing_swipe_action(ctx, move || {
+                    Some(SwipeAction {
+                        title: item.read().into(),
+                        run: Box::new(|| true),
+                    })
+                });
+            })
+        });
+
+        let first = row.swipe_action().unwrap();
+        assert_eq!(first.title, "a");
+        assert!((first.run)());
+        row.set_item(&"b", &EqualComparator);
+        assert!(!(first.run)());
+
+        let second = row.swipe_action().unwrap();
+        assert_eq!(second.title, "b");
+        assert!((second.run)());
+        drop(row);
+        assert!(!(second.run)());
     }
 
     #[test]

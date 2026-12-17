@@ -1,10 +1,14 @@
 package io.cloudwalkerlabs.reactive;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.LinearSmoothScroller;
 import androidx.recyclerview.widget.RecyclerView;
@@ -28,6 +32,7 @@ public final class ReactiveListAdapter extends RecyclerView.Adapter<ReactiveList
     private final boolean horizontal;
     private RecyclerView view;
     private LinearLayoutManager layout;
+    private ItemTouchHelper swipeHelper;
     boolean reportScroll;
     private int alignPosition = RecyclerView.NO_POSITION;
     private int alignment;
@@ -130,6 +135,101 @@ public final class ReactiveListAdapter extends RecyclerView.Adapter<ReactiveList
         view.setRecycledViewPool(new Pool(this));
         view.setAdapter(this);
         return view;
+    }
+
+    void setSwipeEnabled(boolean enabled) {
+        if (swipeHelper != null) {
+            swipeHelper.attachToRecyclerView(null);
+            swipeHelper = null;
+        }
+        if (enabled) {
+            swipeHelper = new ItemTouchHelper(new SwipeCallback());
+            swipeHelper.attachToRecyclerView(view);
+        }
+    }
+
+    private final class SwipeCallback extends ItemTouchHelper.SimpleCallback {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private RecyclerView.ViewHolder active;
+        private String title;
+
+        SwipeCallback() {
+            super(0, ItemTouchHelper.START);
+        }
+
+        @Override
+        public int getSwipeDirs(@NonNull RecyclerView recycler, @NonNull RecyclerView.ViewHolder holder) {
+            if (nativeHandle == 0 || holder.getBindingAdapter() != ReactiveListAdapter.this
+                    || (active != null && active != holder)) {
+                return 0;
+            }
+            // ItemTouchHelper queries eligibility before entering the swipe state.
+            if (active != holder) {
+                title = nativeStartSwipe(nativeHandle, ((Holder) holder).row);
+            }
+            return title == null ? 0 : super.getSwipeDirs(recycler, holder);
+        }
+
+        @Override
+        public void onSelectedChanged(RecyclerView.ViewHolder holder, int state) {
+            if (state == ItemTouchHelper.ACTION_STATE_SWIPE) {
+                active = holder;
+            }
+            super.onSelectedChanged(holder, state);
+        }
+
+        @Override
+        public boolean onMove(@NonNull RecyclerView recycler, @NonNull RecyclerView.ViewHolder from,
+                @NonNull RecyclerView.ViewHolder to) {
+            return false;
+        }
+
+        @Override
+        public void onSwiped(@NonNull RecyclerView.ViewHolder holder, int direction) {
+            boolean removed = active == holder && nativeHandle != 0
+                    && nativeFinishSwipe(nativeHandle, ((Holder) holder).row);
+            active = null;
+            title = null;
+            if (!removed && nativeHandle != 0) {
+                // A refresh or another command can invalidate an in-flight swipe.
+                // Reset the helper's pending removal and snap the row back.
+                setSwipeEnabled(true);
+            }
+        }
+
+        @Override
+        public void clearView(@NonNull RecyclerView recycler, @NonNull RecyclerView.ViewHolder holder) {
+            super.clearView(recycler, holder);
+            if (holder == active) {
+                active = null;
+                title = null;
+            }
+        }
+
+        @Override
+        public void onChildDraw(@NonNull Canvas canvas, @NonNull RecyclerView recycler,
+                @NonNull RecyclerView.ViewHolder holder, float dx, float dy,
+                int state, boolean isActive) {
+            if (holder == active && title != null && dx != 0) {
+                View row = holder.itemView;
+                boolean towardLeft = dx < 0;
+                float edge = towardLeft ? row.getRight() : row.getLeft();
+                float left = towardLeft ? edge + dx : edge;
+                float right = towardLeft ? edge : edge + dx;
+                canvas.save();
+                canvas.clipRect(left, row.getTop(), right, row.getBottom());
+                paint.setColor(0xff175b9c);
+                canvas.drawPaint(paint);
+                paint.setColor(Color.WHITE);
+                paint.setTextSize(14 * row.getResources().getDisplayMetrics().scaledDensity);
+                paint.setTextAlign(towardLeft ? Paint.Align.RIGHT : Paint.Align.LEFT);
+                float inset = 16 * row.getResources().getDisplayMetrics().density;
+                float baseline = (row.getTop() + row.getBottom() - paint.ascent() - paint.descent()) / 2;
+                canvas.drawText(title, towardLeft ? edge - inset : edge + inset, baseline, paint);
+                canvas.restore();
+            }
+            super.onChildDraw(canvas, recycler, holder, dx, dy, state, isActive);
+        }
     }
 
     @Override
@@ -238,4 +338,6 @@ public final class ReactiveListAdapter extends RecyclerView.Adapter<ReactiveList
             float offset, boolean scrolling, boolean back, boolean forward);
 
     private static native void nativeRelease(long handle, long row);
+    private static native String nativeStartSwipe(long handle, long row);
+    private static native boolean nativeFinishSwipe(long handle, long row);
 }

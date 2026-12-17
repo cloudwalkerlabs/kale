@@ -79,6 +79,55 @@ static PROP_SELECTABLE: Prop<Label, Retained<NSTextField>, bool> = Prop::new(|vi
 });
 
 impl crate::widgets::Label for Label {
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
+        use crate::apple::app_loop::after_native_callback;
+        use crate::widgets::accessibility::observe_status;
+        use objc2::MainThreadOnly;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::{
+            NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+            NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
+            NSAccessibilityPriorityLevel,
+        };
+        use objc2_foundation::{NSDictionary, NSNumber};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        Self::new(move || text.read().text).bind_setup(move |view, ctx| {
+            let pending = Rc::new(RefCell::new(String::new()));
+            let post = after_native_callback(view.mtm(), {
+                let pending = pending.clone();
+                move || {
+                    let Some(window) = view.window() else { return };
+                    let text = NSString::from_str(&pending.borrow());
+                    let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);
+                    // The notification takes a string and a numeric priority.
+                    unsafe {
+                        let info = NSDictionary::<NSString, AnyObject>::from_slices(
+                            &[NSAccessibilityAnnouncementKey, NSAccessibilityPriorityKey],
+                            &[&text, &priority],
+                        );
+                        NSAccessibilityPostNotificationWithUserInfo(
+                            &window,
+                            NSAccessibilityAnnouncementRequestedNotification,
+                            Some(&info),
+                        );
+                    }
+                }
+            });
+            observe_status(ctx, status, move |text| {
+                if text.is_empty() {
+                    return;
+                }
+                *pending.borrow_mut() = text;
+                post();
+            });
+        })
+    }
+
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
             move |_| {

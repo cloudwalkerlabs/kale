@@ -57,6 +57,50 @@ static PROP_SELECTABLE: Prop<Label, TextBlock, bool> = Prop::new(|view, selectab
 });
 
 impl widgets::Label for Label {
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
+        use crate::widgets::accessibility::observe_status;
+        use naui_winui3::Microsoft::UI::Xaml::RoutedEventHandler;
+        use std::sync::{Arc, Mutex};
+
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        Self::new(move || text.read().text).bind_setup(move |view, ctx| {
+            let pending = Arc::new(Mutex::new(None::<String>));
+            let loaded = view.Loaded(&RoutedEventHandler::new({
+                let pending = pending.clone();
+                let view = view.clone();
+                move |_, _| {
+                    let text = pending.lock().expect("pending status").take();
+                    if let Some(text) = text {
+                        super::ignore_error(super::accessibility::announce(
+                            &super::to_element(&view),
+                            &text,
+                        ));
+                    }
+                    Ok(())
+                }
+            }));
+            if let Ok(token) = loaded {
+                let view = view.clone();
+                ctx.on_cleanup(move || super::ignore_error(view.RemoveLoaded(token)));
+            }
+
+            observe_status(ctx, status, move |text| {
+                if view.IsLoaded().unwrap_or(false) {
+                    if !text.is_empty() {
+                        super::ignore_error(super::accessibility::announce(
+                            &super::to_element(&view),
+                            &text,
+                        ));
+                    }
+                } else {
+                    *pending.lock().expect("pending status") = (!text.is_empty()).then_some(text);
+                }
+            });
+        })
+    }
+
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
         NativeView::from_parts(
             |_| {

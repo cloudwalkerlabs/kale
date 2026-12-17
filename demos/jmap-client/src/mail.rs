@@ -148,6 +148,7 @@ impl UndoMove {
 
 #[derive(Clone)]
 pub struct BulkStatus {
+    pub revision: u64,
     pub text: String,
     undo: Option<UndoMove>,
 }
@@ -427,6 +428,24 @@ impl Mail {
             .cloned()
     }
 
+    pub fn can_archive_row(&self, id: &MessageId) -> bool {
+        !self.selecting.read()
+            && self.can_mutate()
+            && self.archive_folder().is_some()
+            && self.rows.read().iter().any(|row| &row.id == id)
+    }
+
+    pub fn archive_row(&self, id: MessageId) -> bool {
+        if !self.can_archive_row(&id) {
+            return false;
+        }
+        let Some(folder) = self.archive_folder() else {
+            return false;
+        };
+        self.move_checked(Rc::from([id]), folder);
+        true
+    }
+
     pub fn mark_checked_read(&self) {
         self.apply_action_with(self.checked_ids(), Action::Seen(true), Some("Marked read"));
     }
@@ -501,13 +520,21 @@ impl Mail {
     }
 
     fn show_undone(&self, undo: &UndoMove) {
-        self.bulk_status.update(Some(BulkStatus {
-            text: format!(
+        self.publish_bulk_status(
+            format!(
                 "Move undone for {} {}",
                 undo.rows.len(),
                 message_count(undo.rows.len())
             ),
-            undo: None,
+            None,
+        );
+    }
+
+    fn publish_bulk_status(&self, text: String, undo: Option<UndoMove>) {
+        self.bulk_status.update(Some(BulkStatus {
+            revision: self.next_sequence(),
+            text,
+            undo,
         }));
     }
 
@@ -666,21 +693,20 @@ impl Mail {
             Completion::Single => {}
             Completion::Bulk(text) => {
                 self.end_selection();
-                self.bulk_status
-                    .update(Some(BulkStatus { text, undo: None }));
+                self.publish_bulk_status(text, None);
             }
             Completion::Move(mut undo) => {
                 self.end_selection();
                 undo.generation = self.rows_generation.get();
-                self.bulk_status.update(Some(BulkStatus {
-                    text: format!(
+                self.publish_bulk_status(
+                    format!(
                         "Moved {} {} to {}",
                         undo.rows.len(),
                         message_count(undo.rows.len()),
                         undo.to.name
                     ),
-                    undo: Some(undo),
-                }));
+                    Some(undo),
+                );
             }
             Completion::Undo(undo) => {
                 if undo.generation == self.rows_generation.get() {
@@ -1198,6 +1224,50 @@ mod tests {
         mail.choose_folder(mail.archive_folder().unwrap());
         assert!(mail.rows.read().iter().all(|row| !ids.contains(&row.id)));
         assert!(mail.bulk_status.read().is_none());
+    }
+
+    #[test]
+    fn sample_row_archive_respects_selection_mode_and_can_be_undone() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_sample();
+        let initial = mail.rows.read();
+        let id = initial[0].id.clone();
+
+        mail.selecting.update(true);
+        assert!(!mail.archive_row(id.clone()));
+        assert_eq!(mail.rows.read(), initial);
+        mail.end_selection();
+
+        assert!(mail.archive_row(id.clone()));
+        assert!(!mail.archive_row(id));
+        assert_eq!(
+            mail.bulk_status.read().unwrap().text,
+            "Moved 1 message to Archive"
+        );
+        assert!(mail.bulk_status.read().unwrap().can_undo());
+
+        mail.undo_move();
+        assert_eq!(mail.rows.read(), initial);
+        assert_eq!(
+            mail.bulk_status.read().unwrap().text,
+            "Move undone for 1 message"
+        );
+    }
+
+    #[test]
+    fn successive_archives_publish_distinct_status_revisions() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_sample();
+
+        assert!(mail.archive_row(mail.rows.read()[0].id.clone()));
+        let first = mail.bulk_status.read().unwrap();
+        assert!(mail.archive_row(mail.rows.read()[0].id.clone()));
+        let second = mail.bulk_status.read().unwrap();
+
+        assert_eq!(first.text, second.text);
+        assert!(first.revision < second.revision);
     }
 
     #[test]
