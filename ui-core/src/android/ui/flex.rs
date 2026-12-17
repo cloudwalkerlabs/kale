@@ -6,7 +6,7 @@
 
 use super::layout::{
     ViewGroupLayout, attach, attached_layout, force_layout_view, layout_view, measure_spec,
-    measure_view, new_layout_view, resolve_size,
+    measure_view, new_layout_view, request_layout, resolve_size,
 };
 use super::{FlexLayout, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
@@ -255,21 +255,18 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
             );
         }
         let index = next.map_or(-1, |next| {
-            self.layout
-                .call(
-                    "indexOfChild",
-                    "(Landroid/view/View;)I",
-                    &[JValue::Object(next.as_obj())],
-                )
-                .i()
-                .expect("int return")
+            self.layout.call_int_with_args(
+                "indexOfChild",
+                "(Landroid/view/View;)I",
+                &[JValue::Object(next.as_obj())],
+            )
         });
         self.layout.call_void(
             "addView",
             "(Landroid/view/View;I)V",
             &[JValue::Object(view.as_obj()), JValue::Int(index)],
         );
-        self.layout.call_void("requestLayout", "()V", &[]);
+        request_layout(&self.layout);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: JavaObject) {
@@ -314,7 +311,7 @@ impl Component for Flex {
 
         let tracker = ctx.create_fn_tracking({
             let layout = layout.clone();
-            move || layout.call_void("requestLayout", "()V", &[])
+            move || request_layout(&layout)
         });
         let state = Rc::new(FlexState {
             tree: RefCell::new(tree),
@@ -353,7 +350,7 @@ impl Component for Flex {
                     tree.set_props(props.read());
                     tree.set_direction(direction);
                 }
-                layout.call_void("requestLayout", "()V", &[]);
+                request_layout(&layout);
             }
         });
 

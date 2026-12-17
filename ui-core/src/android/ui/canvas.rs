@@ -2,14 +2,15 @@
 //! `io.cloudwalkerlabs.reactive.ReactiveCanvasView` (`android.graphics.Canvas`).
 
 use crate::android::JavaObject;
-use crate::android::java::{app_class, check, keep_app_class};
+use crate::android::java::{app_class, check, keep_app_class, with_env};
 use crate::widgets::{
     self, CanvasSize, Color, DrawContext, LineCap, LineJoin, Modifier, NativeView, Path,
     PathSegment, Point, Rect, StrokeStyle, WithModifier,
 };
 use jni::objects::{JClass, JObject, JValue};
+use jni::strings::JNIString;
 use jni::sys::{jfloat, jlong};
-use jni::{JNIEnv, NativeMethod};
+use jni::{Env, EnvUnowned, NativeMethod};
 use reactive_core::{Component, FunctionTracker, SetupContext};
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -238,23 +239,22 @@ impl DrawContext for EncodedCanvas<'_> {
 /// Registers `ReactiveCanvasView` native methods if the class is present in the
 /// app's Android AAR. Missing classes are ignored during `JNI_OnLoad` so apps
 /// pinned to an older AAR that never mount a [`Canvas`] continue to start up.
-pub(crate) fn try_register_natives(env: &mut JNIEnv) {
-    let Ok(found) = env.find_class(CLASS) else {
+pub(crate) fn try_register_natives(env: &mut Env) {
+    let Ok(found) = env.find_class(JNIString::new(CLASS)) else {
         let _ = env.exception_clear();
         return;
     };
-    let methods = [NativeMethod {
-        name: "nativeDraw".into(),
-        sig: "(JLandroid/graphics/Canvas;FF)V".into(),
-        fn_ptr: native_draw as *mut c_void,
-    }];
-    let result = env.register_native_methods(&found, &methods);
+    let name = JNIString::new("nativeDraw");
+    let sig = JNIString::new("(JLandroid/graphics/Canvas;FF)V");
+    let methods =
+        [unsafe { NativeMethod::from_raw_parts(&name, &sig, native_draw as *mut c_void) }];
+    let result = unsafe { env.register_native_methods(&found, &methods) };
     check(env, result, CLASS);
     keep_app_class(env, CLASS, &found);
 }
 
 extern "system" fn native_draw(
-    mut env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     canvas: JObject,
@@ -275,40 +275,30 @@ extern "system" fn native_draw(
         return;
     }
 
-    let int_arr = check(
-        &env,
-        env.new_int_array(encoded.ints.len() as i32),
-        "canvas int array",
-    );
-    check(
-        &env,
-        env.set_int_array_region(&int_arr, 0, &encoded.ints),
-        "set canvas int array",
-    );
-    let float_arr = check(
-        &env,
-        env.new_float_array(encoded.floats.len() as i32),
-        "canvas float array",
-    );
-    check(
-        &env,
-        env.set_float_array_region(&float_arr, 0, &encoded.floats),
-        "set canvas float array",
-    );
+    with_env(|env| {
+        let int_arr = env.new_int_array(encoded.ints.len());
+        let int_arr = check(env, int_arr, "canvas int array");
+        let int_res = int_arr.set_region(env, 0, &encoded.ints);
+        check(env, int_res, "set canvas int array");
+        let float_arr = env.new_float_array(encoded.floats.len());
+        let float_arr = check(env, float_arr, "canvas float array");
+        let float_res = float_arr.set_region(env, 0, &encoded.floats);
+        check(env, float_res, "set canvas float array");
 
-    let result = env.call_method(
-        state.view.as_obj(),
-        "replay",
-        "(Landroid/graphics/Canvas;[I[F)V",
-        &[
-            JValue::Object(&canvas),
-            JValue::Object(&int_arr),
-            JValue::Object(&float_arr),
-        ],
-    );
-    check(&env, result, "ReactiveCanvasView.replay");
-    let _ = env.delete_local_ref(int_arr);
-    let _ = env.delete_local_ref(float_arr);
+        let result = env.call_method(
+            state.view.as_obj(),
+            jni::jni_str!("replay"),
+            jni::jni_sig!("(Landroid/graphics/Canvas;[I[F)V"),
+            &[
+                JValue::Object(&canvas),
+                JValue::Object(&int_arr),
+                JValue::Object(&float_arr),
+            ],
+        );
+        check(env, result, "ReactiveCanvasView.replay");
+        env.delete_local_ref(int_arr);
+        env.delete_local_ref(float_arr);
+    });
 }
 
 pub struct Canvas(NativeView<JavaObject, super::CanvasView>);

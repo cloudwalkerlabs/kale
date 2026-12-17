@@ -3,7 +3,7 @@ use crate::android::callback::new_callback;
 use crate::android::java::{check, keep_app_class};
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
-use jni::JNIEnv;
+use jni::Env;
 use jni::objects::{JObject, JValue};
 use reactive_core::{Component, SetupContext, Signal};
 
@@ -16,8 +16,8 @@ const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactivePressable";
 const CLICK: &str = "setOnClickListener";
 const CLICK_SIG: &str = "(Landroid/view/View$OnClickListener;)V";
 
-pub(crate) fn register_class(env: &mut JNIEnv) {
-    let class = env.find_class(CLASS);
+pub(crate) fn register_class(env: &mut Env) {
+    let class = env.find_class(jni::strings::JNIString::new(CLASS));
     let class = check(env, class, CLASS);
     keep_app_class(env, CLASS, &class);
 }
@@ -59,7 +59,7 @@ impl widgets::Pressable for Pressable {
         self.bind_enabled(enabled, |button, enabled| {
             button
                 .0
-                .call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled.into())]);
+                .call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled)]);
         })
     }
 
@@ -67,7 +67,7 @@ impl widgets::Pressable for Pressable {
         self.bind_state("selected", selected, |button, selected| {
             button
                 .0
-                .call_void("setSelected", "(Z)V", &[JValue::Bool(selected.into())]);
+                .call_void("setSelected", "(Z)V", &[JValue::Bool(selected)]);
         })
     }
 }

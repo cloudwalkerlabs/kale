@@ -1,13 +1,13 @@
 use crate::android::callback::new_callback;
 use crate::android::{JavaObject, java};
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
-use jni::JNIEnv;
+use jni::Env;
 use jni::objects::JValue;
 use reactive_core::SetupContext;
 
 const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveTabView";
 
-pub(crate) fn register_class(env: &mut JNIEnv) {
+pub(crate) fn register_class(env: &mut Env) {
     crate::android::app::register(env, CLASS, &[]);
 }
 
@@ -31,8 +31,8 @@ impl TabPlatform for super::platform::Android {
                         let callback = new_callback(move || {
                             selected.update_if_changes(tab_index);
                         });
-                        let env = java::env();
-                        let java_title = java::check(&env, env.new_string(title), "tab title");
+                        java::with_env(|env| {
+                        let java_title = env.new_string(title);                        let java_title = java::check(env, java_title, "tab title");
                         native.call_void(
                             "addTab",
                             "(Ljava/lang/String;Landroid/view/View;Lio/cloudwalkerlabs/reactive/NativeCallback;)V",
@@ -42,8 +42,9 @@ impl TabPlatform for super::platform::Android {
                                 JValue::Object(callback.as_obj()),
                             ],
                         );
-                        let _ = env.delete_local_ref(java_title);
+                        env.delete_local_ref(java_title);
                         ctx.on_cleanup(move || callback.call_void("release", "()V", &[]));
+                        })
                     },
                     {
                         let native = native.clone();

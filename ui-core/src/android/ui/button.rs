@@ -26,9 +26,8 @@ impl Button {
 pub static PROP_TITLE: Prop<Button, ButtonView, String> =
     Prop::new(|view, title| view.set_text("setText", &title));
 
-pub static PROP_ENABLED: Prop<Button, ButtonView, bool> = Prop::new(|view, enabled| {
-    view.call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled.into())])
-});
+pub static PROP_ENABLED: Prop<Button, ButtonView, bool> =
+    Prop::new(|view, enabled| view.call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled)]));
 
 const SET_ON_CLICK: &str = "setOnClickListener";
 const SET_ON_CLICK_SIG: &str = "(Landroid/view/View$OnClickListener;)V";

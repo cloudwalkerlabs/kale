@@ -4,7 +4,7 @@ use crate::widgets::{
     Alert, AlertActionRole, AlertPlatform, ContextMenu, ContextMenuPlatform, HostedView,
     NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
 };
-use jni::JNIEnv;
+use jni::Env;
 use jni::objects::{JObject, JValue};
 use reactive_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
@@ -12,40 +12,36 @@ use std::rc::Rc;
 
 const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
 
-pub(crate) fn register_class(env: &mut JNIEnv) {
+pub(crate) fn register_class(env: &mut Env) {
     crate::android::app::register(env, CLASS, &[]);
 }
 
-fn new_string_array<'a>(env: &mut JNIEnv<'a>, items: &[String]) -> jni::objects::JObjectArray<'a> {
-    let string_class = env.find_class("java/lang/String");
+fn new_string_array<'a>(env: &mut Env<'a>, items: &[String]) -> jni::objects::JObjectArray<'a> {
+    let string_class = env.find_class(jni::jni_str!("java/lang/String"));
     let string_class = java::check(env, string_class, "String");
     let array = env.new_object_array(items.len() as i32, &string_class, JObject::null());
     let array = java::check(env, array, "String[]");
     for (index, text) in items.iter().enumerate() {
         let jstr = env.new_string(text);
         let jstr = java::check(env, jstr, "alert/menu label");
-        let res = env.set_object_array_element(&array, index as i32, &jstr);
+        let res = array.set_element(env, index, &jstr);
         java::check(env, res, "set String[]");
-        let _ = env.delete_local_ref(jstr);
+        env.delete_local_ref(jstr);
     }
-    let _ = env.delete_local_ref(string_class);
+    env.delete_local_ref(string_class);
     array
 }
 
 fn new_callback_array<'a>(
-    env: &mut JNIEnv<'a>,
+    env: &mut Env<'a>,
     callbacks: &[JavaObject],
 ) -> jni::objects::JObjectArray<'a> {
     let cb_class =
         java::app_class(crate::android::callback::CLASS).expect("NativeCallback class registered");
-    let array = env.new_object_array(
-        callbacks.len() as i32,
-        <&jni::objects::JClass>::from(cb_class.as_obj()),
-        JObject::null(),
-    );
+    let array = env.new_object_array(callbacks.len() as i32, &**cb_class, JObject::null());
     let array = java::check(env, array, "NativeCallback[]");
     for (index, cb) in callbacks.iter().enumerate() {
-        let res = env.set_object_array_element(&array, index as i32, cb.as_obj());
+        let res = array.set_element(env, index, cb.as_obj());
         java::check(env, res, "set NativeCallback[]");
     }
     array
@@ -115,22 +111,20 @@ impl AlertPlatform for super::platform::Android {
                 });
 
                 let dialog = {
-                    let mut env = java::env();
-                    let j_title = java::check(&env, env.new_string(title.read()), "alert title");
-                    let j_message =
-                        java::check(&env, env.new_string(message.read()), "alert message");
-                    let j_labels = new_string_array(&mut env, &labels);
-                    let j_roles = java::check(
-                        &env,
-                        env.new_int_array(roles.len() as i32),
-                        "alert roles",
-                    );
+                    java::with_env(|env| {
+                    let j_title = env.new_string(title.read());
+                    let j_title = java::check(env, j_title, "alert title");
+                    let j_message = env.new_string(message.read());
+                    let j_message = java::check(env, j_message, "alert message");
+                    let j_labels = new_string_array(env, &labels);
+                    let j_roles = env.new_int_array(roles.len());
+                    let j_roles = java::check(env, j_roles, "alert roles");
                     java::check(
-                        &env,
-                        env.set_int_array_region(&j_roles, 0, &roles),
+                        env,
+                        j_roles.set_region(env, 0, &roles),
                         "set alert roles",
                     );
-                    let j_callbacks = new_callback_array(&mut env, &callbacks);
+                    let j_callbacks = new_callback_array(env, &callbacks);
                     let dialog = java::call_static_object(
                         CLASS,
                         "showAlert",
@@ -146,12 +140,13 @@ impl AlertPlatform for super::platform::Android {
                         ],
                     )
                     .expect("showAlert returned null");
-                    let _ = env.delete_local_ref(j_title);
-                    let _ = env.delete_local_ref(j_message);
-                    let _ = env.delete_local_ref(j_labels);
-                    let _ = env.delete_local_ref(j_roles);
-                    let _ = env.delete_local_ref(j_callbacks);
+                    env.delete_local_ref(j_title);
+                    env.delete_local_ref(j_message);
+                    env.delete_local_ref(j_labels);
+                    env.delete_local_ref(j_roles);
+                    env.delete_local_ref(j_callbacks);
                     dialog
+                    })
                 };
 
                 *active.borrow_mut() = Some(AndroidAlertHandle {
@@ -201,8 +196,8 @@ impl SheetPlatform for super::platform::Android {
                         JValue::Object(activity.as_obj()),
                         JValue::Object(view.as_obj()),
                         JValue::Float(peek_height_dp),
-                        JValue::Bool(u8::from(start_expanded)),
-                        JValue::Bool(u8::from(draggable)),
+                        JValue::Bool(start_expanded),
+                        JValue::Bool(draggable),
                         JValue::Object(on_dismiss.as_obj()),
                     ],
                 )
@@ -249,9 +244,9 @@ impl ContextMenuPlatform for super::platform::Android {
                     })
                     .collect();
                 {
-                    let mut env = java::env();
-                    let j_labels = new_string_array(&mut env, &labels);
-                    let j_callbacks = new_callback_array(&mut env, &callbacks);
+                    java::with_env(|env| {
+                    let j_labels = new_string_array(env, &labels);
+                    let j_callbacks = new_callback_array(env, &callbacks);
                     java::call_static_void(
                         CLASS,
                         "attachContextMenu",
@@ -262,8 +257,9 @@ impl ContextMenuPlatform for super::platform::Android {
                             JValue::Object(&j_callbacks),
                         ],
                     );
-                    let _ = env.delete_local_ref(j_labels);
-                    let _ = env.delete_local_ref(j_callbacks);
+                    env.delete_local_ref(j_labels);
+                    env.delete_local_ref(j_callbacks);
+                    })
                 }
                 ctx.on_cleanup(move || {
                     for cb in callbacks {

@@ -35,7 +35,7 @@ impl widgets::ScrollView for ScrollView {
                     }
                     ScrollDirection::Horizontal => {
                         let view = super::new_view(ctx, "android/widget/HorizontalScrollView");
-                        view.call_void("setFillViewport", "(Z)V", &[JValue::Bool(1)]);
+                        view.call_void("setFillViewport", "(Z)V", &[JValue::Bool(true)]);
                         (view, WRAP_CONTENT, MATCH_PARENT)
                     }
                 };

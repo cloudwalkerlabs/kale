@@ -1,13 +1,13 @@
 use crate::android::callback::new_callback;
 use crate::android::{JavaObject, java};
 use crate::widgets::{DrawerPlatform, NativeView, NavigationDrawer, mount_drawer_panes};
-use jni::JNIEnv;
+use jni::Env;
 use jni::objects::JValue;
 use reactive_core::{SetupContext, Signal};
 
 const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDrawerLayout";
 
-pub(crate) fn register_class(env: &mut JNIEnv) {
+pub(crate) fn register_class(env: &mut Env) {
     crate::android::app::register(env, CLASS, &[]);
 }
 
@@ -67,14 +67,14 @@ impl DrawerPlatform for super::platform::Android {
                     let layout = layout.clone();
                     let open = open.clone();
                     crate::android::app::register_modal_back_handler(ctx, move || {
-                        let shown = layout.call("isShown", "()Z", &[]).z().unwrap_or(false);
+                        let shown = layout.call_bool("isShown");
                         if !shown {
                             return false;
                         }
                         let is_open =
-                            open.read() || layout.call("isOpen", "()Z", &[]).z().unwrap_or(false);
+                            open.read() || layout.call_bool("isOpen");
                         if is_open {
-                            layout.call_void("setDrawerOpen", "(Z)V", &[JValue::Bool(0)]);
+                            layout.call_void("setDrawerOpen", "(Z)V", &[JValue::Bool(false)]);
                             open.update_if_changes(false);
                             true
                         } else {
@@ -91,7 +91,7 @@ impl DrawerPlatform for super::platform::Android {
                         layout.call_void(
                             "setDrawerOpen",
                             "(Z)V",
-                            &[JValue::Bool(u8::from(should_open))],
+                            &[JValue::Bool(should_open)],
                         );
                     });
                 }

@@ -4,9 +4,9 @@ use crate::widgets::{
     CONTENT_BOUNDS, CONTENT_INSETS, CommonWindow, ContentBounds, EdgeInsets, Modifier, NativeView,
     NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry, WINDOW_INSETS, WindowInsets,
 };
-use jni::JNIEnv;
 use jni::objects::{JClass, JValue};
 use jni::sys::{jint, jlong};
+use jni::{Env, EnvUnowned};
 use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -25,7 +25,7 @@ struct InsetsBinding {
 }
 
 extern "system" fn native_insets(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     safe_left: jint,
@@ -64,7 +64,7 @@ extern "system" fn native_insets(
 }
 
 extern "system" fn native_bounds(
-    _env: JNIEnv,
+    _env: EnvUnowned,
     _class: JClass,
     handle: jlong,
     content_width: jint,
@@ -79,7 +79,7 @@ extern "system" fn native_bounds(
     binding.content_bounds.update_if_changes(bounds);
 }
 
-pub(crate) fn register_natives(env: &mut JNIEnv) {
+pub(crate) fn register_natives(env: &mut Env) {
     crate::android::app::register(
         env,
         CLASS,
@@ -181,7 +181,7 @@ fn connect_insets(ctx: &SetupContext, frame: &ContentFrame, edge_to_edge: bool, 
     frame.call_void(
         if window { "connect" } else { "connectPage" },
         "(JZ)V",
-        &[JValue::Long(handle), JValue::Bool(edge_to_edge.into())],
+        &[JValue::Long(handle), JValue::Bool(edge_to_edge)],
     );
     let frame = frame.clone();
     ctx.on_cleanup(move || {
