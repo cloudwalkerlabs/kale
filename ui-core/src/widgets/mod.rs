@@ -40,6 +40,13 @@ mod picker;
 mod platform;
 pub(crate) mod pressable;
 mod progress_indicator;
+mod rich_text;
+#[cfg(any(
+    all(feature = "appkit", target_os = "macos"),
+    all(feature = "uikit", target_os = "ios"),
+    feature = "gtk"
+))]
+pub(crate) mod rich_text_options;
 pub(crate) mod scroll_view;
 pub(crate) mod secure_input;
 mod sheet;
@@ -124,6 +131,7 @@ pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 pub(crate) use platform::{HostLifecycle, MobileLifecycle};
 pub use pressable::{NativePressable, Pressable};
 pub use progress_indicator::ProgressIndicator;
+pub use rich_text::{RichLabel, RichText, RichTextBuilder, RichTextRun, RichTextStyle};
 pub use scroll_view::{ScrollDirection, ScrollView};
 pub use secure_input::SecureInput;
 #[cfg(any(

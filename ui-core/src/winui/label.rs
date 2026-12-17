@@ -1,7 +1,10 @@
 use crate::Prop;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
-use crate::widgets::{self, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment};
+use crate::widgets::{
+    self, LAYOUT_DIRECTION, LayoutDirection, NativeView, RichLabel, RichText, RichTextStyle,
+    TextAlignment,
+};
 use naui_winui3::Microsoft::UI::Xaml::Controls::TextBlock;
 use naui_winui3::Microsoft::UI::Xaml::{
     FlowDirection, TextAlignment as XamlTextAlignment, TextWrapping,
@@ -102,42 +105,7 @@ impl widgets::Label for Label {
     }
 
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
-        NativeView::from_parts(
-            |_| {
-                let label = TextBlock::new().expect("failed to create WinUI TextBlock");
-                super::ignore_error(label.SetTextWrapping(TextWrapping::Wrap));
-                label
-            },
-            |label| super::to_element(&label),
-            |_, _| {},
-            Default::default(),
-            &super::VIEW_REGISTRY_KEY,
-        )
-        .bind_setup(|view, ctx| {
-            let direction = ctx.use_context(&LAYOUT_DIRECTION);
-            ctx.create_effect(move |_, _| {
-                let dir = direction
-                    .as_ref()
-                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
-                let flow = match dir {
-                    LayoutDirection::Ltr => FlowDirection::LeftToRight,
-                    LayoutDirection::Rtl => FlowDirection::RightToLeft,
-                };
-                super::ignore_error(view.SetFlowDirection(flow));
-            });
-        })
-        .bind(PROP_TEXT, text)
-        .bind_theme_default("color", |view, ctx, theme| {
-            PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
-        })
-        .bind_theme_default("font_size", |view, ctx, theme| {
-            PROP_FONT_SIZE
-                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
-        })
-        .bind_theme_default("font_weight", |view, ctx, theme| {
-            PROP_WEIGHT
-                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
-        })
+        base_label().bind(PROP_TEXT, text)
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
@@ -180,6 +148,173 @@ impl widgets::Label for Label {
             PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
         })
     }
+}
+
+fn base_label() -> Label {
+    NativeView::from_parts(
+        |_| {
+            let label = TextBlock::new().expect("failed to create WinUI TextBlock");
+            super::ignore_error(label.SetTextWrapping(TextWrapping::Wrap));
+            label
+        },
+        |label| super::to_element(&label),
+        |_, _| {},
+        Default::default(),
+        &super::VIEW_REGISTRY_KEY,
+    )
+    .bind_setup(|view, ctx| {
+        let direction = ctx.use_context(&LAYOUT_DIRECTION);
+        ctx.create_effect(move |_, _| {
+            let dir = direction
+                .as_ref()
+                .map_or(LayoutDirection::Ltr, |dir| dir.read());
+            let flow = match dir {
+                LayoutDirection::Ltr => FlowDirection::LeftToRight,
+                LayoutDirection::Rtl => FlowDirection::RightToLeft,
+            };
+            super::ignore_error(view.SetFlowDirection(flow));
+        });
+    })
+    .bind_theme_default("color", |view, ctx, theme| {
+        PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
+    })
+    .bind_theme_default("font_size", |view, ctx, theme| {
+        PROP_FONT_SIZE.bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
+    })
+    .bind_theme_default("font_weight", |view, ctx, theme| {
+        PROP_WEIGHT.bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+    })
+}
+
+impl RichLabel for Label {
+    fn rich(text: impl Signal<Value = RichText> + 'static) -> Self {
+        base_label().bind_setup(move |view, ctx| {
+            let scheme = ctx.use_context(&widgets::COLOR_SCHEME);
+            let mut previous: Option<(RichText, Option<widgets::ColorScheme>)> = None;
+            ctx.create_effect(move |_, _| {
+                let current = (text.read(), scheme.as_ref().map(Signal::read));
+                if previous.as_ref() == Some(&current) {
+                    return;
+                }
+                let prior_text = previous.as_ref().map(|(text, _)| text);
+                previous = match apply_rich_text(&view, &current.0, prior_text) {
+                    Ok(()) => Some(current),
+                    Err(error) => {
+                        super::ignore_error::<()>(Err(error));
+                        None
+                    }
+                };
+            });
+        })
+    }
+}
+
+fn apply_rich_text(
+    label: &TextBlock,
+    content: &RichText,
+    previous: Option<&RichText>,
+) -> windows_core::Result<()> {
+    use naui_winui3::Microsoft::UI::Xaml::Documents::{Inline, Run};
+    use windows_core::Interface;
+
+    let inlines = label.Inlines()?;
+    let text = content.text();
+    // Reuse the inline objects when possible so WinUI can keep its text selection.
+    if let Some(previous) = previous.filter(|previous| {
+        previous.text() == text
+            && previous
+                .runs()
+                .iter()
+                .map(|run| &run.range)
+                .eq(content.runs().iter().map(|run| &run.range))
+    }) {
+        let mut index = 0;
+        let mut end = 0;
+        for (old, run) in previous.runs().iter().zip(content.runs()) {
+            if run.range.start > end {
+                index += 1;
+            }
+            let inline = inlines.GetAt(index)?.cast::<Run>()?;
+            apply_run_style(&inline, run.style, old.style)?;
+            index += 1;
+            end = run.range.end;
+        }
+        return label.InvalidateMeasure();
+    }
+
+    let mut projected = Vec::<Inline>::with_capacity(content.runs().len() * 2 + 1);
+    let mut end = 0;
+    for run in content.runs() {
+        if run.range.start > end {
+            projected.push(make_run(
+                &text[end..run.range.start],
+                RichTextStyle::default(),
+            )?);
+        }
+        projected.push(make_run(&text[run.range.clone()], run.style)?);
+        end = run.range.end;
+    }
+    if end < text.len() {
+        projected.push(make_run(&text[end..], RichTextStyle::default())?);
+    }
+    inlines.Clear()?;
+    for run in projected {
+        inlines.Append(&run)?;
+    }
+    label.InvalidateMeasure()
+}
+
+fn make_run(
+    text: &str,
+    style: RichTextStyle,
+) -> windows_core::Result<naui_winui3::Microsoft::UI::Xaml::Documents::Inline> {
+    use naui_winui3::Microsoft::UI::Xaml::Documents::Run;
+    use windows_core::Interface;
+
+    let run = Run::new()?;
+    run.SetText(&super::hstring(text))?;
+    apply_run_style(&run, style, RichTextStyle::default())?;
+    run.cast()
+}
+
+fn apply_run_style(
+    run: &naui_winui3::Microsoft::UI::Xaml::Documents::Run,
+    style: RichTextStyle,
+    previous: RichTextStyle,
+) -> windows_core::Result<()> {
+    use naui_winui3::Microsoft::UI::Xaml::Documents::TextElement;
+    use windows::UI::Text::{FontStyle, TextDecorations};
+
+    if style.weight != previous.weight {
+        if let Some(weight) = style.weight {
+            run.SetFontWeight(windows::UI::Text::FontWeight {
+                Weight: weight as u16,
+            })?;
+        } else {
+            run.ClearValue(&TextElement::FontWeightProperty()?)?;
+        }
+    }
+    if style.italic != previous.italic {
+        if style.italic {
+            run.SetFontStyle(FontStyle::Italic)?;
+        } else {
+            run.ClearValue(&TextElement::FontStyleProperty()?)?;
+        }
+    }
+    if style.underline != previous.underline {
+        if style.underline {
+            run.SetTextDecorations(TextDecorations::Underline)?;
+        } else {
+            run.ClearValue(&TextElement::TextDecorationsProperty()?)?;
+        }
+    }
+    // Resolve semantic colors again when the scheme changes.
+    if let Some(color) = style.color {
+        run.SetForeground(&color_brush(color)?)?;
+    } else if previous.color.is_some() {
+        run.ClearValue(&TextElement::ForegroundProperty()?)?;
+    }
+    Ok(())
 }
 
 pub(super) fn color_brush(

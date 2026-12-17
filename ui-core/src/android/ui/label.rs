@@ -4,7 +4,8 @@ use crate::android::JavaObject;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
 use crate::widgets::{
-    self, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
+    self, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, RichLabel, RichText,
+    TextAlignment,
 };
 use jni::objects::JValue;
 use reactive_core::Signal;
@@ -146,14 +147,73 @@ static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectabl
 });
 
 const STATUS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveStatusLabel";
+const RICH_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveRichLabel";
 
 pub(crate) fn register_class(env: &mut jni::Env) {
     use crate::android::java::{check, keep_app_class};
 
-    let class = env.find_class(jni::strings::JNIString::new(STATUS_CLASS));
-    let class = check(env, class, STATUS_CLASS);
-    keep_app_class(env, STATUS_CLASS, &class);
+    for name in [STATUS_CLASS, RICH_CLASS] {
+        let class = env.find_class(jni::strings::JNIString::new(name));
+        let class = check(env, class, name);
+        keep_app_class(env, name, &class);
+    }
 }
+
+impl RichLabel for Label {
+    fn rich(text: impl Signal<Value = RichText> + 'static) -> Self {
+        base_label(RICH_CLASS).bind_setup(move |view, ctx| {
+            let scheme = ctx.use_context(&widgets::COLOR_SCHEME);
+            PROP_RICH_TEXT.bind_if_changed(ctx, view, move || {
+                (text.read(), scheme.as_ref().map(Signal::read))
+            });
+        })
+    }
+}
+
+static PROP_RICH_TEXT: Prop<Label, TextView, (RichText, Option<widgets::ColorScheme>)> =
+    Prop::new(|view, (content, _)| {
+        use crate::android::java::{check, with_env};
+        let text = content.text();
+        let mut encoded = Vec::with_capacity(content.runs().len() * 5);
+        let mut last_end = 0;
+        let mut offset = 0;
+        for run in content.runs() {
+            offset += text[last_end..run.range.start].encode_utf16().count();
+            let start = offset;
+            offset += text[run.range.clone()].encode_utf16().count();
+            last_end = run.range.end;
+            let style = run.style;
+            let flags = i32::from(style.italic)
+                | (i32::from(style.underline) << 1)
+                | (i32::from(style.color.is_some()) << 2);
+            encoded.extend([
+                start as i32,
+                offset as i32,
+                style.weight.map_or(0, |weight| weight as i32),
+                flags,
+                style
+                    .color
+                    .map_or(0, |color| native_color(view, color) as i32),
+            ]);
+        }
+        with_env(|env| {
+            let string = env.new_string(text);
+            let string = check(env, string, "rich label text");
+            let runs = env.new_int_array(encoded.len());
+            let runs = check(env, runs, "rich label runs");
+            let result = runs.set_region(env, 0, &encoded);
+            check(env, result, "write rich label runs");
+            let result = env.call_method(
+                view.as_obj(),
+                jni::jni_str!("setRichText"),
+                jni::jni_sig!("(Ljava/lang/CharSequence;[I)V"),
+                &[JValue::Object(&string), JValue::Object(&runs)],
+            );
+            check(env, result, "set rich label text");
+            env.delete_local_ref(string);
+            env.delete_local_ref(runs);
+        });
+    });
 
 impl widgets::Label for Label {
     fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {

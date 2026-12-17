@@ -8,11 +8,12 @@ use reactive::prelude::*;
 reactive::app!(app);
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(Window::new("Text demo", text_demo, 480.0, 470.0));
+    ctx.child(Window::new("Text demo", text_demo, 510.0, 655.0));
 }
 
 fn text_demo(ctx: &mut SetupContext) {
     let shout = ctx.create_signal(false);
+    let emphasize = ctx.create_signal(true);
     let window_insets = ctx.use_context(&WINDOW_INSETS).expect("text demo window");
     let focus = FocusHandle::new(ctx);
     let access = ctx.create_signal(EditAccess::Editable);
@@ -182,12 +183,56 @@ fn text_demo(ctx: &mut SetupContext) {
                 })
                 .font_size(13.0)
             })
+            .with_child(move |_| rich_preview(emphasize))
             .with_child(move |_| {
                 SecureInput::new(password)
                     .placeholder("Password")
                     .modifier(Modifier::new().height(36usize))
             }),
     );
+}
+
+fn rich_preview(emphasize: StoredSignal<bool>) -> impl Component {
+    let toggle = emphasize.clone();
+    Flex::new(
+        FlexProps {
+            direction: FlexDirection::Column,
+            align_items: AlignItems::Start,
+            gap: FlexUnit::Absolute(8),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+    .with_child(move |_| {
+        Label::rich(move || {
+            let mut content = RichText::builder();
+            content.push("Select and copy ");
+            content.push_styled(
+                "one native label 🦀",
+                RichTextStyle {
+                    weight: emphasize.read().then_some(FontWeight::Bold),
+                    color: Some(Color::Accent),
+                    ..Default::default()
+                },
+            );
+            content.push(". ");
+            content.push_styled(
+                "Café · café · مرحبًا",
+                RichTextStyle {
+                    italic: true,
+                    underline: true,
+                    ..Default::default()
+                },
+            );
+            content.push(" · <literal text> wraps at the offered width. Only the last visible line should end with an ellipsis when this paragraph exceeds three lines.");
+            content.build()
+        })
+        .font_size(18.0)
+        .max_lines(Some(3).into_signal())
+        .selectable(true)
+        .modifier(Modifier::new().max_width(360usize))
+    })
+    .with_child(move |_| Button::new("Toggle bold", move || toggle.update(!toggle.read())))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

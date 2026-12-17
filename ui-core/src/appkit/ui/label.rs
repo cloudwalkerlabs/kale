@@ -1,17 +1,76 @@
 use super::flex::invalidate_layout;
 use crate::widgets::Color;
 use crate::widgets::FontWeight;
+use crate::widgets::rich_text_options::RichLabelOptions;
 use crate::widgets::{
-    HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, TextAlignment,
+    HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, Modifier, NativeView, RichLabel,
+    RichText, TextAlignment, WithModifier,
 };
 use crate::{Prop, apple_view_props};
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSFont, NSTextAlignment, NSTextField, NSView};
 use objc2_foundation::NSString;
-use reactive_core::Signal;
+use reactive_core::{Component, SetupContext, Signal};
 
-pub type Label = NativeView<Retained<NSView>, Retained<NSTextField>>;
+type LabelView = NativeView<Retained<NSView>, Retained<NSTextField>>;
+
+pub struct Label {
+    view: LabelView,
+    rich: Option<RichLabelOptions>,
+}
+
+impl Label {
+    fn base() -> LabelView {
+        NativeView::from_parts(
+            |_| {
+                let mtm = MainThreadMarker::new().expect("must be on main thread");
+                let label = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
+                label.setSelectable(false);
+                label
+            },
+            |n| n.into_super().into_super(),
+            |_, _| {},
+            Modifier::default(),
+            &super::VIEW_REGISTRY_KEY,
+        )
+    }
+}
+
+impl WithModifier for Label {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.view = self.view.modifier(modifier);
+        self
+    }
+}
+
+impl Component for Label {
+    fn setup(mut self: Box<Self>, ctx: &mut SetupContext) {
+        if let Some(options) = self.rich.take() {
+            self.view = self.view.bind_setup(move |view, ctx| {
+                let base_size = view
+                    .font()
+                    .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
+                let base_color = view
+                    .textColor()
+                    .unwrap_or_else(objc2_app_kit::NSColor::labelColor);
+                options.bind(ctx, Some(base_size), move |content, style, same_text| {
+                    apply_rich_text(&view, &content, style, &base_color, same_text);
+                });
+            });
+        }
+        self.view.setup_in_component(ctx);
+    }
+}
+
+impl RichLabel for Label {
+    fn rich(text: impl Signal<Value = RichText> + 'static) -> Self {
+        Self {
+            view: Self::base(),
+            rich: Some(RichLabelOptions::new(text)),
+        }
+    }
+}
 
 apple_view_props! {
     Label on NSTextField {
@@ -53,21 +112,10 @@ static PROP_MAX_LINES: Prop<Label, Retained<NSTextField>, Option<usize>> =
     });
 
 static PROP_WEIGHT: Prop<Label, Retained<NSTextField>, FontWeight> = Prop::new(|view, weight| {
-    use objc2_app_kit::{
-        NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
-    };
     let size = view
         .font()
         .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
-    let weight = unsafe {
-        match weight {
-            FontWeight::Regular => NSFontWeightRegular,
-            FontWeight::Medium => NSFontWeightMedium,
-            FontWeight::Semibold => NSFontWeightSemibold,
-            FontWeight::Bold => NSFontWeightBold,
-        }
-    };
-    view.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
+    view.setFont(Some(&rich_font(size, weight)));
     invalidate_layout(view);
 });
 
@@ -96,7 +144,8 @@ impl crate::widgets::Label for Label {
         let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
             std::rc::Rc::new(status);
         let text = status.clone();
-        Self::new(move || text.read().text).bind_setup(move |view, ctx| {
+        let mut label = Self::new(move || text.read().text);
+        label.view = label.view.bind_setup(move |view, ctx| {
             let pending = Rc::new(RefCell::new(String::new()));
             let post = after_native_callback(view.mtm(), {
                 let pending = pending.clone();
@@ -125,73 +174,88 @@ impl crate::widgets::Label for Label {
                 *pending.borrow_mut() = text;
                 post();
             });
-        })
+        });
+        label
     }
 
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
-        NativeView::from_parts(
-            move |_| {
-                let mtm = MainThreadMarker::new().expect("must be on main thread");
-                let label = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
-                label.setSelectable(false);
-                label
-            },
-            |n| n.into_super().into_super(),
-            move |_, _| {},
-            Default::default(),
-            &super::VIEW_REGISTRY_KEY,
-        )
-        .bind(PROP_STRINGVALUE, text)
-        .bind_keyed("alignment", |view, ctx| {
-            let direction = ctx.use_context(&LAYOUT_DIRECTION);
-            PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
-                let dir = direction
-                    .as_ref()
-                    .map_or(LayoutDirection::Ltr, |dir| dir.read());
-                match TextAlignment::Leading.resolve(dir) {
-                    HorizontalAlignment::Left => NSTextAlignment::Left,
-                    HorizontalAlignment::Center => NSTextAlignment::Center,
-                    HorizontalAlignment::Right => NSTextAlignment::Right,
-                }
+        let view = Self::base()
+            .bind(PROP_STRINGVALUE, text)
+            .bind_keyed("alignment", |view, ctx| {
+                let direction = ctx.use_context(&LAYOUT_DIRECTION);
+                PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
+                    let dir = direction
+                        .as_ref()
+                        .map_or(LayoutDirection::Ltr, |dir| dir.read());
+                    match TextAlignment::Leading.resolve(dir) {
+                        HorizontalAlignment::Left => NSTextAlignment::Left,
+                        HorizontalAlignment::Center => NSTextAlignment::Center,
+                        HorizontalAlignment::Right => NSTextAlignment::Right,
+                    }
+                });
+            })
+            .bind_theme_default("color", |view, ctx, theme| {
+                PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
+            })
+            .bind_theme_default("font_size", |view, ctx, theme| {
+                PROP_FONT_SIZE
+                    .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
+            })
+            .bind_theme_default("font_weight", |view, ctx, theme| {
+                PROP_WEIGHT
+                    .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
             });
-        })
-        .bind_theme_default("color", |view, ctx, theme| {
-            PROP_COLOR.bind(ctx, view, move || theme.read().colors.text_primary);
-        })
-        .bind_theme_default("font_size", |view, ctx, theme| {
-            PROP_FONT_SIZE
-                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_size);
-        })
-        .bind_theme_default("font_weight", |view, ctx, theme| {
-            PROP_WEIGHT
-                .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
-        })
+        Self { view, rich: None }
     }
 
-    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
-        self.bind_keyed("color", move |view, ctx| {
+    fn color(mut self, color: impl Signal<Value = Color> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.color = Some(Box::new(color));
+            return self;
+        }
+        self.view = self.view.bind_keyed("color", move |view, ctx| {
             PROP_COLOR.bind(ctx, view, color);
-        })
+        });
+        self
     }
 
-    fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
-        self.bind(PROP_MAX_LINES, lines)
+    fn max_lines(mut self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.max_lines = Some(Box::new(lines));
+            return self;
+        }
+        self.view = self.view.bind(PROP_MAX_LINES, lines);
+        self
     }
 
-    fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
-        self.bind_keyed("font_weight", move |view, ctx| {
+    fn font_weight(mut self, weight: impl Signal<Value = FontWeight> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.font_weight = Some(Box::new(weight));
+            return self;
+        }
+        self.view = self.view.bind_keyed("font_weight", move |view, ctx| {
             PROP_WEIGHT.bind_if_changed(ctx, view, weight);
-        })
+        });
+        self
     }
 
-    fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
-        self.bind_keyed("font_size", move |view, ctx| {
+    fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.font_size = Some(Box::new(size));
+            return self;
+        }
+        self.view = self.view.bind_keyed("font_size", move |view, ctx| {
             PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
-        })
+        });
+        self
     }
 
-    fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
-        self.bind_keyed("alignment", move |view, ctx| {
+    fn alignment(mut self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.alignment = Some(Box::new(alignment));
+            return self;
+        }
+        self.view = self.view.bind_keyed("alignment", move |view, ctx| {
             let direction = ctx.use_context(&LAYOUT_DIRECTION);
             PROP_ALIGNMENT.bind_if_changed(ctx, view, move || {
                 let dir = direction
@@ -203,14 +267,125 @@ impl crate::widgets::Label for Label {
                     HorizontalAlignment::Right => NSTextAlignment::Right,
                 }
             });
-        })
+        });
+        self
     }
 
-    fn selectable(self, selectable: impl Signal<Value = bool> + 'static) -> Self {
-        self.bind_keyed("selectable", move |view, ctx| {
+    fn selectable(mut self, selectable: impl Signal<Value = bool> + 'static) -> Self {
+        self.view = self.view.bind_keyed("selectable", move |view, ctx| {
             PROP_SELECTABLE.bind_if_changed(ctx, view, selectable);
-        })
+        });
+        self
     }
+}
+
+fn apply_rich_text(
+    view: &NSTextField,
+    content: &RichText,
+    style: crate::widgets::rich_text_options::ResolvedRichLabelStyle,
+    base_color: &objc2_app_kit::NSColor,
+    same_text: bool,
+) {
+    use objc2::AnyThread;
+    use objc2_app_kit::{
+        NSFontAttributeName, NSFontManager, NSFontTraitMask, NSForegroundColorAttributeName,
+        NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+        NSUnderlineStyleAttributeName,
+    };
+    use objc2_foundation::{NSMutableAttributedString, NSNumber, NSRange};
+
+    let string = NSString::from_str(content.text());
+    let attributed =
+        NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &string);
+    let full = NSRange::new(0, string.length());
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setAlignment(match style.alignment {
+        HorizontalAlignment::Left => NSTextAlignment::Left,
+        HorizontalAlignment::Center => NSTextAlignment::Center,
+        HorizontalAlignment::Right => NSTextAlignment::Right,
+    });
+    paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+    let size = style.font_size.unwrap_or_else(|| NSFont::systemFontSize());
+    let base_font = rich_font(size, style.font_weight.unwrap_or_default());
+    let color = style.color.map(native_color);
+    unsafe {
+        attributed.addAttribute_value_range(NSFontAttributeName, &base_font, full);
+        attributed.addAttribute_value_range(
+            NSForegroundColorAttributeName,
+            color.as_deref().unwrap_or(base_color),
+            full,
+        );
+        attributed.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, full);
+        for (range, run) in crate::apple::rich_text::utf16_runs(content) {
+            if run.weight.is_some() || run.italic {
+                let mut font = run
+                    .weight
+                    .map_or_else(|| base_font.clone(), |weight| rich_font(size, weight));
+                if run.italic {
+                    font = NSFontManager::sharedFontManager(view.mtm())
+                        .convertFont_toHaveTrait(&font, NSFontTraitMask::ItalicFontMask);
+                }
+                attributed.addAttribute_value_range(NSFontAttributeName, &font, range);
+            }
+            if run.underline {
+                attributed.addAttribute_value_range(
+                    NSUnderlineStyleAttributeName,
+                    &NSNumber::new_i32(1),
+                    range,
+                );
+            }
+            if let Some(color) = run.color {
+                attributed.addAttribute_value_range(
+                    NSForegroundColorAttributeName,
+                    &native_color(color),
+                    range,
+                );
+            }
+        }
+    }
+
+    view.setMaximumNumberOfLines(
+        style
+            .max_lines
+            .map_or(0, |lines| lines.clamp(1, isize::MAX as usize) as isize),
+    );
+    let cell = view.cell();
+    if let Some(cell) = &cell {
+        cell.setTruncatesLastVisibleLine(style.max_lines.is_some());
+    }
+    if same_text
+        && let Some(cell) = cell
+        && let Some(editor) = view.currentEditor()
+        && let Ok(editor) = editor.downcast::<objc2_app_kit::NSTextView>()
+        // The field editor uses the native text storage supplied by AppKit.
+        && let Some(storage) = unsafe { editor.textStorage() }
+    {
+        let selection = editor.selectedRange();
+        // The NSControl setter ends the field editor session. Keep the cell
+        // and the live editor in sync without replacing that session.
+        cell.setAttributedStringValue(&attributed);
+        storage.setAttributedString(&attributed);
+        editor.setSelectedRange(selection);
+    } else {
+        view.setAttributedStringValue(&attributed);
+    }
+    invalidate_layout(view);
+}
+
+fn rich_font(size: f64, weight: FontWeight) -> Retained<NSFont> {
+    use objc2_app_kit::{
+        NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
+    };
+
+    let native = unsafe {
+        match weight {
+            FontWeight::Regular => NSFontWeightRegular,
+            FontWeight::Medium => NSFontWeightMedium,
+            FontWeight::Semibold => NSFontWeightSemibold,
+            FontWeight::Bold => NSFontWeightBold,
+        }
+    };
+    NSFont::systemFontOfSize_weight(size, native)
 }
 
 pub(super) fn native_color(color: Color) -> Retained<objc2_app_kit::NSColor> {

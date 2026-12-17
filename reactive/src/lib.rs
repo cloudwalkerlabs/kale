@@ -137,16 +137,17 @@ pub mod prelude {
         FontWeight, JustifyContent, Key, KeyModifiers, KeyShortcut, KeyboardType, LAYOUT_DIRECTION,
         LOCALE, LayoutDirection, LazyListBuilder, LineCap, LineJoin, ListComparator, ListData,
         ListOrientation, ListState, MenuItemRole, Modifier, NavBarAction, NavRouteOptions,
-        NavStack, Path, PathSegment, Platform, Point, Rect, ReturnKey, SHORTCUT_REGISTRY,
-        ScrollAlign, ScrollDirection, Selection, SheetOptions, ShortcutRegistry, StrokeStyle,
-        SurfaceStyle, THEME, TextAlignment, TextEditor, TextStyle, Theme, ThemeColors,
-        ThemeProvider, ThemeSpacing, ThemeTypography, VectorAsset, WINDOW_INSETS, WindowInsets,
-        WithModifier, register_shortcut, use_theme,
+        NavStack, Path, PathSegment, Platform, Point, Rect, ReturnKey, RichText, RichTextBuilder,
+        RichTextRun, RichTextStyle, SHORTCUT_REGISTRY, ScrollAlign, ScrollDirection, Selection,
+        SheetOptions, ShortcutRegistry, StrokeStyle, SurfaceStyle, THEME, TextAlignment,
+        TextEditor, TextStyle, Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography,
+        VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier, register_shortcut, use_theme,
     };
     pub use ui_core::widgets::{
         Button as _, Canvas as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _,
-        List as _, Picker as _, Pressable as _, ProgressIndicator as _, ScrollView as _,
-        SecureInput as _, Slider as _, Stack as _, TextInput as _, Toggle as _, Window as _,
+        List as _, Picker as _, Pressable as _, ProgressIndicator as _, RichLabel as _,
+        ScrollView as _, SecureInput as _, Slider as _, Stack as _, TextInput as _, Toggle as _,
+        Window as _,
     };
 }
 
