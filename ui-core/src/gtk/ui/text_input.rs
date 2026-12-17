@@ -396,8 +396,12 @@ impl Component for GtkTextInputWidget {
 
         let weak = Rc::downgrade(&shared);
         let upgrade = move || Weak::upgrade(&weak);
+        text_view.set_wrap_mode(if single_line {
+            gtk4::WrapMode::None
+        } else {
+            gtk4::WrapMode::WordChar
+        });
         if single_line {
-            text_view.set_wrap_mode(gtk4::WrapMode::None);
             let composing = Rc::new(Cell::new(false));
             let preedit = text_view.connect_preedit_changed({
                 let composing = composing.clone();

@@ -99,6 +99,8 @@ async fn perform(store: &Store, action: Action) -> Outcome {
 pub struct App {
     pub screen: StoredSignal<Screen>,
     pub mail: Mail,
+    pub(crate) compose: crate::compose::Compose,
+    pub(crate) compose_open: StoredSignal<bool>,
     pub busy: StoredSignal<bool>,
     pub error: StoredSignal<Option<Error>>,
     pub saved_url: StoredSignal<String>,
@@ -114,6 +116,8 @@ impl App {
         let app = Self {
             screen: ctx.create_signal(Screen::Starting),
             mail: Mail::new(ctx),
+            compose: crate::compose::Compose::new(ctx),
+            compose_open: ctx.create_signal(false),
             busy: ctx.create_signal(false),
             error: ctx.create_signal(None),
             saved_url: ctx.create_signal(String::new()),
@@ -158,6 +162,12 @@ impl App {
     pub fn start(&self, ctx: &SetupContext) {
         if self.directory.read().is_none() {
             self.directory.update(Some(config::directory(ctx)));
+            #[cfg(debug_assertions)]
+            if std::env::var_os("REACTIVE_JMAP_COMPOSE").is_some() {
+                self.screen.update_if_changes(Screen::Setup);
+                self.compose_open.update(true);
+                return;
+            }
             #[cfg(debug_assertions)]
             if std::env::var_os("REACTIVE_JMAP_SAMPLE").is_some() {
                 self.mail.open_sample();

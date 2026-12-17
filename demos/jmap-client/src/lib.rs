@@ -4,6 +4,7 @@ use reactive::prelude::*;
 mod account;
 mod actions;
 mod body;
+mod compose;
 mod config;
 mod dates;
 mod design;
@@ -43,21 +44,29 @@ fn setup_view(ctx: &mut SetupContext) {
     ctx.child(Window::new(
         TITLE,
         ThemeProvider::new(Theme::default().into_signal(), move |_| {
+            let compose_open = app.compose_open.clone();
+            let compose_app = app.clone();
             Show::new(
-                {
-                    let screen = app.screen.clone();
-                    move || screen.read() == Screen::Mail
-                },
-                {
-                    let app = app.clone();
-                    move || {
-                        let app = app.clone();
-                        Box::new(move |ctx: &mut SetupContext| mailbox(ctx, app))
-                    }
+                move || compose_open.read(),
+                move || {
+                    let app = compose_app.clone();
+                    Box::new(move |ctx: &mut SetupContext| compose::view(ctx, app))
                 },
                 move || {
-                    let app = app.clone();
-                    Box::new(move |ctx: &mut SetupContext| panes::setup(ctx, app))
+                    let screen = app.screen.clone();
+                    let mail_app = app.clone();
+                    let setup_app = app.clone();
+                    Box::new(Show::new(
+                        move || screen.read() == Screen::Mail,
+                        move || {
+                            let app = mail_app.clone();
+                            Box::new(move |ctx: &mut SetupContext| mailbox(ctx, app))
+                        },
+                        move || {
+                            let app = setup_app.clone();
+                            Box::new(move |ctx: &mut SetupContext| panes::setup(ctx, app))
+                        },
+                    ))
                 },
             )
         }),
