@@ -17,8 +17,15 @@ public final class ReactiveStatusLabel extends TextView {
     }
 
     public void setStatusText(CharSequence text) {
-        pendingText = text;
-        if (isAttachedToWindow()) {
+        boolean attached = isAttachedToWindow();
+        boolean changed = !TextUtils.equals(getText(), text);
+        // Set the text before measurement. An attached TextView reports
+        // changed text itself. Queue an event for detached or unchanged text.
+        pendingText = !attached || !changed ? text : null;
+        if (changed) {
+            setText(text);
+        }
+        if (attached && pendingText != null) {
             scheduleStatus();
         }
     }
@@ -46,12 +53,8 @@ public final class ReactiveStatusLabel extends TextView {
         }
         CharSequence text = pendingText;
         pendingText = null;
-        if (!TextUtils.equals(getText(), text)) {
-            setText(text);
-        } else if (!TextUtils.isEmpty(text)
+        if (!TextUtils.isEmpty(text)
                 && getContext().getSystemService(AccessibilityManager.class).isEnabled()) {
-            // A new operation can produce the same words as the previous one.
-            // Notify services explicitly because the TextView did not change.
             AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
             event.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
             sendAccessibilityEventUnchecked(event);
