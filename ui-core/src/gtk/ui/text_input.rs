@@ -131,6 +131,74 @@ impl Shared {
         }
     }
 
+    fn schedule_caret_reveal(self: &Rc<Self>) {
+        if !self.view.is_focus() || self.reveal_pending.replace(true) {
+            return;
+        }
+        let shared = Rc::downgrade(self);
+        // The text view first validates its new height, then the outer
+        // viewport allocates the resulting document on a subsequent frame.
+        let frames = Cell::new(0);
+        self.view.add_tick_callback(move |_, _| {
+            let elapsed = frames.get();
+            if elapsed < 2 {
+                frames.set(elapsed + 1);
+                return glib::ControlFlow::Continue;
+            }
+            let shared = shared.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(shared) = shared.upgrade() {
+                    shared.reveal_pending.set(false);
+                    if shared.view.is_focus() {
+                        shared.reveal_caret();
+                    }
+                }
+            });
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn reveal_caret(&self) {
+        let buffer = self.buffer();
+        let mark = buffer.get_insert();
+        if self.view.vadjustment().is_some_and(|adjustment| {
+            adjustment.upper() - adjustment.lower() > f64::from(self.view.height()) + 0.5
+        }) {
+            self.view.scroll_to_mark(&mark, 0.0, false, 0.0, 0.0);
+            return;
+        }
+
+        let Some(viewport) = self
+            .view
+            .ancestor(gtk4::Viewport::static_type())
+            .and_downcast::<gtk4::Viewport>()
+        else {
+            return;
+        };
+        let caret = self.view.iter_location(&buffer.iter_at_mark(&mark));
+        let (x, y) =
+            self.view
+                .buffer_to_window_coords(gtk4::TextWindowType::Widget, caret.x(), caret.y());
+        let Some(point) = self
+            .view
+            .compute_point(&viewport, &gtk4::graphene::Point::new(x as f32, y as f32))
+        else {
+            return;
+        };
+        if let Some(adjustment) = viewport.vadjustment() {
+            let current = adjustment.value();
+            let top = current + f64::from(point.y());
+            let bottom = top + f64::from(caret.height());
+            // Set the value directly so an in-flight focus scroll cannot
+            // restore the position from before the editor grew.
+            if top < current {
+                adjustment.set_value(top);
+            } else if bottom > current + adjustment.page_size() {
+                adjustment.set_value(bottom - adjustment.page_size());
+            }
+        }
+    }
+
     /// Propose the buffer's selection to the editor, and show its answer.
     fn propose_native_selection(&self) {
         let buffer = self.buffer();
@@ -257,6 +325,7 @@ impl Component for GtkTextInputWidget {
                     gtk4::ScrolledWindow::builder()
                         .hscrollbar_policy(gtk4::PolicyType::Never)
                         .vscrollbar_policy(gtk4::PolicyType::Automatic)
+                        .propagate_natural_height(true)
                         .child(&view)
                         .build()
                         .upcast()
@@ -572,22 +641,8 @@ impl Component for GtkTextInputWidget {
             if !shared.applying.get() && shared.staged.borrow().is_none() {
                 shared.propose_native_selection();
             }
-            if !single_line && shared.view.is_focus() && !shared.reveal_pending.replace(true) {
-                let shared = Rc::downgrade(&shared);
-                glib::idle_add_local_once(move || {
-                    if let Some(shared) = shared.upgrade() {
-                        shared.reveal_pending.set(false);
-                        if shared.view.is_focus() {
-                            shared.view.scroll_to_mark(
-                                &shared.buffer().get_insert(),
-                                0.0,
-                                false,
-                                0.0,
-                                0.0,
-                            );
-                        }
-                    }
-                });
+            if !single_line {
+                shared.schedule_caret_reveal();
             }
         });
 
