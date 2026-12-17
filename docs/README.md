@@ -11,6 +11,7 @@
 - [Native Vector Resources](./vector-resources.md) — native SVG resources across AppKit, UIKit, Android, GTK 4, and WinUI 3
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
+- [Rich text implementation plan](./rich-text-plan.md)
 - [List Scroll State](./list-scroll-state.md): design for reading and driving a list's scroll position (not built yet)
 - [Navigation, Modals and Multi-Screen Flows](./navigation-and-modals.md): research for `NavigationStack`, `TabView`, sheets, alerts and multi-window (not built yet)
 - [Styling, Theming, Safe Areas and Keyboard Insets](./styling-and-insets.md): research for semantic colors, dark mode, widget styling and `WindowInsets` (not built yet)
