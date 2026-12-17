@@ -248,8 +248,10 @@ before adding new structural hosts.
   wide `⌘K`/`Ctrl+K` hint badge gated on `KeyShortcut::has_native_dispatch()`;
   `Primary+K`/`Primary+F`/`/`/`Escape` scoped to visible messages + `Primary+R`
   refresh; query, filter, and scroll retention across reader Back navigation).
-- [ ] Prototype keyed multi-selection and undo/status banners,
-  compose/IME/draft recovery, isolated HTML reader and OS attachment handling,
+- [x] Prototype keyed multi-selection, bulk actions, and move/archive undo in JMAP Mail.
+- [ ] Prototype native row swipe actions and automatic accessibility announcements
+  for status banners.
+- [ ] Prototype compose/IME/draft recovery, isolated HTML reader and OS attachment handling,
   OS secret storage and offline recovery, and background sync + notification
   deep-linking.
 

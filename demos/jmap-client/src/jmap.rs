@@ -93,6 +93,7 @@ pub struct Reader {
     api: Url,
     account: String,
     max_get: usize,
+    max_set: usize,
 }
 
 #[derive(Clone)]
@@ -232,6 +233,8 @@ pub enum Change {
         from: String,
         to: String,
     },
+    /// Restores one membership while keeping the other mailbox memberships.
+    AddToMailbox { ids: Vec<String>, to: String },
     /// Removes the messages from every mailbox they belong to.
     Destroy { ids: Vec<String> },
 }
@@ -251,7 +254,9 @@ impl SetReply {
         self.not_updated.as_ref().is_none_or(HashMap::is_empty)
             && self.not_destroyed.as_ref().is_none_or(HashMap::is_empty)
             && changes.iter().all(|change| match change {
-                Change::Keywords { ids, .. } | Change::Move { ids, .. } => ids
+                Change::Keywords { ids, .. }
+                | Change::Move { ids, .. }
+                | Change::AddToMailbox { ids, .. } => ids
                     .iter()
                     .all(|id| self.updated.as_ref().is_some_and(|ok| ok.contains_key(id))),
                 Change::Destroy { ids } => ids
@@ -284,6 +289,12 @@ fn change_args(account: &str, changes: &[Change]) -> Value {
                 for id in ids {
                     let entry = update.entry(id.clone()).or_insert_with(|| json!({}));
                     entry[format!("mailboxIds/{from}")] = Value::Null;
+                    entry[format!("mailboxIds/{to}")] = json!(true);
+                }
+            }
+            Change::AddToMailbox { ids, to } => {
+                for id in ids {
+                    let entry = update.entry(id.clone()).or_insert_with(|| json!({}));
                     entry[format!("mailboxIds/{to}")] = json!(true);
                 }
             }
@@ -331,6 +342,8 @@ struct Email {
     keywords: HashMap<String, bool>,
     #[serde(default)]
     has_attachment: bool,
+    #[serde(default)]
+    mailbox_ids: HashMap<String, bool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -423,6 +436,7 @@ impl Reader {
             api: origin.join("/api").unwrap(),
             account: "fixture".into(),
             max_get: 5,
+            max_set: PAGE_SIZE,
         }
     }
 
@@ -463,7 +477,16 @@ impl Reader {
             api,
             account: account.clone(),
             max_get: max_get.min(PAGE_SIZE as u64) as usize,
+            max_set: core
+                .get("maxObjectsInSet")
+                .and_then(Value::as_u64)
+                .and_then(|limit| usize::try_from(limit).ok())
+                .unwrap_or(PAGE_SIZE),
         })
+    }
+
+    pub fn max_set(&self) -> usize {
+        self.max_set
     }
 
     async fn call<T: DeserializeOwned>(&self, method: &str, args: Value) -> Result<T, Error> {
@@ -539,7 +562,7 @@ impl Reader {
                         "accountId": self.account,
                         "ids": ids,
                         "properties": ["id", "from", "subject", "receivedAt", "preview",
-                                       "keywords", "hasAttachment"],
+                                       "keywords", "hasAttachment", "mailboxIds"],
                     }),
                 )
                 .await?;
@@ -638,6 +661,7 @@ fn readable_folders(mut mailboxes: Vec<Mailbox>) -> Vec<Folder> {
             id: folder.id,
             name: folder.name,
             inbox: folder.role.as_deref() == Some("inbox"),
+            archive: folder.role.as_deref() == Some("archive"),
         })
         .collect()
 }
@@ -686,6 +710,15 @@ fn summary(email: Email) -> Summary {
         unread: !keyword(&email.keywords, "$seen"),
         flagged: keyword(&email.keywords, "$flagged"),
         has_attachment: email.has_attachment,
+        mailbox_ids: {
+            let mut ids: Vec<_> = email
+                .mailbox_ids
+                .into_iter()
+                .filter_map(|(id, present)| present.then_some(id))
+                .collect();
+            ids.sort();
+            ids
+        },
     }
 }
 

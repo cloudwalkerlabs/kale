@@ -414,11 +414,139 @@ fn disconnect(app: App) -> Pressable {
     )
 }
 
-pub fn messages(
-    mail: Mail,
-    compact: bool,
-    open: impl Fn(MessageId) + 'static,
-) -> Flex {
+fn selection_toolbar(mail: Mail) -> impl Component {
+    let selecting = mail.selecting.clone();
+    let start = mail.clone();
+    Show::new(
+        move || selecting.read(),
+        move || Box::new(bulk_toolbar(mail.clone())),
+        move || {
+            let enabled = start.clone();
+            let start = start.clone();
+            Box::new(
+                icon_row(0)
+                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(4, 12)))
+                    .with_child(move |_| {
+                        Button::new("Select messages", move || start.selecting.update(true))
+                            .enabled(move || !enabled.search.results.read().is_empty())
+                    }),
+            )
+        },
+    )
+}
+
+fn bulk_toolbar(mail: Mail) -> Flex {
+    let count = mail.clone();
+    let cancel = mail.clone();
+    let read = mail.clone();
+    let flag = mail.clone();
+    let archive = mail.clone();
+    let moving = mail.clone();
+    let delete = mail.clone();
+    let enabled = move || mail.can_mutate() && !mail.checked_ids().is_empty();
+    let first = enabled.clone();
+    column(4)
+        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 12)))
+        .surface_style(paint(Color::SecondaryBackground, 0.).into_signal())
+        .with_child(move |_| {
+            icon_row(6)
+                .with_child(move |layout| {
+                    title(
+                        move || {
+                            let len = count.checked_ids().len();
+                            if len == count.selection_limit() {
+                                format!("{len} selected (limit)")
+                            } else {
+                                format!("{len} selected")
+                            }
+                        },
+                        15.,
+                    )
+                    .modifier(summary_fill(&layout))
+                })
+                .with_child(move |_| Button::new("Done", move || cancel.end_selection()))
+        })
+        .with_child(move |_| {
+            let flag_enabled = first.clone();
+            let archive_enabled = first.clone();
+            let archive_folder = archive.clone();
+            icon_row(4)
+                .with_child(move |_| {
+                    Button::new("Mark read", move || read.mark_checked_read()).enabled(first)
+                })
+                .with_child(move |_| {
+                    Button::new("Flag", move || flag.flag_checked()).enabled(flag_enabled)
+                })
+                .with_child(move |_| {
+                    Button::new("Archive", move || {
+                        if let Some(folder) = archive.archive_folder() {
+                            archive.move_checked(archive.checked_ids(), folder);
+                        }
+                    })
+                    .enabled(move || archive_enabled() && archive_folder.archive_folder().is_some())
+                })
+        })
+        .with_child(move |_| {
+            let move_enabled = enabled.clone();
+            let destinations = moving.folders.clone();
+            icon_row(4)
+                .with_child(move |_| {
+                    Button::new("Move…", move || {
+                        moving.dialogs.move_checked(moving.checked_ids())
+                    })
+                    .enabled(move || move_enabled() && destinations.read().len() > 1)
+                })
+                .with_child(move |_| {
+                    Button::new("Delete…", move || {
+                        delete.dialogs.delete_checked(delete.checked_ids())
+                    })
+                    .enabled(enabled)
+                })
+        })
+}
+
+fn bulk_status(mail: Mail) -> impl Component {
+    let visible = mail.bulk_status.clone();
+    Show::new(
+        move || visible.read().is_some(),
+        move || {
+            let text = mail.bulk_status.clone();
+            let undo = mail.clone();
+            let undo_visible = mail.bulk_status.clone();
+            let undo_enabled = mail.clone();
+            let dismiss = mail.bulk_status.clone();
+            Box::new(
+                icon_row(6)
+                    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(8, 12)))
+                    .surface_style(paint(Color::SecondaryBackground, 0.).into_signal())
+                    .with_child(move |layout| {
+                        Label::new(move || {
+                            text.read().map_or_else(String::new, |status| status.text)
+                        })
+                        .max_lines(None.into_signal())
+                        .modifier(summary_fill(&layout))
+                    })
+                    .with_child(move |_| {
+                        Show::new(
+                            move || undo_visible.read().is_some_and(|status| status.can_undo()),
+                            move || {
+                                let undo = undo.clone();
+                                let enabled = undo_enabled.clone();
+                                Box::new(Button::new("Undo", move || undo.undo_move()).enabled(
+                                    move || !enabled.loading.read() && !enabled.mutating.read(),
+                                ))
+                            },
+                            || Box::new(()),
+                        )
+                    })
+                    .with_child(move |_| Button::new("Dismiss", move || dismiss.update(None))),
+            )
+        },
+        || Box::new(()),
+    )
+}
+
+pub fn messages(mail: Mail, compact: bool, open: impl Fn(MessageId) + 'static) -> Flex {
     let open = Rc::new(open);
     let counts = mail.clone();
     let status_text = move || {
@@ -500,6 +628,14 @@ pub fn messages(
         });
     }
     pane
+        .with_child({
+            let mail = mail.clone();
+            move |_| selection_toolbar(mail)
+        })
+        .with_child({
+            let mail = mail.clone();
+            move |_| bulk_status(mail)
+        })
         .with_child({
             let search = mail.search.clone();
             move |_| {
@@ -822,7 +958,16 @@ fn message_row(
 ) -> ContextMenu {
     let is_selected = {
         let item = item.clone();
-        move || selected.read() == Some(item.read().id)
+        let selecting = mail.selecting.clone();
+        let checked = mail.checked.clone();
+        move || {
+            let id = item.read().id;
+            if selecting.read() {
+                checked.read().contains(&id)
+            } else {
+                selected.read().as_ref() == Some(&id)
+            }
+        }
     };
     let row = Pressable::new(
         {
@@ -867,7 +1012,15 @@ fn message_row(
         },
         {
             let item = item.clone();
-            move || open(item.read().id)
+            let mail = mail.clone();
+            move || {
+                let id = item.read().id;
+                if mail.selecting.read() {
+                    mail.toggle_checked(id);
+                } else {
+                    open(id);
+                }
+            }
         },
     )
     .selected(is_selected)
@@ -894,6 +1047,14 @@ fn message_row(
         }
     }));
     ContextMenu::new(row)
+        .item("Toggle selection", {
+            let item = item.clone();
+            let mail = mail.clone();
+            move || {
+                mail.selecting.update_if_changes(true);
+                mail.toggle_checked(item.read().id);
+            }
+        })
         .item("Toggle read status", {
             let item = item.clone();
             let mail = mail.clone();
