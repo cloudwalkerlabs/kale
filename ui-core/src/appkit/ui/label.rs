@@ -304,11 +304,7 @@ fn apply_rich_text(
         HorizontalAlignment::Center => NSTextAlignment::Center,
         HorizontalAlignment::Right => NSTextAlignment::Right,
     });
-    paragraph.setLineBreakMode(if style.max_lines.is_some() {
-        NSLineBreakMode::ByTruncatingTail
-    } else {
-        NSLineBreakMode::ByWordWrapping
-    });
+    paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
     let size = style.font_size.unwrap_or_else(|| NSFont::systemFontSize());
     let base_font = rich_font(size, style.font_weight.unwrap_or_default());
     let color = style.color.map(native_color);
@@ -348,26 +344,30 @@ fn apply_rich_text(
         }
     }
 
-    let selection = same_text
-        .then(|| view.currentEditor())
-        .flatten()
-        .map(|editor| editor.selectedRange());
     view.setMaximumNumberOfLines(
         style
             .max_lines
             .map_or(0, |lines| lines.clamp(1, isize::MAX as usize) as isize),
     );
-    view.setAttributedStringValue(&attributed);
-    if let Some(editor) = view.currentEditor() {
-        if let Ok(text_view) = editor.downcast::<objc2_app_kit::NSTextView>() {
-            // The field editor uses the native text storage supplied by AppKit.
-            if let Some(storage) = unsafe { text_view.textStorage() } {
-                storage.setAttributedString(&attributed);
-            }
-            if let Some(range) = selection {
-                text_view.setSelectedRange(range);
-            }
-        }
+    let cell = view.cell();
+    if let Some(cell) = &cell {
+        cell.setTruncatesLastVisibleLine(style.max_lines.is_some());
+    }
+    if same_text
+        && let Some(cell) = cell
+        && let Some(editor) = view.currentEditor()
+        && let Ok(editor) = editor.downcast::<objc2_app_kit::NSTextView>()
+        // The field editor uses the native text storage supplied by AppKit.
+        && let Some(storage) = unsafe { editor.textStorage() }
+    {
+        let selection = editor.selectedRange();
+        // The NSControl setter ends the field editor session. Keep the cell
+        // and the live editor in sync without replacing that session.
+        cell.setAttributedStringValue(&attributed);
+        storage.setAttributedString(&attributed);
+        editor.setSelectedRange(selection);
+    } else {
+        view.setAttributedStringValue(&attributed);
     }
     invalidate_layout(view);
 }

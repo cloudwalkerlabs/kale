@@ -215,10 +215,7 @@ fn rich_preview(emphasize: StoredSignal<bool>) -> impl Component {
                     ..Default::default()
                 },
             );
-            content.push(
-                ".
-",
-            );
+            content.push(". ");
             content.push_styled(
                 "Café · café · مرحبًا",
                 RichTextStyle {
@@ -227,10 +224,11 @@ fn rich_preview(emphasize: StoredSignal<bool>) -> impl Component {
                     ..Default::default()
                 },
             );
-            content.push(" · <literal text> wraps at the offered width.");
+            content.push(" · <literal text> wraps at the offered width. Only the last visible line should end with an ellipsis when this paragraph exceeds three lines.");
             content.build()
         })
         .font_size(18.0)
+        .max_lines(Some(3).into_signal())
         .selectable(true)
         .modifier(Modifier::new().max_width(360usize))
     })

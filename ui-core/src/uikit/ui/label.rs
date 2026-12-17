@@ -428,11 +428,7 @@ fn apply_rich_text(
         HorizontalAlignment::Center => NSTextAlignment::Center,
         HorizontalAlignment::Right => NSTextAlignment::Right,
     });
-    paragraph.setLineBreakMode(if style.max_lines.is_some() {
-        NSLineBreakMode::ByTruncatingTail
-    } else {
-        NSLineBreakMode::ByWordWrapping
-    });
+    paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
 
     let size = style.font_size.unwrap_or_else(|| UIFont::systemFontSize());
     let base = rich_font(size, style.font_weight.unwrap_or_default());
@@ -473,7 +469,6 @@ fn apply_rich_text(
         }
     }
 
-    PROP_MAX_LINES.call(view, style.max_lines);
     match &view.kind {
         NativeLabelKind::Plain(label) => label.setAttributedText(Some(&attributed)),
         NativeLabelKind::Selectable(tv) => {
@@ -493,7 +488,7 @@ fn apply_rich_text(
             }
         }
     }
-    invalidate_layout(view.as_ui_view());
+    PROP_MAX_LINES.call(view, style.max_lines);
 }
 
 fn rich_font(size: f64, weight: FontWeight) -> Retained<UIFont> {

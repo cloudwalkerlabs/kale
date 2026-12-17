@@ -61,6 +61,8 @@ Label::rich(text.build().into_signal()).selectable(true)
 
 Styled fragments can combine weight, italic, underline, and foreground color. The label's own font and color provide the defaults, and the usual alignment, line limit, and selection builders apply to the whole label.
 
+On WinUI, changing the text or the boundaries of styled ranges can clear the native selection.
+
 ---
 
 ## `Button` and `Pressable`

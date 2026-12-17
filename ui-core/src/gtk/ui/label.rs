@@ -301,17 +301,18 @@ fn apply_rich_text(
             insert(pango::AttrInt::new_foreground_alpha(a).into(), &run.range);
         }
     }
-    let (align, justify) = match style.alignment {
-        HorizontalAlignment::Left => (0.0, gtk4::Justification::Left),
-        HorizontalAlignment::Center => (0.5, gtk4::Justification::Center),
-        HorizontalAlignment::Right => (1.0, gtk4::Justification::Right),
+    let rtl = view.direction() == gtk4::TextDirection::Rtl;
+    // GtkLabel mirrors both x alignment and justification in RTL.
+    let (align, justify) = match (style.alignment, rtl) {
+        (HorizontalAlignment::Left, false) | (HorizontalAlignment::Right, true) => {
+            (0.0, gtk4::Justification::Left)
+        }
+        (HorizontalAlignment::Center, _) => (0.5, gtk4::Justification::Center),
+        (HorizontalAlignment::Right, false) | (HorizontalAlignment::Left, true) => {
+            (1.0, gtk4::Justification::Right)
+        }
     };
-    // GtkLabel mirrors its x alignment in an RTL widget.
-    view.set_xalign(if view.direction() == gtk4::TextDirection::Rtl {
-        1.0 - align
-    } else {
-        align
-    });
+    view.set_xalign(align);
     view.set_justify(justify);
     PROP_MAX_LINES.call(view, style.max_lines);
     if !same_text {
