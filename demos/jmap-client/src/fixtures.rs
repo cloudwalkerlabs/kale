@@ -122,6 +122,7 @@ pub fn page(folder: SampleFolder, offset: usize) -> (Rc<[Summary]>, bool) {
                 unread: index % 4 != 3,
                 flagged: index % 5 == 2,
                 has_attachment: index % 4 == 1,
+                mailbox_ids: Vec::new(),
             }
         })
         .collect();

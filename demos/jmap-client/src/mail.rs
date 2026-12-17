@@ -12,6 +12,7 @@ pub struct Folder {
     pub id: String,
     pub name: String,
     pub inbox: bool,
+    pub archive: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -31,6 +32,7 @@ pub struct Summary {
     pub unread: bool,
     pub flagged: bool,
     pub has_attachment: bool,
+    pub mailbox_ids: Vec<String>,
 }
 
 type SampleMailbox = std::collections::HashMap<String, Vec<Summary>>;
@@ -111,10 +113,49 @@ struct DetailRequest {
 struct ChangeRequest {
     id: u64,
     reader: Reader,
-    change: Change,
+    changes: Vec<Change>,
+    completion: Completion,
     snapshot: Rc<[Summary]>,
     generation: u64,
     removed: Rc<[MessageId]>,
+}
+
+#[derive(Clone)]
+enum Completion {
+    Single,
+    Bulk(String),
+    Move(UndoMove),
+    Undo(UndoMove),
+}
+
+#[derive(Clone)]
+struct UndoMove {
+    from: String,
+    to: Folder,
+    rows: Vec<(usize, Summary)>,
+    generation: u64,
+}
+
+impl UndoMove {
+    fn restore(&self, rows: &mut Vec<Summary>) {
+        for (index, row) in &self.rows {
+            if !rows.iter().any(|current| current.id == row.id) {
+                rows.insert((*index).min(rows.len()), row.clone());
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct BulkStatus {
+    pub text: String,
+    undo: Option<UndoMove>,
+}
+
+impl BulkStatus {
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +178,9 @@ pub struct Mail {
     reading: StoredSignal<Reading>,
     detail_request: StoredSignal<Option<DetailRequest>>,
     pub scroll: ListState,
+    pub selecting: StoredSignal<bool>,
+    pub checked: StoredSignal<Rc<HashSet<MessageId>>>,
+    pub bulk_status: StoredSignal<Option<BulkStatus>>,
     pub has_more: StoredSignal<bool>,
     pub loading: StoredSignal<bool>,
     pub error: StoredSignal<Option<Error>>,
@@ -171,6 +215,9 @@ impl Mail {
             reading: ctx.create_signal(Reading::Idle),
             detail_request: ctx.create_signal(None),
             scroll,
+            selecting: ctx.create_signal(false),
+            checked: ctx.create_signal(Rc::default()),
+            bulk_status: ctx.create_signal(None),
             has_more: ctx.create_signal(false),
             loading: ctx.create_signal(false),
             error: ctx.create_signal(None),
@@ -255,7 +302,7 @@ impl Mail {
                 let request = request?;
                 let id = request.id;
                 let result = reactive::run_in_background(async move {
-                    request.reader.apply(&[request.change]).await
+                    request.reader.apply(&request.changes).await
                 })
                 .await;
                 Some((id, result.unwrap_or(Err(Error::Network))))
@@ -334,7 +381,141 @@ impl Mail {
         }
     }
 
+    pub fn end_selection(&self) {
+        self.checked.update_if_changes(Rc::default());
+        self.selecting.update_if_changes(false);
+    }
+
+    pub fn toggle_checked(&self, id: MessageId) {
+        if !self.selecting.read()
+            || self.mutating.read()
+            || !self.rows.read().iter().any(|row| row.id == id)
+        {
+            return;
+        }
+        let mut checked = self.checked.read();
+        let ids = Rc::make_mut(&mut checked);
+        if !ids.remove(&id) && ids.len() < self.selection_limit() {
+            ids.insert(id);
+        }
+        self.checked.update(checked);
+    }
+
+    pub fn selection_limit(&self) -> usize {
+        match self.source.read() {
+            Some(Source::Online(reader)) => reader.max_set(),
+            _ => usize::MAX,
+        }
+    }
+
+    pub fn checked_ids(&self) -> Rc<[MessageId]> {
+        let checked = self.checked.read();
+        self.rows
+            .read()
+            .iter()
+            .filter(|row| checked.contains(&row.id))
+            .map(|row| row.id.clone())
+            .collect()
+    }
+
+    pub fn archive_folder(&self) -> Option<Folder> {
+        let current = self.folder.read()?;
+        self.folders
+            .read()
+            .iter()
+            .find(|folder| folder.archive && folder.id != current.id)
+            .cloned()
+    }
+
+    pub fn mark_checked_read(&self) {
+        self.apply_action_with(self.checked_ids(), Action::Seen(true), Some("Marked read"));
+    }
+
+    pub fn flag_checked(&self) {
+        self.apply_action_with(self.checked_ids(), Action::Flagged(true), Some("Flagged"));
+    }
+
+    pub fn delete_checked(&self, ids: Rc<[MessageId]>) {
+        self.apply_action_with(ids, Action::Delete, Some("Deleted"));
+    }
+
+    pub fn move_checked(&self, ids: Rc<[MessageId]>, target: Folder) {
+        if self.folders.read().contains(&target) && self.folder.read().as_ref() != Some(&target) {
+            self.apply_action_with(ids, Action::Move(target.id), Some("Moved"));
+        }
+    }
+
+    pub fn undo_move(&self) {
+        if self.suspended.read() || self.loading.read() || self.mutating.read() {
+            return;
+        }
+        let Some(undo) = self.bulk_status.read().and_then(|status| status.undo) else {
+            return;
+        };
+        match self.source.read() {
+            Some(Source::Sample(store)) => {
+                let mut store = store.borrow_mut();
+                store
+                    .get_mut(&undo.to.id)
+                    .expect("sample destination")
+                    .retain(|row| !undo.rows.iter().any(|(_, moved)| row.id == moved.id));
+                undo.restore(store.get_mut(&undo.from).expect("sample source"));
+                drop(store);
+                let limit = self.rows.read().len() + undo.rows.len();
+                self.show_sample(limit, self.visible_anchor());
+                self.show_undone(&undo);
+            }
+            Some(Source::Online(reader)) => {
+                let (already_there, moved): (Vec<_>, Vec<_>) = undo
+                    .rows
+                    .iter()
+                    .partition(|(_, row)| row.mailbox_ids.contains(&undo.to.id));
+                let ids = |rows: Vec<&(usize, Summary)>| {
+                    rows.into_iter()
+                        .filter_map(|(_, row)| match &row.id {
+                            MessageId::Online(id) => Some(id.clone()),
+                            MessageId::Sample(_) => None,
+                        })
+                        .collect()
+                };
+                self.send(
+                    reader,
+                    vec![
+                        Change::AddToMailbox {
+                            ids: ids(already_there),
+                            to: undo.from.clone(),
+                        },
+                        Change::Move {
+                            ids: ids(moved),
+                            from: undo.to.id.clone(),
+                            to: undo.from.clone(),
+                        },
+                    ],
+                    self.rows.read(),
+                    Rc::from([]),
+                    Completion::Undo(undo),
+                );
+            }
+            None => {}
+        }
+    }
+
+    fn show_undone(&self, undo: &UndoMove) {
+        self.bulk_status.update(Some(BulkStatus {
+            text: format!(
+                "Move undone for {} {}",
+                undo.rows.len(),
+                message_count(undo.rows.len())
+            ),
+            undo: None,
+        }));
+    }
+
     fn apply_action(&self, ids: Rc<[MessageId]>, action: Action) {
+        self.apply_action_with(ids, action, None);
+    }
+
+    fn apply_action_with(&self, ids: Rc<[MessageId]>, action: Action, bulk: Option<&str>) {
         let Some(folder) = self.folder.read() else {
             return;
         };
@@ -347,6 +528,33 @@ impl Mail {
         {
             return;
         }
+        self.bulk_status.update(None);
+        self.clear_action_error();
+        let mut completion = Completion::Single;
+        if let Some(verb) = bulk {
+            completion =
+                Completion::Bulk(format!("{verb} {} {}", ids.len(), message_count(ids.len())));
+            if let Action::Move(target) = &action {
+                if let Some(to) = self
+                    .folders
+                    .read()
+                    .iter()
+                    .find(|folder| &folder.id == target)
+                {
+                    completion = Completion::Move(UndoMove {
+                        from: folder.id.clone(),
+                        to: to.clone(),
+                        rows: snapshot
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, row)| ids.contains(&row.id))
+                            .map(|(index, row)| (index, row.clone()))
+                            .collect(),
+                        generation: 0,
+                    });
+                }
+            }
+        }
         match self.source.read() {
             Some(Source::Online(reader)) => {
                 let mut rows = snapshot.to_vec();
@@ -355,16 +563,18 @@ impl Mail {
                 self.set_rows(rows.into());
                 self.send(
                     reader,
-                    change,
+                    vec![change],
                     snapshot,
                     if removed.is_empty() {
                         Rc::from([])
                     } else {
                         ids
                     },
+                    completion,
                 );
             }
             Some(Source::Sample(store)) => {
+                let anchor = self.visible_anchor();
                 let mut store = store.borrow_mut();
                 let rows = store.get_mut(&folder.id).expect("sample folder");
                 let removed = action.apply(rows, &ids);
@@ -385,8 +595,9 @@ impl Mail {
                     } else {
                         count
                     },
-                    None,
+                    anchor,
                 );
+                self.complete(completion);
             }
             None => {}
         }
@@ -397,16 +608,18 @@ impl Mail {
     fn send(
         &self,
         reader: Reader,
-        change: Change,
+        changes: Vec<Change>,
         snapshot: Rc<[Summary]>,
         removed: Rc<[MessageId]>,
+        completion: Completion,
     ) {
         self.mutating.update_if_changes(true);
         self.action_error.update_if_changes(None);
         self.change_request.update(Some(ChangeRequest {
             id: self.next_sequence(),
             reader,
-            change,
+            changes,
+            completion,
             snapshot,
             generation: self.rows_generation.get(),
             removed,
@@ -430,17 +643,54 @@ impl Mail {
                     {
                         self.clear_selection();
                     }
+                    self.prune_checked(&self.rows.read());
+                    self.complete(request.completion);
                 }
                 Err(error) => {
                     self.action_error.update(Some(error));
-                    if self.rows_generation.get() == request.generation {
+                    let stale = self.rows_generation.get() != request.generation;
+                    if !stale {
                         self.set_rows(request.snapshot.clone());
-                    } else {
-                        // The rows moved on underneath the failed change, so
-                        // its snapshot is stale; re-read the folder instead.
+                    }
+                    // A multi-message Email/set can partially succeed.
+                    if stale || !matches!(request.completion, Completion::Single) {
                         self.refresh();
                     }
                 }
+            }
+        }
+    }
+
+    fn complete(&self, completion: Completion) {
+        match completion {
+            Completion::Single => {}
+            Completion::Bulk(text) => {
+                self.end_selection();
+                self.bulk_status
+                    .update(Some(BulkStatus { text, undo: None }));
+            }
+            Completion::Move(mut undo) => {
+                self.end_selection();
+                undo.generation = self.rows_generation.get();
+                self.bulk_status.update(Some(BulkStatus {
+                    text: format!(
+                        "Moved {} {} to {}",
+                        undo.rows.len(),
+                        message_count(undo.rows.len()),
+                        undo.to.name
+                    ),
+                    undo: Some(undo),
+                }));
+            }
+            Completion::Undo(undo) => {
+                if undo.generation == self.rows_generation.get() {
+                    let mut rows = self.rows.read().to_vec();
+                    undo.restore(&mut rows);
+                    self.replace(rows.into(), self.visible_anchor());
+                } else {
+                    self.refresh();
+                }
+                self.show_undone(&undo);
             }
         }
     }
@@ -450,6 +700,17 @@ impl Mail {
     fn set_rows(&self, rows: Rc<[Summary]>) {
         self.rows_generation.set(self.rows_generation.get() + 1);
         self.rows.update(rows);
+    }
+
+    fn prune_checked(&self, rows: &[Summary]) {
+        let mut checked = self.checked.read();
+        if checked
+            .iter()
+            .any(|id| !rows.iter().any(|row| &row.id == id))
+        {
+            Rc::make_mut(&mut checked).retain(|id| rows.iter().any(|row| &row.id == id));
+            self.checked.update(checked);
+        }
     }
 
     fn load_detail(&self) {
@@ -516,6 +777,7 @@ impl Mail {
                 id: folder.id().into(),
                 name: folder.name().into(),
                 inbox: folder == SampleFolder::Inbox,
+                archive: folder == SampleFolder::Archive,
             })
             .collect();
         self.open(
@@ -562,14 +824,7 @@ impl Mail {
             return;
         }
         let rows = self.rows.read();
-        let visible = self.scroll.visible_range().read();
-        let anchor = self
-            .search
-            .results
-            .read()
-            .get(visible.start)
-            .filter(|_| !visible.is_empty())
-            .map(|row| row.id.clone());
+        let anchor = self.visible_anchor();
         match self.source.read() {
             Some(Source::Sample(_)) => {
                 self.show_sample(rows.len().max(fixtures::PAGE_SIZE), anchor)
@@ -582,6 +837,16 @@ impl Mail {
             }
             None => {}
         }
+    }
+
+    fn visible_anchor(&self) -> Option<MessageId> {
+        let visible = self.scroll.visible_range().read();
+        self.search
+            .results
+            .read()
+            .get(visible.start)
+            .filter(|_| !visible.is_empty())
+            .map(|row| row.id.clone())
     }
 
     pub fn load_more(&self) {
@@ -690,6 +955,7 @@ impl Mail {
                 .position(|row| row.id == id)
         });
         let visible = self.scroll.visible_range().read();
+        self.prune_checked(&rows);
         self.set_rows(rows);
         if let Some(index) = index.filter(|&index| index != visible.start) {
             self.scroll.scroll_to(index, ScrollAlign::Start, false);
@@ -697,6 +963,8 @@ impl Mail {
     }
 
     fn reset_page(&self) {
+        self.end_selection();
+        self.bulk_status.update(None);
         self.dialogs.reset();
         self.search.dismiss();
         self.request.update(None);
@@ -731,6 +999,10 @@ impl Mail {
         self.reset_page();
         self.scroll.scroll_to(0, ScrollAlign::Start, false);
     }
+}
+
+fn message_count(count: usize) -> &'static str {
+    if count == 1 { "message" } else { "messages" }
 }
 
 /// The JMAP message ids among `ids`; the sample mailbox keeps local ids.
@@ -776,11 +1048,13 @@ mod tests {
             id: "inbox".into(),
             name: "Inbox".into(),
             inbox: true,
+            archive: false,
         };
         let archive = Folder {
             id: "archive".into(),
             name: "Archive".into(),
             inbox: false,
+            archive: false,
         };
         mail.open_online(Reader::fixture(), vec![inbox, archive.clone()]);
 
@@ -825,6 +1099,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             inbox,
+            archive: false,
         };
         let inbox = folder("inbox", true);
         let archive = folder("archive", false);
@@ -864,6 +1139,7 @@ mod tests {
             unread,
             flagged: false,
             has_attachment: false,
+            mailbox_ids: Vec::new(),
         }
     }
 
@@ -876,6 +1152,7 @@ mod tests {
                 id: "inbox".into(),
                 name: "Inbox".into(),
                 inbox: true,
+                archive: false,
             }],
         );
         let request = mail.request.read().unwrap().id;
@@ -898,6 +1175,94 @@ mod tests {
     }
 
     #[test]
+    fn sample_bulk_archive_undo_restores_the_original_order() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_sample();
+        mail.load_more();
+        let initial = mail.rows.read();
+        mail.selecting.update(true);
+        mail.toggle_checked(initial[4].id.clone());
+        mail.toggle_checked(initial[16].id.clone());
+        mail.refresh();
+        let ids = mail.checked_ids();
+        assert_eq!(&*ids, &[initial[4].id.clone(), initial[16].id.clone()]);
+        mail.move_checked(ids.clone(), mail.archive_folder().unwrap());
+        assert!(mail.rows.read().iter().all(|row| !ids.contains(&row.id)));
+        assert!(!mail.selecting.read());
+        assert!(mail.bulk_status.read().unwrap().can_undo());
+
+        mail.undo_move();
+        assert_eq!(mail.rows.read(), initial);
+        assert!(!mail.bulk_status.read().unwrap().can_undo());
+        mail.choose_folder(mail.archive_folder().unwrap());
+        assert!(mail.rows.read().iter().all(|row| !ids.contains(&row.id)));
+        assert!(mail.bulk_status.read().is_none());
+    }
+
+    #[test]
+    fn online_bulk_move_undo_preserves_existing_destination_membership() {
+        let scope = ReactiveScope::new();
+        let mut first = summary("m1", true);
+        first.mailbox_ids.push("archive".into());
+        let initial = vec![first, summary("m2", false)];
+        let mail = open_inbox(&scope, initial.clone());
+        let archive = Folder {
+            id: "archive".into(),
+            name: "Archive".into(),
+            inbox: false,
+            archive: true,
+        };
+        mail.folders
+            .update(vec![mail.folder.read().unwrap(), archive.clone()]);
+        mail.selecting.update(true);
+        for row in &initial {
+            mail.toggle_checked(row.id.clone());
+        }
+        mail.move_checked(mail.checked_ids(), archive);
+        assert!(mail.rows.read().is_empty());
+        assert!(mail.bulk_status.read().is_none());
+        mail.finish_change(mail.change_request.read().unwrap().id, Ok(()));
+        mail.undo_move();
+
+        let undo = mail.change_request.read().unwrap();
+        assert_eq!(
+            undo.changes,
+            vec![
+                Change::AddToMailbox {
+                    ids: vec!["m1".into()],
+                    to: "inbox".into()
+                },
+                Change::Move {
+                    ids: vec!["m2".into()],
+                    from: "archive".into(),
+                    to: "inbox".into(),
+                },
+            ]
+        );
+        mail.finish_change(undo.id, Ok(()));
+        assert_eq!(&*mail.rows.read(), initial.as_slice());
+    }
+
+    #[test]
+    fn rejected_online_bulk_action_refreshes_after_rolling_back() {
+        let scope = ReactiveScope::new();
+        let mail = open_inbox(&scope, vec![summary("m1", true), summary("m2", true)]);
+        let initial = mail.rows.read();
+        mail.selecting.update(true);
+        for row in initial.iter() {
+            mail.toggle_checked(row.id.clone());
+        }
+        mail.mark_checked_read();
+        assert!(mail.rows.read().iter().all(|row| !row.unread));
+        mail.finish_change(mail.change_request.read().unwrap().id, Err(Error::Action));
+        assert_eq!(mail.rows.read(), initial);
+        assert_eq!(mail.checked_ids().len(), 2);
+        assert!(mail.request.read().is_some());
+        assert!(mail.bulk_status.read().is_none());
+    }
+
+    #[test]
     fn keyword_changes_apply_optimistically_serialize_and_roll_back() {
         let scope = ReactiveScope::new();
         let mail = open_inbox(&scope, vec![summary("m1", true), summary("m2", false)]);
@@ -907,7 +1272,7 @@ mod tests {
         assert!(mail.mutating.read());
         let pending = mail.change_request.read().unwrap().clone();
         assert_eq!(
-            pending.change,
+            pending.changes[0],
             Change::Keywords {
                 ids: vec!["m1".into()],
                 seen: Some(true),
@@ -927,7 +1292,7 @@ mod tests {
         assert!(mail.rows.read()[1].flagged);
         let flagged = mail.change_request.read().unwrap().clone();
         assert_eq!(
-            flagged.change,
+            flagged.changes[0],
             Change::Keywords {
                 ids: vec!["m2".into()],
                 seen: None,
@@ -950,7 +1315,7 @@ mod tests {
         assert_eq!(mail.selected.read(), Some(MessageId::Online("m1".into())));
         let pending = mail.change_request.read().unwrap().clone();
         assert_eq!(
-            pending.change,
+            pending.changes[0],
             Change::Destroy {
                 ids: vec!["m1".into()]
             }
@@ -980,11 +1345,13 @@ mod tests {
                     id: "inbox".into(),
                     name: "Inbox".into(),
                     inbox: true,
+                    archive: false,
                 },
                 Folder {
                     id: "archive".into(),
                     name: "Archive".into(),
                     inbox: false,
+                    archive: false,
                 },
             ],
         );
@@ -1003,7 +1370,7 @@ mod tests {
         assert_eq!(mail.rows.read().len(), 1);
         let pending = mail.change_request.read().unwrap().clone();
         assert_eq!(
-            pending.change,
+            pending.changes[0],
             Change::Move {
                 ids: vec!["m1".into()],
                 from: "inbox".into(),

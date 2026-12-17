@@ -10,6 +10,7 @@ pub struct Dialogs {
     moving: StoredSignal<bool>,
     deleting: StoredSignal<bool>,
     target: StoredSignal<Option<Summary>>,
+    bulk: StoredSignal<Rc<[MessageId]>>,
 }
 
 impl Dialogs {
@@ -18,16 +19,29 @@ impl Dialogs {
             moving: ctx.create_signal(false),
             deleting: ctx.create_signal(false),
             target: ctx.create_signal(None),
+            bulk: ctx.create_signal(Rc::from([])),
         }
     }
 
     pub fn move_message(&self, row: Summary) {
+        self.bulk.update_if_changes(Rc::from([]));
         self.target.update(Some(row));
         self.moving.update(true);
     }
 
     pub fn confirm_delete(&self, row: Summary) {
+        self.bulk.update_if_changes(Rc::from([]));
         self.target.update(Some(row));
+        self.deleting.update(true);
+    }
+
+    pub fn move_checked(&self, ids: Rc<[MessageId]>) {
+        self.bulk.update(ids);
+        self.moving.update(true);
+    }
+
+    pub fn delete_checked(&self, ids: Rc<[MessageId]>) {
+        self.bulk.update(ids);
         self.deleting.update(true);
     }
 
@@ -35,6 +49,7 @@ impl Dialogs {
         self.moving.update_if_changes(false);
         self.deleting.update_if_changes(false);
         self.target.update_if_changes(None);
+        self.bulk.update_if_changes(Rc::from([]));
     }
 
     fn target_id(&self, mail: &Mail) -> Option<MessageId> {
@@ -48,8 +63,15 @@ impl Dialogs {
 
     pub fn mount(&self, ctx: &SetupContext, mail: Mail) {
         let target = self.target.clone();
+        let bulk = self.bulk.clone();
         ctx.child(
             Alert::new(self.deleting.clone(), "Delete permanently?", move || {
+                let count = bulk.read().len();
+                if count > 0 {
+                    return format!(
+                        "Delete {count} selected from every folder? You cannot undo this."
+                    );
+                }
                 let subject = target.read().map(|row| row.subject).unwrap_or_default();
                 format!("“{subject}” will be removed from every folder. This cannot be undone.")
             })
@@ -57,7 +79,10 @@ impl Dialogs {
             .action("Delete", AlertActionRole::Destructive, {
                 let mail = mail.clone();
                 move || {
-                    if let Some(id) = mail.dialogs.target_id(&mail) {
+                    let bulk = mail.dialogs.bulk.read();
+                    if !bulk.is_empty() {
+                        mail.delete_checked(bulk);
+                    } else if let Some(id) = mail.dialogs.target_id(&mail) {
                         mail.delete(Rc::from([id]));
                     }
                 }
@@ -67,7 +92,22 @@ impl Dialogs {
             let mail = mail.clone();
             column(10)
                 .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
-                .with_child(|_| title("Move message to…", 19.0))
+                .with_child({
+                    let bulk = mail.dialogs.bulk.clone();
+                    move |_| {
+                        title(
+                            move || {
+                                let count = bulk.read().len();
+                                if count == 0 {
+                                    "Move message to…".into()
+                                } else {
+                                    format!("Move {count} selected to…")
+                                }
+                            },
+                            19.0,
+                        )
+                    }
+                })
                 .with_child({
                     let mail = mail.clone();
                     move |layout| {
@@ -80,7 +120,10 @@ impl Dialogs {
                                     let destination = folder.clone();
                                     Button::new(folder.name.clone(), move || {
                                         mail.dialogs.moving.update(false);
-                                        if let Some(id) = mail.dialogs.target_id(&mail) {
+                                        let bulk = mail.dialogs.bulk.read();
+                                        if !bulk.is_empty() {
+                                            mail.move_checked(bulk, folder.clone());
+                                        } else if let Some(id) = mail.dialogs.target_id(&mail) {
                                             mail.move_to(Rc::from([id]), folder.clone());
                                         }
                                     })

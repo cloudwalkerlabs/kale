@@ -273,8 +273,16 @@ fn register_search_shortcuts(
 
     let search = mail.search.clone();
     let visible = is_visible;
+    let mail = mail.clone();
     register_shortcut(ctx, KeyShortcut::plain(Key::Escape), move || {
-        visible() && search.handle_escape()
+        if !visible() {
+            return false;
+        }
+        if mail.selecting.read() {
+            mail.end_selection();
+            return true;
+        }
+        search.handle_escape()
     });
 }
 
