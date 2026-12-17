@@ -33,12 +33,20 @@ pub enum FontWeight {
     Bold = 700,
 }
 
+/// One status update. Change the revision for each new event, even when its
+/// visible text matches the previous event. Empty text clears the label.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusText {
+    pub revision: u64,
+    pub text: String,
+}
+
 pub trait Label: Component + WithModifier + Sized + 'static {
     fn new(text: impl Signal<Value = String> + 'static) -> Self;
-    /// A label whose nonempty text is announced when shown or updated.
+    /// A label that announces each new nonempty status revision.
     /// The label remains available to normal assistive-technology navigation.
-    fn status(text: impl Signal<Value = String> + 'static) -> Self {
-        Self::new(text)
+    fn status(status: impl Signal<Value = StatusText> + 'static) -> Self {
+        Self::new(move || status.read().text)
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self;

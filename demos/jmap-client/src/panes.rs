@@ -521,7 +521,13 @@ fn bulk_status(mail: Mail) -> impl Component {
                     .surface_style(paint(Color::SecondaryBackground, 0.).into_signal())
                     .with_child(move |layout| {
                         Label::status(move || {
-                            text.read().map_or_else(String::new, |status| status.text)
+                            text.read().map_or_else(
+                                reactive::widgets::StatusText::default,
+                                |status| reactive::widgets::StatusText {
+                                    revision: status.revision,
+                                    text: status.text,
+                                },
+                            )
                         })
                         .max_lines(None.into_signal())
                         .modifier(summary_fill(&layout))

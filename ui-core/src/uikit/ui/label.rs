@@ -215,7 +215,7 @@ static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, select
 impl crate::widgets::Label for Label {
     // The queued speech attribute also works on the iOS 16 deployment target.
     #[allow(deprecated)]
-    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
         use crate::apple::app_loop::after_native_callback;
         use crate::widgets::accessibility::observe_status;
         use objc2::runtime::AnyObject;
@@ -227,8 +227,10 @@ impl crate::widgets::Label for Label {
         };
         use std::cell::RefCell;
 
-        let text: std::rc::Rc<dyn Signal<Value = String>> = std::rc::Rc::new(text);
-        let mut label = Self::new(text.clone());
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        let mut label = Self::new(move || text.read().text);
         label.view = label.view.bind_setup(move |view, ctx| {
             let pending = Rc::new(RefCell::new(String::new()));
             let post = after_native_callback(view.as_ui_view().mtm(), {
@@ -257,7 +259,10 @@ impl crate::widgets::Label for Label {
                     }
                 }
             });
-            observe_status(ctx, text, move |text| {
+            observe_status(ctx, status, move |text| {
+                if text.is_empty() {
+                    return;
+                }
                 *pending.borrow_mut() = text;
                 post();
             });

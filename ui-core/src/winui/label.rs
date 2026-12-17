@@ -57,48 +57,46 @@ static PROP_SELECTABLE: Prop<Label, TextBlock, bool> = Prop::new(|view, selectab
 });
 
 impl widgets::Label for Label {
-    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
         use crate::widgets::accessibility::observe_status;
-        use naui_winui3::Microsoft::UI::Dispatching::DispatcherQueueHandler;
-        use windows::Win32::UI::Accessibility::{
-            NotificationKind_Other, NotificationProcessing_MostRecent, UiaClientsAreListening,
-            UiaHostProviderFromHwnd, UiaRaiseNotificationEvent,
-        };
-        use windows_core::BSTR;
+        use naui_winui3::Microsoft::UI::Xaml::RoutedEventHandler;
+        use std::sync::{Arc, Mutex};
 
-        let text: std::rc::Rc<dyn Signal<Value = String>> = std::rc::Rc::new(text);
-        Self::new(text.clone()).bind_setup(move |view, ctx| {
-            let Some(hwnd) = ctx.use_context(&super::window::WINDOW_HANDLE) else {
-                return;
-            };
-            let hwnd = hwnd.read().0 as usize;
-            observe_status(ctx, text, move |text| {
-                let Ok(dispatcher) = view.DispatcherQueue() else {
-                    return;
-                };
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        Self::new(move || text.read().text).bind_setup(move |view, ctx| {
+            let pending = Arc::new(Mutex::new(None::<String>));
+            let loaded = view.Loaded(&RoutedEventHandler::new({
+                let pending = pending.clone();
                 let view = view.clone();
-                let handler = DispatcherQueueHandler::new(move || {
-                    // The loaded view belongs to this window. Send UI Automation
-                    // status speech through its host provider without moving focus.
-                    if view.IsLoaded().unwrap_or(false)
-                        && unsafe { UiaClientsAreListening() }.as_bool()
-                    {
-                        let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut _);
-                        if let Ok(provider) = unsafe { UiaHostProviderFromHwnd(hwnd) } {
-                            let _ = unsafe {
-                                UiaRaiseNotificationEvent(
-                                    &provider,
-                                    NotificationKind_Other,
-                                    NotificationProcessing_MostRecent,
-                                    &BSTR::from(text.as_str()),
-                                    &BSTR::from("Reactive.Status"),
-                                )
-                            };
-                        }
+                move |_, _| {
+                    let text = pending.lock().expect("pending status").take();
+                    if let Some(text) = text {
+                        super::ignore_error(super::accessibility::announce(
+                            &super::to_element(&view),
+                            &text,
+                        ));
                     }
                     Ok(())
-                });
-                let _ = dispatcher.TryEnqueue(&handler);
+                }
+            }));
+            if let Ok(token) = loaded {
+                let view = view.clone();
+                ctx.on_cleanup(move || super::ignore_error(view.RemoveLoaded(token)));
+            }
+
+            observe_status(ctx, status, move |text| {
+                if view.IsLoaded().unwrap_or(false) {
+                    if !text.is_empty() {
+                        super::ignore_error(super::accessibility::announce(
+                            &super::to_element(&view),
+                            &text,
+                        ));
+                    }
+                } else {
+                    *pending.lock().expect("pending status") = (!text.is_empty()).then_some(text);
+                }
             });
         })
     }

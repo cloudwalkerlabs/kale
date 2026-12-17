@@ -148,6 +148,7 @@ impl UndoMove {
 
 #[derive(Clone)]
 pub struct BulkStatus {
+    pub revision: u64,
     pub text: String,
     undo: Option<UndoMove>,
 }
@@ -519,13 +520,21 @@ impl Mail {
     }
 
     fn show_undone(&self, undo: &UndoMove) {
-        self.bulk_status.update(Some(BulkStatus {
-            text: format!(
+        self.publish_bulk_status(
+            format!(
                 "Move undone for {} {}",
                 undo.rows.len(),
                 message_count(undo.rows.len())
             ),
-            undo: None,
+            None,
+        );
+    }
+
+    fn publish_bulk_status(&self, text: String, undo: Option<UndoMove>) {
+        self.bulk_status.update(Some(BulkStatus {
+            revision: self.next_sequence(),
+            text,
+            undo,
         }));
     }
 
@@ -684,21 +693,20 @@ impl Mail {
             Completion::Single => {}
             Completion::Bulk(text) => {
                 self.end_selection();
-                self.bulk_status
-                    .update(Some(BulkStatus { text, undo: None }));
+                self.publish_bulk_status(text, None);
             }
             Completion::Move(mut undo) => {
                 self.end_selection();
                 undo.generation = self.rows_generation.get();
-                self.bulk_status.update(Some(BulkStatus {
-                    text: format!(
+                self.publish_bulk_status(
+                    format!(
                         "Moved {} {} to {}",
                         undo.rows.len(),
                         message_count(undo.rows.len()),
                         undo.to.name
                     ),
-                    undo: Some(undo),
-                }));
+                    Some(undo),
+                );
             }
             Completion::Undo(undo) => {
                 if undo.generation == self.rows_generation.get() {
@@ -1245,6 +1253,21 @@ mod tests {
             mail.bulk_status.read().unwrap().text,
             "Move undone for 1 message"
         );
+    }
+
+    #[test]
+    fn successive_archives_publish_distinct_status_revisions() {
+        let scope = ReactiveScope::new();
+        let mail = Mail::new(&SetupContext::new_root(&scope));
+        mail.open_sample();
+
+        assert!(mail.archive_row(mail.rows.read()[0].id.clone()));
+        let first = mail.bulk_status.read().unwrap();
+        assert!(mail.archive_row(mail.rows.read()[0].id.clone()));
+        let second = mail.bulk_status.read().unwrap();
+
+        assert_eq!(first.text, second.text);
+        assert!(first.revision < second.revision);
     }
 
     #[test]

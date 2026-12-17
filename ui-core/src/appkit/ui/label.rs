@@ -79,7 +79,7 @@ static PROP_SELECTABLE: Prop<Label, Retained<NSTextField>, bool> = Prop::new(|vi
 });
 
 impl crate::widgets::Label for Label {
-    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
         use crate::apple::app_loop::after_native_callback;
         use crate::widgets::accessibility::observe_status;
         use objc2::MainThreadOnly;
@@ -93,8 +93,10 @@ impl crate::widgets::Label for Label {
         use std::cell::RefCell;
         use std::rc::Rc;
 
-        let text: std::rc::Rc<dyn Signal<Value = String>> = std::rc::Rc::new(text);
-        Self::new(text.clone()).bind_setup(move |view, ctx| {
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        Self::new(move || text.read().text).bind_setup(move |view, ctx| {
             let pending = Rc::new(RefCell::new(String::new()));
             let post = after_native_callback(view.mtm(), {
                 let pending = pending.clone();
@@ -116,7 +118,10 @@ impl crate::widgets::Label for Label {
                     }
                 }
             });
-            observe_status(ctx, text, move |text| {
+            observe_status(ctx, status, move |text| {
+                if text.is_empty() {
+                    return;
+                }
                 *pending.borrow_mut() = text;
                 post();
             });

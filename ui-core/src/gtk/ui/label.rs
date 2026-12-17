@@ -74,12 +74,17 @@ fn bind_label_color(
 }
 
 impl widgets::Label for Label {
-    fn status(text: impl Signal<Value = String> + 'static) -> Self {
+    fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
         use crate::widgets::accessibility::observe_status;
 
-        let text: std::rc::Rc<dyn Signal<Value = String>> = std::rc::Rc::new(text);
-        Self::new(text.clone()).bind_setup(move |view, ctx| {
-            observe_status(ctx, text, move |text| {
+        let status: std::rc::Rc<dyn Signal<Value = crate::widgets::StatusText>> =
+            std::rc::Rc::new(status);
+        let text = status.clone();
+        Self::new(move || text.read().text).bind_setup(move |view, ctx| {
+            observe_status(ctx, status, move |text| {
+                if text.is_empty() {
+                    return;
+                }
                 let view = view.downgrade();
                 glib::idle_add_local_once(move || {
                     if let Some(view) = view.upgrade().filter(|view| view.is_mapped()) {

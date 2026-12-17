@@ -39,7 +39,6 @@ use windows_core::{IInspectable, Interface};
 pub type Window = CommonWindow<super::NativeViewHandle>;
 
 pub(super) static LIFECYCLE: ContextKey<Rc<Lifecycle>> = ContextKey::new();
-pub(super) static WINDOW_HANDLE: ContextKey<HWND> = ContextKey::new();
 pub(super) static ROOT_ELEMENT: ContextKey<FrameworkElement> = ContextKey::new();
 
 pub(super) struct Lifecycle {
@@ -414,12 +413,6 @@ impl Component for Window {
         } = *self;
 
         let window = XamlWindow::new().expect("failed to create WinUI Window");
-        if let Ok(hwnd) = window
-            .cast::<IWindowNative>()
-            .and_then(|native| unsafe { native.WindowHandle() })
-        {
-            ctx.set_static_context(&WINDOW_HANDLE, hwnd);
-        }
         watch_lifecycle(ctx, &window);
         apply_initial_size(&window, width, height);
 

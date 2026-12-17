@@ -71,21 +71,55 @@ pub trait NativeAccessibility: Sized {
 impl NativeAccessibility for () {}
 
 #[cfg(any(
+    test,
     feature = "appkit",
     feature = "uikit",
     feature = "gtk",
-    feature = "winui"
+    feature = "winui",
+    feature = "android"
 ))]
 pub(crate) fn observe_status(
     ctx: &SetupContext,
-    text: Rc<dyn Signal<Value = String>>,
-    announce: impl Fn(String) + 'static,
+    status: impl Signal<Value = crate::widgets::StatusText> + 'static,
+    mut publish: impl FnMut(String) + 'static,
 ) {
-    ctx.create_effect(move |_, previous: Option<String>| {
-        let next = text.read();
-        if !next.is_empty() && previous.as_ref() != Some(&next) {
-            announce(next.clone());
+    ctx.create_effect(move |_, previous: Option<u64>| {
+        let next = status.read();
+        if previous != Some(next.revision) {
+            publish(next.text);
         }
-        next
+        next.revision
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::StatusText;
+    use reactive_core::ReactiveScope;
+    use std::cell::RefCell;
+    use std::task::{Context, Waker};
+
+    #[test]
+    fn repeated_status_text_is_published_once_per_revision() {
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let status = ctx.create_signal(StatusText {
+            revision: 1,
+            text: "Archived".into(),
+        });
+        let published = Rc::new(RefCell::new(Vec::new()));
+        observe_status(&ctx, status.clone(), {
+            let published = published.clone();
+            move |text| published.borrow_mut().push(text)
+        });
+        status.update(status.read());
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        status.update(StatusText {
+            revision: 2,
+            text: "Archived".into(),
+        });
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(*published.borrow(), ["Archived", "Archived"]);
+    }
 }
