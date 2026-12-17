@@ -85,6 +85,7 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
     "NSTextView",
     "NSTextStorage",
     "NSLayoutManager",
+    "NSStringDrawing",
     "NSTextContainer",
     "NSFont",
     "NSFontManager",

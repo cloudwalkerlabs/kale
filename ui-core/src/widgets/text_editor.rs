@@ -149,7 +149,7 @@ pub enum EditDecision {
     Replace(Edit),
 }
 
-type EditFilter = Box<dyn FnMut(&EditorState, &Edit) -> EditDecision>;
+type EditFilter = Box<dyn FnMut(&EditorState, &Edit, EditOrigin) -> EditDecision>;
 type SelectionFilter = Box<dyn FnMut(&EditorState, Selection) -> Selection>;
 
 /// How many applied edits are kept for backends that have not caught up yet.
@@ -163,7 +163,7 @@ struct Inner {
     /// Edits up to this revision have been dropped from `log`.
     log_floor: u64,
     /// The text the current composition replaced, for its net edit.
-    composition_original: Option<String>,
+    composition_original: Option<(String, Selection)>,
     edit_filter: Option<EditFilter>,
     selection_filter: Option<SelectionFilter>,
 }
@@ -235,7 +235,26 @@ impl TextEditor {
     /// callback.
     pub fn with_edit_filter(
         self,
-        filter: impl FnMut(&EditorState, &Edit) -> EditDecision + 'static,
+        mut filter: impl FnMut(&EditorState, &Edit) -> EditDecision + 'static,
+    ) -> Self {
+        self.with_edit_filter_origin(move |before, edit, origin| {
+            if origin == EditOrigin::Composition {
+                // Preserve the original filter's composition-start caret.
+                let mut before = before.clone();
+                before.selection = Selection::caret(edit.range.start);
+                filter(&before, edit)
+            } else {
+                filter(before, edit)
+            }
+        })
+    }
+
+    /// Like [`Self::with_edit_filter`], with the origin of each proposed edit.
+    /// For an IME commit, the filter receives the selection and text from
+    /// before composition and the net edit over the entire marked region.
+    pub fn with_edit_filter_origin(
+        self,
+        filter: impl FnMut(&EditorState, &Edit, EditOrigin) -> EditDecision + 'static,
     ) -> Self {
         self.inner.borrow_mut().edit_filter = Some(Box::new(filter));
         self
@@ -383,13 +402,17 @@ impl TextEditor {
         let text = &inner.state.text;
         let composed = match inner.state.composition.clone() {
             None => {
-                inner.composition_original = Some(text[edit.range.clone()].to_owned());
+                inner.composition_original =
+                    Some((text[edit.range.clone()].to_owned(), inner.state.selection));
                 edit.range.clone()
             }
             Some(composition) => {
                 // Text the edit reaches outside the composition joins what
                 // the composition replaced.
-                let original = inner.composition_original.get_or_insert_default();
+                let (original, _) = inner
+                    .composition_original
+                    .as_mut()
+                    .expect("original state recorded when composition starts");
                 if edit.range.start < composition.start {
                     original.insert_str(0, &text[edit.range.start..composition.start]);
                 }
@@ -410,15 +433,18 @@ impl TextEditor {
     /// accept it. Ending a composition is a change either way: the revision
     /// moves and observers are notified.
     pub fn end_composition(&self) -> Option<Edit> {
-        let (composition, original) = {
+        let (composition, (original, selection)) = {
             let mut inner = self.inner.borrow_mut();
             let composition = inner.state.composition.take()?;
-            let original = inner.composition_original.take().unwrap_or_default();
+            let original = inner
+                .composition_original
+                .take()
+                .expect("original state recorded when composition starts");
             (composition, original)
         };
 
         // The composition's net effect, against the text before it began.
-        let (before, net) = {
+        let (mut before, net) = {
             let inner = self.inner.borrow();
             let text = &inner.state.text;
             let mut before = text.clone();
@@ -448,12 +474,14 @@ impl TextEditor {
             let decision = filter.as_mut().map_or(EditDecision::Accept, |filter| {
                 let inner = self.inner.borrow();
                 let state = EditorState {
-                    text: before.clone(),
-                    selection: Selection::caret(net.range.start),
+                    text: std::mem::take(&mut before),
+                    selection,
                     composition: None,
                     revision: inner.state.revision,
                 };
-                filter(&state, &net)
+                let decision = filter(&state, &net, EditOrigin::Composition);
+                before = state.text;
+                decision
             });
             self.inner.borrow_mut().edit_filter = filter;
             decision
@@ -486,7 +514,7 @@ impl TextEditor {
     fn run_edit_filter(&self, edit: &Edit) -> EditDecision {
         let mut filter = self.inner.borrow_mut().edit_filter.take();
         let decision = filter.as_mut().map_or(EditDecision::Accept, |filter| {
-            filter(&self.inner.borrow().state, edit)
+            filter(&self.inner.borrow().state, edit, EditOrigin::User)
         });
         self.inner.borrow_mut().edit_filter = filter;
         decision

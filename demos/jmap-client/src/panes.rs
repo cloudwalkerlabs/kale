@@ -184,6 +184,10 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
                         .max_lines(None.into_signal())
                 })
                 .with_child(|_| Divider::new(DividerOrientation::Horizontal))
+                .with_child({
+                    let app = app.clone();
+                    move |_| compose_button(app)
+                })
                 .with_child(move |_| {
                     let busy = app.busy.clone();
                     command(
@@ -202,6 +206,27 @@ fn setup_form(ctx: &mut SetupContext, app: App) {
             .surface_style(paint(Color::Background, 0.).into_signal())
             .with_child(move |layout| form.modifier(fill(&layout))),
     );
+}
+
+fn compose_button(app: App) -> Pressable {
+    let busy = app.busy.clone();
+    command(
+        icons::DRAFT,
+        "Open sample draft",
+        WHITE,
+        PANEL,
+        move || !busy.read(),
+        move || app.open_compose(),
+    )
+}
+
+fn sample_compose(app: App) -> impl Component {
+    let sample = app.mail.is_sample.clone();
+    Show::new(
+        move || sample.read(),
+        move || Box::new(compose_button(app.clone())),
+        || Box::new(()),
+    )
 }
 
 fn account_status(app: App, working: &'static str) -> impl Component {
@@ -264,10 +289,15 @@ pub fn folders(app: App, modifier: Modifier) -> Flex {
             let app = app.clone();
             move |_| account_status(app, "Forgetting account…")
         })
+        .with_child({
+            let app = app.clone();
+            move |_| sample_compose(app)
+        })
         .with_child(move |_| disconnect(app))
 }
 
 pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
+    let compose_app = app.clone();
     column(14)
         .surface_style(paint(NAVY, 0.).into_signal())
         .modifier(Modifier::new().paddings(EdgeInsets::symmetric(20, 14)))
@@ -308,6 +338,7 @@ pub fn folder_picker(app: App, open: StoredSignal<bool>) -> Flex {
                 .modifier(fill(&layout))
             }
         })
+        .with_child(move |_| sample_compose(compose_app))
         .with_child(move |_| {
             command(
                 icons::BACK,

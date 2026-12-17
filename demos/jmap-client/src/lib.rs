@@ -4,6 +4,7 @@ use reactive::prelude::*;
 mod account;
 mod actions;
 mod body;
+mod compose;
 mod config;
 mod dates;
 mod design;
@@ -15,7 +16,7 @@ mod panes;
 
 include!(concat!(env!("OUT_DIR"), "/resources.rs"));
 
-use account::{App, Screen};
+use account::{App, AppRoute, Screen};
 use mail::{Folder, Mail, MessageId, Summary};
 
 const TITLE: &str = "JMAP Mail";
@@ -43,26 +44,34 @@ fn setup_view(ctx: &mut SetupContext) {
     ctx.child(Window::new(
         TITLE,
         ThemeProvider::new(Theme::default().into_signal(), move |_| {
-            Show::new(
-                {
-                    let screen = app.screen.clone();
-                    move || screen.read() == Screen::Mail
-                },
-                {
-                    let app = app.clone();
-                    move || {
-                        let app = app.clone();
-                        Box::new(move |ctx: &mut SetupContext| mailbox(ctx, app))
+            NavigationStack::new(app.routes.clone(), move |route| {
+                let app = app.clone();
+                match *route {
+                    AppRoute::Home => Box::new(move |ctx: &mut SetupContext| home(ctx, app)),
+                    AppRoute::Compose => {
+                        Box::new(move |ctx: &mut SetupContext| compose::view(ctx, app))
                     }
-                },
-                move || {
-                    let app = app.clone();
-                    Box::new(move |ctx: &mut SetupContext| panes::setup(ctx, app))
-                },
-            )
+                }
+            })
         }),
         width,
         height,
+    ));
+}
+
+fn home(ctx: &mut SetupContext, app: App) {
+    let screen = app.screen.clone();
+    let mail_app = app.clone();
+    ctx.child(Show::new(
+        move || screen.read() == Screen::Mail,
+        move || {
+            let app = mail_app.clone();
+            Box::new(move |ctx: &mut SetupContext| mailbox(ctx, app))
+        },
+        move || {
+            let app = app.clone();
+            Box::new(move |ctx: &mut SetupContext| panes::setup(ctx, app))
+        },
     ));
 }
 

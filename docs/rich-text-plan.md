@@ -35,6 +35,12 @@ Use [`encoding.rs`](../ui-core/src/encoding.rs) at the platform boundary. Apple 
 
 Use a small JMAP draft with bold, italic, and underline to test the behavior users need from a shared editor. Keep the preview on `RichText`. A public `RichTextEditor`/`RichTextInput` pair is a candidate after the prototype. Preserve the plain `TextEditor`, `EditorState`, `Edit`, and `TextInput::new` interfaces. Share the existing editor machinery internally where the prototype confirms the behavior, including UTF-8 ranges, directional `Selection`, synchronous edit decisions, composition tracking, and revision replay. The existing `changes_since` log carries text edits only, and the composition snapshot stores only original text. Both need richer state before they can drive formatting.
 
+### JMAP sample composer
+
+Open **Open sample draft** from JMAP Mail’s setup page or sample mailbox. The prototype keeps the draft in memory across view remounts. It uses the existing native plain-text editor for input and a separate `RichText` preview to exercise formatting at a caret, on a selection, and through text replacements. The toolbar reports mixed formatting and restores committed text and styles through Undo and Redo. Marked text remains in the editor until commit.
+
+This gives the native editor prototypes a common fixture and behavior to compare. Inline editing projection, native shortcut and clipboard verification, IME cancellation and selection restoration across backends, and persisted drafts are pending.
+
 ### Model and native synchronization
 
 - Use one authoritative editor state containing text, runs, selection, composition, and typing attributes. Apply text replacements, run patches, selection, and typing-style changes in one transaction. An app command at a caret updates typing attributes, while a command over a range updates its runs. Expose mixed formatting to the toolbar. Define boundary behavior explicitly. Start with the run on the left for insertion at a caret (the run on the right at document start), the first replaced character’s style for a replacement, and explicit typing attributes taking precedence until the caret moves. Test insertions at both ends of a run, splits, crossing deletions, and run coalescing.

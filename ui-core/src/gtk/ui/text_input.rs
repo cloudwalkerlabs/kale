@@ -22,8 +22,8 @@
 use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
-    TextEditor, TextInput, WithModifier,
+    CommonModifiers, Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeAccessibility,
+    NativeView, ReturnKey, Selection, TextEditor, TextInput, WithModifier,
 };
 use gtk4::prelude::*;
 use reactive_core::{Component, SetupContext, Signal};
@@ -56,6 +56,7 @@ struct Shared {
     in_user_action: Cell<bool>,
     /// A deletion the buffer has made and the editor has not seen yet.
     staged: RefCell<Option<Deletion>>,
+    reveal_pending: Cell<bool>,
 }
 
 /// Text deleted from the buffer at a codepoint offset.
@@ -127,6 +128,74 @@ impl Shared {
                     &buffer.iter_at_offset(anchor as i32),
                 );
             });
+        }
+    }
+
+    fn schedule_caret_reveal(self: &Rc<Self>) {
+        if !self.view.is_focus() || self.reveal_pending.replace(true) {
+            return;
+        }
+        let shared = Rc::downgrade(self);
+        // The text view first validates its new height, then the outer
+        // viewport allocates the resulting document on a subsequent frame.
+        let frames = Cell::new(0);
+        self.view.add_tick_callback(move |_, _| {
+            let elapsed = frames.get();
+            if elapsed < 2 {
+                frames.set(elapsed + 1);
+                return glib::ControlFlow::Continue;
+            }
+            let shared = shared.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(shared) = shared.upgrade() {
+                    shared.reveal_pending.set(false);
+                    if shared.view.is_focus() {
+                        shared.reveal_caret();
+                    }
+                }
+            });
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn reveal_caret(&self) {
+        let buffer = self.buffer();
+        let mark = buffer.get_insert();
+        if self.view.vadjustment().is_some_and(|adjustment| {
+            adjustment.upper() - adjustment.lower() > f64::from(self.view.height()) + 0.5
+        }) {
+            self.view.scroll_to_mark(&mark, 0.0, false, 0.0, 0.0);
+            return;
+        }
+
+        let Some(viewport) = self
+            .view
+            .ancestor(gtk4::Viewport::static_type())
+            .and_downcast::<gtk4::Viewport>()
+        else {
+            return;
+        };
+        let caret = self.view.iter_location(&buffer.iter_at_mark(&mark));
+        let (x, y) =
+            self.view
+                .buffer_to_window_coords(gtk4::TextWindowType::Widget, caret.x(), caret.y());
+        let Some(point) = self
+            .view
+            .compute_point(&viewport, &gtk4::graphene::Point::new(x as f32, y as f32))
+        else {
+            return;
+        };
+        if let Some(adjustment) = viewport.vadjustment() {
+            let current = adjustment.value();
+            let top = current + f64::from(point.y());
+            let bottom = top + f64::from(caret.height());
+            // Set the value directly so an in-flight focus scroll cannot
+            // restore the position from before the editor grew.
+            if top < current {
+                adjustment.set_value(top);
+            } else if bottom > current + adjustment.page_size() {
+                adjustment.set_value(bottom - adjustment.page_size());
+            }
         }
     }
 
@@ -246,14 +315,32 @@ impl Component for GtkTextInputWidget {
             modifier,
         } = *self;
 
-        let text_view = NativeView::from_parts(
-            |_| gtk4::TextView::new(),
-            |view| view.upcast(),
+        let accessibility = modifier.get_accessibility();
+        let (text_view, _host) = NativeView::from_parts(
+            move |_| {
+                let view = gtk4::TextView::new();
+                let host: gtk4::Widget = if single_line {
+                    view.clone().upcast()
+                } else {
+                    gtk4::ScrolledWindow::builder()
+                        .hscrollbar_policy(gtk4::PolicyType::Never)
+                        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+                        .propagate_natural_height(true)
+                        .child(&view)
+                        .build()
+                        .upcast()
+                };
+                (view, host)
+            },
+            |(_, host)| host,
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+        if !single_line && let Some(accessibility) = accessibility {
+            gtk4::Widget::bind_accessibility(ctx, text_view.clone().upcast(), accessibility);
+        }
 
         if keyboard != KeyboardType::Default {
             let purpose = match keyboard {
@@ -328,6 +415,7 @@ impl Component for GtkTextInputWidget {
             applying: Cell::new(false),
             in_user_action: Cell::new(false),
             staged: RefCell::new(None),
+            reveal_pending: Cell::new(false),
         });
         let theme = crate::widgets::use_theme(ctx);
         if let Some(color) = color {
@@ -396,8 +484,12 @@ impl Component for GtkTextInputWidget {
 
         let weak = Rc::downgrade(&shared);
         let upgrade = move || Weak::upgrade(&weak);
+        text_view.set_wrap_mode(if single_line {
+            gtk4::WrapMode::None
+        } else {
+            gtk4::WrapMode::WordChar
+        });
         if single_line {
-            text_view.set_wrap_mode(gtk4::WrapMode::None);
             let composing = Rc::new(Cell::new(false));
             let preedit = text_view.connect_preedit_changed({
                 let composing = composing.clone();
@@ -548,6 +640,9 @@ impl Component for GtkTextInputWidget {
             let Some(shared) = upgrade() else { return };
             if !shared.applying.get() && shared.staged.borrow().is_none() {
                 shared.propose_native_selection();
+            }
+            if !single_line {
+                shared.schedule_caret_reveal();
             }
         });
 
