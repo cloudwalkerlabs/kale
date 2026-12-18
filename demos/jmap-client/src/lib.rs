@@ -1,5 +1,5 @@
-use reactive::core::ContextKey;
-use reactive::prelude::*;
+use speck_ui::core::ContextKey;
+use speck_ui::prelude::*;
 
 mod account;
 mod actions;
@@ -34,13 +34,12 @@ fn setup_state(ctx: &mut SetupContext) {
 fn setup_view(ctx: &mut SetupContext) {
     let app = ctx.use_context(&APP).expect("app state").read();
     app.start(ctx);
-    let (width, height) = if cfg!(debug_assertions)
-        && std::env::var_os("REACTIVE_JMAP_COMPACT").is_some()
-    {
-        (780.0, 680.0)
-    } else {
-        (1180.0, 720.0)
-    };
+    let (width, height) =
+        if cfg!(debug_assertions) && std::env::var_os("SPECK_JMAP_COMPACT").is_some() {
+            (780.0, 680.0)
+        } else {
+            (1180.0, 720.0)
+        };
     ctx.child(Window::new(
         TITLE,
         ThemeProvider::new(Theme::default().into_signal(), move |_| {
@@ -173,7 +172,7 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     });
 
     let initial_drawer =
-        cfg!(debug_assertions) && std::env::var_os("REACTIVE_JMAP_OPEN_DRAWER").is_some();
+        cfg!(debug_assertions) && std::env::var_os("SPECK_JMAP_OPEN_DRAWER").is_some();
     let drawer = ctx.create_signal(initial_drawer);
     let drawer_for_pane = drawer.clone();
     let app_for_pane = app.clone();
@@ -247,10 +246,7 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
 fn register_mailbox_shortcuts(ctx: &SetupContext, mail: &Mail) {
     let refresh = mail.clone();
     register_shortcut(ctx, KeyShortcut::primary(Key::Char('r')), move || {
-        if refresh.folder.read().is_some()
-            && !refresh.mutating.read()
-            && !refresh.loading.read()
-        {
+        if refresh.folder.read().is_some() && !refresh.mutating.read() && !refresh.loading.read() {
             refresh.refresh();
             true
         } else {
@@ -307,7 +303,7 @@ fn column(gap: usize) -> Flex {
     )
 }
 
-fn fill(layout: &reactive::widgets::FlexScope) -> Modifier {
+fn fill(layout: &speck_ui::widgets::FlexScope) -> Modifier {
     Modifier::new()
         .with(layout.flex_grow(), 1.0_f32)
         .with(layout.flex_shrink(), 1.0_f32)
@@ -324,4 +320,4 @@ fn muted(text: impl Signal<Value = String> + 'static) -> Label {
     Label::new(text).color(Color::SecondaryLabel.into_signal())
 }
 
-reactive::app!(state = setup_state, view = setup_view);
+speck_ui::app!(state = setup_state, view = setup_view);

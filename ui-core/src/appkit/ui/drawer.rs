@@ -14,7 +14,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
 use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSSize, NSString};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -39,13 +39,13 @@ struct DrawerIvars {
 define_class!(
     #[unsafe(super(NSControl))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveDrawerView"]
+    #[name = "SpeckDrawerView"]
     #[ivars = DrawerIvars]
-    struct ReactiveDrawerView;
+    struct SpeckDrawerView;
 
-    unsafe impl NSObjectProtocol for ReactiveDrawerView {}
+    unsafe impl NSObjectProtocol for SpeckDrawerView {}
 
-    impl ReactiveDrawerView {
+    impl SpeckDrawerView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -132,7 +132,7 @@ define_class!(
     }
 );
 
-impl ReactiveDrawerView {
+impl SpeckDrawerView {
     fn new(
         content: Retained<NSView>,
         drawer: Retained<NSView>,
@@ -386,13 +386,8 @@ impl DrawerPlatform for super::platform::AppKit {
                     open_for_dismiss.update_if_changes(false);
                 });
 
-                let view = ReactiveDrawerView::new(
-                    content_view,
-                    drawer_view,
-                    drawer_width,
-                    on_dismiss,
-                    mtm,
-                );
+                let view =
+                    SpeckDrawerView::new(content_view, drawer_view, drawer_width, on_dismiss, mtm);
 
                 if let Some(dir) = layout_dir {
                     let view = view.clone();
@@ -420,7 +415,7 @@ impl DrawerPlatform for super::platform::AppKit {
 
                 view
             },
-            |view: Retained<ReactiveDrawerView>| view.into_super().into_super(),
+            |view: Retained<SpeckDrawerView>| view.into_super().into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

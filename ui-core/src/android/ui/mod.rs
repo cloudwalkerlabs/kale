@@ -1,6 +1,6 @@
 use super::java::JavaObject;
 use crate::widgets::NativeViewRegistry;
-use reactive_core::{ContextKey, SetupContext, Signal};
+use speck_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
 mod accessibility;
@@ -40,7 +40,7 @@ pub(crate) static TICK_WAKER: ContextKey<std::task::Waker> = ContextKey::new();
 
 pub(crate) fn activity(ctx: &SetupContext) -> JavaObject {
     ctx.use_context(&ACTIVITY)
-        .expect("component must be set up under a ReactiveActivity")
+        .expect("component must be set up under a SpeckActivity")
         .read()
 }
 
@@ -80,13 +80,13 @@ macro_rules! java_view_types {
 java_view_types! {
     /// `android.widget.TextView`
     TextView,
-    /// `io.cloudwalkerlabs.reactive.ReactiveEditText` showing a [`text_input::TextInput`].
+    /// `io.cloudwalkerlabs.speck.SpeckEditText` showing a [`text_input::TextInput`].
     EditTextView,
     /// `android.widget.ImageView`
     ImageView,
     /// `android.widget.Button`
     ButtonView,
-    /// `io.cloudwalkerlabs.reactive.ReactiveLayout` driven by [`flex::Flex`]
+    /// `io.cloudwalkerlabs.speck.SpeckLayout` driven by [`flex::Flex`]
     FlexLayout,
     /// `android.widget.FrameLayout` hosting the activity content.
     ContentFrame,
@@ -96,8 +96,8 @@ java_view_types! {
     SeekBarView,
     /// `android.widget.ProgressBar` showing a [`progress_indicator::ProgressIndicator`].
     ProgressBarView,
-    /// `io.cloudwalkerlabs.reactive.ReactiveLayout` driven by [`stack::Stack`]
+    /// `io.cloudwalkerlabs.speck.SpeckLayout` driven by [`stack::Stack`]
     StackLayoutView,
-    /// `io.cloudwalkerlabs.reactive.ReactiveCanvasView` showing a [`canvas::Canvas`]
+    /// `io.cloudwalkerlabs.speck.SpeckCanvasView` showing a [`canvas::Canvas`]
     CanvasView,
 }

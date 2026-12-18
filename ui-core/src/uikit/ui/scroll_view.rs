@@ -5,11 +5,11 @@ use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_ui_kit::{UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UIView};
-use reactive_core::{Component, FunctionTracker, SetupContext};
+use speck_core::{Component, FunctionTracker, SetupContext};
 use std::cell::OnceCell;
 use taffy::Size;
 
-pub type ScrollView = NativeView<Retained<UIView>, Retained<ReactiveScrollView>>;
+pub type ScrollView = NativeView<Retained<UIView>, Retained<SpeckScrollView>>;
 
 pub struct ScrollLayout {
     direction: ScrollDirection,
@@ -21,10 +21,10 @@ define_class!(
     #[unsafe(super(UIScrollView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = ScrollLayout]
-    #[name = "ReactiveScrollView"]
-    pub struct ReactiveScrollView;
+    #[name = "SpeckScrollView"]
+    pub struct SpeckScrollView;
 
-    impl ReactiveScrollView {
+    impl SpeckScrollView {
         #[unsafe(method(layoutSubviews))]
         fn layout(&self) {
             unsafe { let _: () = msg_send![super(self), layoutSubviews]; }
@@ -57,12 +57,12 @@ impl widgets::ScrollView for ScrollView {
         NativeView::from_parts(
             move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
-                let view = ReactiveScrollView::alloc(mtm).set_ivars(ScrollLayout {
+                let view = SpeckScrollView::alloc(mtm).set_ivars(ScrollLayout {
                     direction,
                     tracker: OnceCell::new(),
                     child: OnceCell::new(),
                 });
-                let view: Retained<ReactiveScrollView> = unsafe { msg_send![super(view), init] };
+                let view: Retained<SpeckScrollView> = unsafe { msg_send![super(view), init] };
                 let weak = Weak::new(&*view);
                 let _ = view.ivars().tracker.set(ctx.create_fn_tracking(move || {
                     if let Some(view) = weak.load() {

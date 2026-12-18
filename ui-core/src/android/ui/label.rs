@@ -8,7 +8,7 @@ use crate::widgets::{
     TextAlignment,
 };
 use jni::objects::JValue;
-use reactive_core::Signal;
+use speck_core::Signal;
 
 pub type Label = NativeView<JavaObject, TextView>;
 
@@ -146,8 +146,8 @@ static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectabl
     view.call_void("setRevealOnFocusHint", "(Z)V", &[JValue::Bool(!selectable)]);
 });
 
-const STATUS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveStatusLabel";
-const RICH_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveRichLabel";
+const STATUS_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckStatusLabel";
+const RICH_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckRichLabel";
 
 pub(crate) fn register_class(env: &mut jni::Env) {
     use crate::android::java::{check, keep_app_class};

@@ -7,7 +7,7 @@ use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSGraphicsContext, NSView};
 use objc2_foundation::{NSObjectProtocol, NSRect};
-use reactive_core::{Component, FunctionTracker, SetupContext};
+use speck_core::{Component, FunctionTracker, SetupContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -21,13 +21,13 @@ struct CanvasViewIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveCanvasView"]
+    #[name = "SpeckCanvasView"]
     #[ivars = CanvasViewIvars]
-    struct ReactiveCanvasView;
+    struct SpeckCanvasView;
 
-    unsafe impl NSObjectProtocol for ReactiveCanvasView {}
+    unsafe impl NSObjectProtocol for SpeckCanvasView {}
 
-    impl ReactiveCanvasView {
+    impl SpeckCanvasView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -53,7 +53,7 @@ define_class!(
     }
 );
 
-impl ReactiveCanvasView {
+impl SpeckCanvasView {
     fn new(draw: DrawFn, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(CanvasViewIvars {
             draw,
@@ -65,7 +65,7 @@ impl ReactiveCanvasView {
     }
 }
 
-pub struct Canvas(NativeView<Retained<NSView>, Retained<ReactiveCanvasView>>);
+pub struct Canvas(NativeView<Retained<NSView>, Retained<SpeckCanvasView>>);
 
 impl WithModifier for Canvas {
     fn modifier(self, modifier: Modifier) -> Self {
@@ -86,7 +86,7 @@ impl widgets::Canvas for Canvas {
             NativeView::from_parts(
                 move |_| {
                     let mtm = MainThreadMarker::new().expect("must be on main thread");
-                    ReactiveCanvasView::new(draw.clone(), mtm)
+                    SpeckCanvasView::new(draw.clone(), mtm)
                 },
                 |view| view.into_super(),
                 |_, _| {},

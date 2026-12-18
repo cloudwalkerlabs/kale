@@ -25,9 +25,7 @@ use crate::widgets::{
     List, ListComparator, ListData, ListItems, ListOrientation, ListState, Modifier, RowFactory,
     WithModifier, row_factory,
 };
-use reactive_core::{
-    Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
-};
+use speck_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
 use std::any::Any;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -460,7 +458,7 @@ impl Component for SectionRow {
 mod tests {
     use super::*;
     use crate::widgets::{ListRow, NativeView, NativeViewRegistry};
-    use reactive_core::{ContextKey, StoredSignal};
+    use speck_core::{ContextKey, StoredSignal};
     use std::cell::{Cell, RefCell};
     use std::task::{Context, Waker};
 

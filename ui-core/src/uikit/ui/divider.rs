@@ -6,7 +6,7 @@ use objc2_ui_kit::{UIColor, UIView};
 define_class!(
     #[unsafe(super(UIView))]
     #[thread_kind = objc2::MainThreadOnly]
-    #[name = "ReactiveDivider"]
+    #[name = "SpeckDivider"]
     pub struct Separator;
 );
 

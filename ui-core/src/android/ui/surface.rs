@@ -2,7 +2,7 @@ use super::label::native_color;
 use crate::android::JavaObject;
 use crate::widgets::{COLOR_SCHEME, surface::SurfaceSignal};
 use jni::objects::{JObject, JValue};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 
 pub(super) fn bind(ctx: &SetupContext, view: JavaObject, style: SurfaceSignal) {
     let drawable = JavaObject::construct("android/graphics/drawable/GradientDrawable", "()V", &[]);

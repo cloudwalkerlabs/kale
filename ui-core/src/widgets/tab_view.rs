@@ -1,5 +1,5 @@
 use super::{Modifier, Platform, WithModifier};
-use reactive_core::{BoxedComponent, Component, SetupContext, StoredSignal};
+use speck_core::{BoxedComponent, Component, SetupContext, StoredSignal};
 use std::marker::PhantomData;
 
 /// Native tabs with app-owned selection. Each tab's component stays mounted
@@ -88,7 +88,7 @@ pub(crate) fn bind_tabs<P: Platform>(
 ) {
     use super::HostedView;
     use super::hosted_view::page_content;
-    use reactive_core::Signal;
+    use speck_core::Signal;
     let count = tabs.tabs.len();
     for (idx, (title, content)) in tabs.tabs.into_iter().enumerate() {
         let selected_for_tab = tabs.selected.clone();

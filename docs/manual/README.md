@@ -1,19 +1,19 @@
-# Reactive User Manual
+# Speck UI User Manual
 
-Welcome to the **Reactive** manual — a guide to building cross-platform native apps in Rust with fine-grained reactivity.
+Welcome to the **Speck UI** manual — a guide to building cross-platform native apps in Rust with fine-grained reactivity.
 
-Reactive combines a **SolidJS-style reactive runtime** with **direct native views** across macOS (AppKit), iOS (UIKit), Android (View system), Linux (GTK 4), and Windows (WinUI 3). There is no Virtual DOM, no shadow layout tree, and no custom pixel renderer: your components run once to wire signals straight into real platform widgets.
+Speck UI combines a **SolidJS-style reactive runtime** with **direct native views** across macOS (AppKit), iOS (UIKit), Android (View system), Linux (GTK 4), and Windows (WinUI 3). There is no Virtual DOM, no shadow layout tree, and no custom pixel renderer: your components run once to wire signals straight into real platform widgets.
 
-If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](./02-reactivity/signals.md) in order. Part 1 introduces the mental model and core trade-offs; later chapters focus directly on building with each primitive and widget.
+If you are new to Speck UI, read [Part 1](./01-welcome/README.md) and [Part 2](./02-reactivity/signals.md) in order. Part 1 introduces the mental model and core trade-offs; later chapters focus directly on building with each primitive and widget.
 
 ---
 
 ## Table of Contents
 
 ### 1. Introduction & Getting Started
-- [What is Reactive?](./01-welcome/README.md) — Overview, supported platforms, and how to read this manual
-- [Thinking in Fine-Grained Reactivity](./01-welcome/thinking-in-reactive.md) — The mental model, direct native views vs. VDOM/custom renderers, and key trade-offs
-- [Quick Start](./01-welcome/getting-started.md) — Installing `cargo reactive`, creating a project, and building your first interactive app
+- [What is Speck UI?](./01-welcome/README.md) — Overview, supported platforms, and how to read this manual
+- [Thinking in Fine-Grained Reactivity](./01-welcome/thinking-in-speck.md) — The mental model, direct native views vs. VDOM/custom renderers, and key trade-offs
+- [Quick Start](./01-welcome/getting-started.md) — Installing `cargo speck`, creating a project, and building your first interactive app
 
 ### 2. Core Reactivity
 - [Signals](./02-reactivity/signals.md) — `StoredSignal`, `ReadStoredSignal`, `Signal`, `IntoSignal`, and `.map_value()`
@@ -37,13 +37,13 @@ If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](.
 
 ### 5. Production App Concerns
 - [App Lifecycle & State Survival](./05-app/app-lifecycle.md) — `app!(state = ..., view = ...)`, Android/iOS host recreation, and `APP_LIFECYCLE`
-- [Assets & Resources](./05-app/resources-and-assets.md) — Bundling and loading static assets with `resources` and `resources-build`
+- [Assets & Resources](./05-app/resources-and-assets.md) — Bundling and loading static assets with `speck-resources` and `speck-resources-build`
 - [Accessibility & Localization](./05-app/accessibility-and-i18n.md) — `Accessibility`, `AccessibilityRole`, RTL (`LAYOUT_DIRECTION`), and `LOCALE`
 - [Testing Components](./05-app/testing.md) — Headless UI testing with `MockPlatform` and `TestHarness`
 
 ### 6. Native Escape Hatches & Platform Guides
-- [Native Escape Hatches](./06-native/native-views.md) — Dropping down to `reactive::platform`, `NativeView`, and embedding Reactive inside existing native apps (`mount_view`)
-- [Building, Ejecting & Platform Setup](./06-native/ejecting-and-packaging.md) — `cargo reactive` workflows, `Cargo.toml` metadata, ejecting native projects, and platform notes
+- [Native Escape Hatches](./06-native/native-views.md) — Dropping down to `speck_ui::platform`, `NativeView`, and embedding Speck UI inside existing native apps (`mount_view`)
+- [Building, Ejecting & Platform Setup](./06-native/ejecting-and-packaging.md) — `cargo speck` workflows, `Cargo.toml` metadata, ejecting native projects, and platform notes
 
 ### 7. Reference
 - [Common Pitfalls & FAQ](./07-reference/pitfalls.md) — Losing reactivity, borrow rules, list cloning, and platform quirks
@@ -55,9 +55,9 @@ If you are new to Reactive, read [Part 1](./01-welcome/README.md) and [Part 2](.
 
 ### Progressive Documentation Demos (`demos/` standalone workspace)
 
-A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through Reactive from a minimal starter app to an async-loading endless `LazyList` and headless testing:
+A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through Speck UI from a minimal starter app to an async-loading endless `LazyList` and headless testing:
 
-- [`demos/counter-demo`](../../demos/counter-demo/src/lib.rs) — Minimal starter app: `reactive::app!`, `StoredSignal`, computed closures vs. `create_memo`, `Show`, and `SurfaceStyle`
+- [`demos/counter-demo`](../../demos/counter-demo/src/lib.rs) — Minimal starter app: `speck_ui::app!`, `StoredSignal`, computed closures vs. `create_memo`, `Show`, and `SurfaceStyle`
 - [`demos/form-demo`](../../demos/form-demo/src/lib.rs) — Account setup form: `TextInput`, `SecureInput`, `FocusHandle`, `Picker`, `Toggle`, `ScrollView`, `Alert`, `ContextKey`, `COLOR_SCHEME`, and `Accessibility`
 - [`demos/async-search-demo`](../../demos/async-search-demo/src/lib.rs) — Live Hacker News Algolia search: `create_resource` + `ResourceState` stale-while-revalidate, `create_stream`, Tokio integration, and `Match` + `extract!`
 - [`demos/endless-feed-demo`](../../demos/endless-feed-demo/src/lib.rs) — Async-loading endless `LazyList` backed by the live Hacker News Algolia API: `LazyList` sections (`item`, `items_keyed`, `item_when`), `ListState::visible_range()` infinite scroll, `NavigationStack`, `ContextMenu`, and `app!(state = ..., view = ...)`

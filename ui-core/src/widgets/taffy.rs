@@ -1,6 +1,6 @@
 use crate::widgets::taffy_modifier::ModifierAndFlexProps;
 use crate::widgets::{CommonModifiers, FlexProps, LayoutDirection, Modifier, SizeSpec};
-use reactive_core::{ComponentId, ReactiveScope, Signal};
+use speck_core::{ComponentId, ReactiveScope, Signal};
 use std::cell::Cell;
 use taffy::{
     AvailableSpace, Cache, CacheTree, CoreStyle, Layout, LayoutFlexboxContainer, LayoutInput,
@@ -580,7 +580,7 @@ mod tests {
     use super::*;
     use crate::widgets::CommonModifiers;
     use futures::task::noop_waker_ref;
-    use reactive_core::{SetupContext, Signal};
+    use speck_core::{SetupContext, Signal};
     use std::cell::Cell;
     use std::rc::Rc;
     use std::task::Context;

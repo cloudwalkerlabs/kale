@@ -1,13 +1,13 @@
 # Docs
 
-- **[User Manual](./manual/README.md)**: complete concept-first guide to building apps with Reactive (reactivity, widgets, layout, lists, navigation, lifecycle, testing, and native escape hatches)
-- [Getting Started](./getting-started.md): `cargo reactive`, the `reactive` crate, app configuration
+- **[User Manual](./manual/README.md)**: complete concept-first guide to building apps with Speck UI (reactivity, widgets, layout, lists, navigation, lifecycle, testing, and native escape hatches)
+- [Getting Started](./getting-started.md): `cargo speck`, the `speck-ui` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
 - [Read-only JMAP client implementation plan](./jmap-client-plan.md)
 - [Post-JMAP Framework Plan and Handoff](./jmap-framework-handoff.md) — sequenced waves for layout constraints, `CONTENT_BOUNDS`, `Pressable` states, theme roles, selectable text, and native drawers/sheets
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
-- [Reactive Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
+- [Speck UI Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
 - [Native Vector Resources](./vector-resources.md) — native SVG resources across AppKit, UIKit, Android, GTK 4, and WinUI 3
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)

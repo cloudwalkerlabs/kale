@@ -3,9 +3,9 @@ use crate::android::java;
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView, ScrollDirection};
 use jni::objects::JValue;
-use reactive_core::{Component, SetupContext};
+use speck_core::{Component, SetupContext};
 
-const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
+const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckDialogs";
 
 #[derive(Clone)]
 pub struct Viewport(JavaObject);

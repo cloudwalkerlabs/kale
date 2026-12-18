@@ -14,7 +14,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
     HorizontalAlignment, RoutedEventHandler, SizeChangedEventHandler, Thickness, VerticalAlignment,
     Visibility,
 };
-use reactive_core::{SetupContext, Signal, StoredSignal};
+use speck_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;

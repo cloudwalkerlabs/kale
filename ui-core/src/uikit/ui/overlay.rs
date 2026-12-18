@@ -15,7 +15,7 @@ use objc2_ui_kit::{
     UIMenuElementAttributes, UIModalPresentationStyle, UIPresentationController, UIViewController,
     UIWindowScene,
 };
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -105,7 +105,7 @@ struct SheetDismissState {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveUIKitSheetDelegate"]
+    #[name = "SpeckUIKitSheetDelegate"]
     #[ivars = SheetDismissState]
     struct SheetDelegate;
 
@@ -172,7 +172,7 @@ impl SheetPlatform for super::platform::UIKit {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveUIKitContextMenuDelegate"]
+    #[name = "SpeckUIKitContextMenuDelegate"]
     #[ivars = Rc<Vec<MenuItem>>]
     struct ContextMenuDelegate;
 

@@ -13,7 +13,7 @@ use objc2_foundation::{NSRange, NSString};
 use objc2_ui_kit::{
     NSLineBreakMode, NSTextAlignment, UIColor, UIEdgeInsets, UIFont, UILabel, UITextView, UIView,
 };
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::Cell;
 use std::rc::Rc;
 

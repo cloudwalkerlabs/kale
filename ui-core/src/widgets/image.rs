@@ -1,7 +1,7 @@
 use crate::widgets::{Color, WithModifier};
-use reactive_core::{Component, Signal};
+use speck_core::{Component, Signal};
 
-pub use resources::VectorAsset;
+pub use speck_resources::VectorAsset;
 
 /// How a native image is drawn inside its allocated bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

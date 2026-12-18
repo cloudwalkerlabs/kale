@@ -1,7 +1,7 @@
 //! App and scene lifecycle.
 //!
 //! [`run_app`] stores the setup function and calls `UIApplicationMain` with
-//! `ReactiveAppDelegate`. Every connecting `UIWindowScene` gets its own
+//! `SpeckAppDelegate`. Every connecting `UIWindowScene` gets its own
 //! component subtree, built by the setup function in
 //! `scene:willConnectToSession:options:` and disposed in `sceneDidDisconnect:`.
 //! Ticks run on the GCD main queue (see `crate::apple::app_loop`).
@@ -20,11 +20,11 @@ use objc2_ui_kit::{
     UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindowScene,
     UIWindowSceneDelegate,
 };
-use reactive_core::{ComponentId, ReactiveScope, SetupContext};
+use speck_core::{ComponentId, ReactiveScope, SetupContext};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
-/// Name of the scene configuration returned by `ReactiveAppDelegate`; matches
+/// Name of the scene configuration returned by `SpeckAppDelegate`; matches
 /// the one the generated Info.plist declares.
 const SCENE_CONFIGURATION_NAME: &str = "Default Configuration";
 
@@ -87,8 +87,8 @@ fn start(setup: AppSetup, state: impl FnOnce(&mut SetupContext) + 'static) -> ! 
     STATE_SETUP.with(|slot| *slot.borrow_mut() = Some(Box::new(state)));
 
     // UIKit looks both classes up by name, so register them first.
-    let _ = ReactiveSceneDelegate::class();
-    let delegate_class = NSString::from_class(ReactiveAppDelegate::class());
+    let _ = SpeckSceneDelegate::class();
+    let delegate_class = NSString::from_class(SpeckAppDelegate::class());
     UIApplication::main(None, Some(&delegate_class), mtm)
 }
 
@@ -97,12 +97,12 @@ define_class!(
     // not implement Drop.
     #[unsafe(super(UIResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveAppDelegate"]
-    struct ReactiveAppDelegate;
+    #[name = "SpeckAppDelegate"]
+    struct SpeckAppDelegate;
 
-    unsafe impl NSObjectProtocol for ReactiveAppDelegate {}
+    unsafe impl NSObjectProtocol for SpeckAppDelegate {}
 
-    unsafe impl UIApplicationDelegate for ReactiveAppDelegate {
+    unsafe impl UIApplicationDelegate for SpeckAppDelegate {
         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn did_finish_launching(
             &self,
@@ -112,7 +112,7 @@ define_class!(
             true
         }
 
-        /// Hands every new session to `ReactiveSceneDelegate`, so the scene
+        /// Hands every new session to `SpeckSceneDelegate`, so the scene
         /// delegate is used even if the Info.plist names no delegate class.
         #[unsafe(method_id(application:configurationForConnectingSceneSession:options:))]
         fn configuration_for_connecting_scene_session(
@@ -128,7 +128,7 @@ define_class!(
             );
             // SAFETY: the class is a UIResponder conforming to
             // UIWindowSceneDelegate, as UIKit requires.
-            unsafe { configuration.setDelegateClass(Some(ReactiveSceneDelegate::class())) };
+            unsafe { configuration.setDelegateClass(Some(SpeckSceneDelegate::class())) };
             configuration
         }
     }
@@ -153,11 +153,11 @@ define_class!(
     // not implement Drop.
     #[unsafe(super(UIResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveSceneDelegate"]
+    #[name = "SpeckSceneDelegate"]
     #[ivars = RefCell<Option<SceneState>>]
-    struct ReactiveSceneDelegate;
+    struct SpeckSceneDelegate;
 
-    impl ReactiveSceneDelegate {
+    impl SpeckSceneDelegate {
         // UIKit creates the delegate with `alloc`/`init`; the ivars must be
         // initialised here.
         #[unsafe(method_id(init))]
@@ -167,9 +167,9 @@ define_class!(
         }
     }
 
-    unsafe impl NSObjectProtocol for ReactiveSceneDelegate {}
+    unsafe impl NSObjectProtocol for SpeckSceneDelegate {}
 
-    unsafe impl UISceneDelegate for ReactiveSceneDelegate {
+    unsafe impl UISceneDelegate for SpeckSceneDelegate {
         #[unsafe(method(scene:willConnectToSession:options:))]
         fn scene_will_connect(
             &self,
@@ -206,10 +206,10 @@ define_class!(
         }
     }
 
-    unsafe impl UIWindowSceneDelegate for ReactiveSceneDelegate {}
+    unsafe impl UIWindowSceneDelegate for SpeckSceneDelegate {}
 );
 
-impl ReactiveSceneDelegate {
+impl SpeckSceneDelegate {
     fn connect(&self, scene: &UIScene) {
         let Some(window_scene) = scene.downcast_ref::<UIWindowScene>() else {
             tracing::warn!("ignoring a scene that is not a UIWindowScene");

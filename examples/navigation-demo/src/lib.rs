@@ -1,6 +1,6 @@
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 enum Route {
     Home,

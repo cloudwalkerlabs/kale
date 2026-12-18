@@ -1,6 +1,6 @@
 # Lists & LazyList
 
-Whenever you display a dynamic or scrollable collection of items, Reactive provides two virtualized list APIs backed by real native recycling containers (`NSCollectionView`, `UICollectionView`, Android `RecyclerView`, `gtk4::ListView`, WinUI virtualized `ScrollViewer` panel):
+Whenever you display a dynamic or scrollable collection of items, Speck UI provides two virtualized list APIs backed by real native recycling containers (`NSCollectionView`, `UICollectionView`, Android `RecyclerView`, `gtk4::ListView`, WinUI virtualized `ScrollViewer` panel):
 
 - **`List`** — Homogeneous list of items `I` from a single `ListData<I>` signal.
 - **`LazyList`** — Compose-style heterogeneous list built from multiple sections (headers, conditional banners, keyed item groups, footers) layered directly on top of `List`.
@@ -18,7 +18,7 @@ flowchart LR
 
 1. Native lists only allocate enough rows to fill the visible viewport (plus a small prefetch buffer).
 2. Each row owns a `ListRow` component whose factory receives a **`ReadStoredSignal<I>`** — not a static `I`.
-3. When a row is recycled for a different item (or an item's content changes), Reactive updates that row's `ReadStoredSignal<I>` and runs a tick, reusing the existing native views.
+3. When a row is recycled for a different item (or an item's content changes), Speck UI updates that row's `ReadStoredSignal<I>` and runs a tick, reusing the existing native views.
 
 **Important rules for recycled rows:**
 - **Use `Rc<[T]>` for list data, not `Vec<T>`.** `List` reads the data signal to diff old vs. new snapshots; with `Rc<[T]>`, `.read()` is an O(1) pointer clone.
@@ -33,7 +33,7 @@ flowchart LR
 
 ```rust
 use std::rc::Rc;
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 
 #[derive(Clone, PartialEq)]
 struct Task {
@@ -160,7 +160,7 @@ Button::new("Jump to Top", move || {
 })
 ```
 
-Reactive readers on `ListState`:
+Speck UI readers on `ListState`:
 - `first_visible() -> ReadStoredSignal<usize>`
 - `visible_range() -> ReadStoredSignal<Range<usize>>`
 - `scroll_offset() -> impl Signal<Value = f32> + Clone + 'static`

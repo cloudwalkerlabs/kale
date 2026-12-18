@@ -1,5 +1,5 @@
 use crate::widgets::{CommonModifiers, Modifier, NativeView, WithModifier};
-use reactive_core::{Component, SetupContext};
+use speck_core::{Component, SetupContext};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DividerOrientation {

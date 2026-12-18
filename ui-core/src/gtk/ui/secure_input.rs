@@ -2,7 +2,7 @@ use crate::Prop;
 use crate::widgets::secure_input::SecureModel;
 use crate::widgets::{self, NativeView, TextEditor};
 use gtk4::prelude::*;
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::rc::Rc;
 
 pub type SecureInput = NativeView<gtk4::Widget, gtk4::PasswordEntry>;

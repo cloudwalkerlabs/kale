@@ -1,7 +1,7 @@
 use crate::widgets::NativeViewRegistry;
 use objc2::rc::Retained;
 use objc2_ui_kit::{UIView, UIWindowScene};
-use reactive_core::{ContextKey, SetupContext, Signal};
+use speck_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
 mod accessibility;

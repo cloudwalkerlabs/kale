@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::{ClassType, MainThreadMarker, sel};
 use objc2_app_kit::{NSPopUpButton, NSView};
 use objc2_foundation::NSString;
-use reactive_core::Signal;
+use speck_core::Signal;
 
 pub type Picker = NativeView<Retained<NSView>, Retained<NSPopUpButton>>;
 

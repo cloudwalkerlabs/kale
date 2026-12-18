@@ -1,9 +1,9 @@
 //! Minimal starter app demonstrating signals, derived closures, memos, `Show`,
 //! and basic flexbox layout.
 
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     let count = ctx.create_signal(0_i32);

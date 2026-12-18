@@ -3,7 +3,7 @@ use crate::widgets::{self, NativePressable};
 use naui_winui3::Microsoft::UI::Xaml::{
     Automation::AutomationProperties, Controls::Button, Markup::XamlReader, ResourceDictionary,
 };
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use windows::Foundation::PropertyValue;
 use windows_core::{IInspectable, Interface};

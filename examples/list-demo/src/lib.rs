@@ -6,10 +6,10 @@
 //! moves it to the other section. The task list also reports its visible
 //! range and restores its scroll position after being hidden.
 
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 use std::rc::Rc;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 #[derive(Clone, Debug)]
 struct Task {

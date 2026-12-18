@@ -8,14 +8,14 @@ publish.workspace = true
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["reactive/gtk"]
+gtk = ["speck-ui/gtk"]
 
 [dependencies]
-reactive.workspace = true
+speck-ui.workspace = true
 
-[package.metadata.reactive]
+[package.metadata.speck]
 name = "Counter Demo"
 identifier = "io.cloudwalkerlabs.reactive.counterdemo"
 
-[package.metadata.reactive.android]
+[package.metadata.speck.android]
 min_sdk = 26

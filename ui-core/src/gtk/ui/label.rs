@@ -11,7 +11,7 @@ use gtk4::pango;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::WidgetExt;
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 
 type LabelView = NativeView<gtk4::Widget, gtk4::Label>;
 
@@ -97,7 +97,7 @@ static PROP_SELECTABLE: Prop<Label, gtk4::Label, bool> = Prop::new(|view, select
 
 fn bind_label_color(
     view: gtk4::Label,
-    ctx: &mut reactive_core::SetupContext,
+    ctx: &mut speck_core::SetupContext,
     color: impl Signal<Value = Color> + 'static,
 ) {
     let provider = label_color_provider(&view);

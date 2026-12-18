@@ -1,4 +1,4 @@
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 /// Semantic role reported to assistive technologies (VoiceOver, TalkBack,
@@ -96,7 +96,7 @@ pub(crate) fn observe_status(
 mod tests {
     use super::*;
     use crate::widgets::StatusText;
-    use reactive_core::ReactiveScope;
+    use speck_core::ReactiveScope;
     use std::cell::RefCell;
     use std::task::{Context, Waker};
 

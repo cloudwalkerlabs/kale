@@ -7,7 +7,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSControlTextEditingDelegate, NSSecureTextField, NSTextFieldDelegate, NSView};
 use objc2_foundation::{NSNotification, NSObjectProtocol, NSString};
-use reactive_core::Signal;
+use speck_core::Signal;
 
 pub type SecureInput = NativeView<Retained<NSView>, Retained<PasswordField>>;
 
@@ -15,7 +15,7 @@ define_class!(
     #[unsafe(super(NSSecureTextField))]
     #[thread_kind = MainThreadOnly]
     #[ivars = SecureModel]
-    #[name = "ReactiveSecureInput"]
+    #[name = "SpeckSecureInput"]
     pub struct PasswordField;
 
     unsafe impl NSObjectProtocol for PasswordField {}

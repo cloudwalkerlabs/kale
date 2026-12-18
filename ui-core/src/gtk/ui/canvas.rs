@@ -8,7 +8,7 @@ use crate::widgets::{
 use gtk4::cairo;
 use gtk4::gdk;
 use gtk4::prelude::*;
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 

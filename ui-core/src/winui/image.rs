@@ -7,7 +7,7 @@ use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
 use naui_winui3::Microsoft::UI::Xaml::Controls::Image as XamlImage;
 use naui_winui3::Microsoft::UI::Xaml::Media::Imaging::{BitmapImage, SvgImageSource};
 use naui_winui3::Microsoft::UI::Xaml::Media::Stretch;
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;

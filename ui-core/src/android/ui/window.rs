@@ -7,14 +7,14 @@ use crate::widgets::{
 use jni::objects::{JClass, JValue};
 use jni::sys::{jint, jlong};
 use jni::{Env, EnvUnowned};
-use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
+use speck_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 use std::rc::Rc;
 
 /// On Android the window is the hosting activity: its content view and title.
 /// The initial size is ignored.
 pub type Window = CommonWindow<JavaObject>;
-const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveWindowLayout";
+const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckWindowLayout";
 
 struct InsetsBinding {
     window_insets: Option<StoredSignal<WindowInsets>>,

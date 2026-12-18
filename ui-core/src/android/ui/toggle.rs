@@ -2,7 +2,7 @@ use crate::Prop;
 use crate::android::{JavaObject, callback::new_callback};
 use crate::widgets::{self, NativeView};
 use jni::objects::{JObject, JValue};
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::cell::Cell;
 use std::rc::Rc;
 

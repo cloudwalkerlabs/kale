@@ -42,7 +42,7 @@ use objc2_foundation::{
     NSArray, NSIndexPath, NSInteger, NSNotification, NSNotificationCenter, NSObject,
     NSObjectProtocol, NSPoint, NSRect, NSSet, NSSize, NSString, NSTimer,
 };
-use reactive_core::{
+use speck_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
 };
 use std::any::Any;
@@ -52,18 +52,18 @@ use std::task::Waker;
 use std::time::Instant;
 use taffy::{AvailableSpace, Size};
 
-const ITEM_IDENTIFIER: &str = "ReactiveListItem";
+const ITEM_IDENTIFIER: &str = "SpeckListItem";
 
 /// A first guess at a row's extent along the scroll axis, before it measures.
 const ESTIMATED_EXTENT: f64 = 44.0;
 
 // ---------------------------------------------------------------------------
-// ReactiveListItemView: the item's view, which owns its row
+// SpeckListItemView: the item's view, which owns its row
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct ItemViewIvars {
-    item: Weak<ReactiveListItem>,
+    item: Weak<SpeckListItem>,
     /// A `ListRow<Retained<NSView>, I>`; dropped, and so disposed, with the view.
     row: RefCell<Option<Box<dyn Any>>>,
     /// The row's view, the only subview.
@@ -76,13 +76,13 @@ define_class!(
     // implement Drop.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListItemView"]
+    #[name = "SpeckListItemView"]
     #[ivars = ItemViewIvars]
-    struct ReactiveListItemView;
+    struct SpeckListItemView;
 
-    unsafe impl NSObjectProtocol for ReactiveListItemView {}
+    unsafe impl NSObjectProtocol for SpeckListItemView {}
 
-    impl ReactiveListItemView {
+    impl SpeckListItemView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -122,8 +122,8 @@ define_class!(
     }
 );
 
-impl ReactiveListItemView {
-    fn new(item: &ReactiveListItem) -> Retained<Self> {
+impl SpeckListItemView {
+    fn new(item: &SpeckListItem) -> Retained<Self> {
         let this = Self::alloc(item.mtm()).set_ivars(ItemViewIvars {
             item: Weak::new(item),
             ..Default::default()
@@ -210,7 +210,7 @@ impl ReactiveListItemView {
 }
 
 // ---------------------------------------------------------------------------
-// ReactiveListItem: the collection view item, a thin view controller
+// SpeckListItem: the collection view item, a thin view controller
 // ---------------------------------------------------------------------------
 
 define_class!(
@@ -218,15 +218,15 @@ define_class!(
     // class does not implement Drop.
     #[unsafe(super(NSCollectionViewItem))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListItem"]
-    struct ReactiveListItem;
+    #[name = "SpeckListItem"]
+    struct SpeckListItem;
 
-    unsafe impl NSObjectProtocol for ReactiveListItem {}
+    unsafe impl NSObjectProtocol for SpeckListItem {}
 
-    impl ReactiveListItem {
+    impl SpeckListItem {
         #[unsafe(method(loadView))]
         fn load_view(&self) {
-            self.setView(&ReactiveListItemView::new(self));
+            self.setView(&SpeckListItemView::new(self));
         }
 
         /// Overrides `NSCollectionViewElement`'s method, which
@@ -249,24 +249,24 @@ define_class!(
     }
 );
 
-impl ReactiveListItem {
-    fn item_view(&self) -> Option<Retained<ReactiveListItemView>> {
-        self.view().downcast::<ReactiveListItemView>().ok()
+impl SpeckListItem {
+    fn item_view(&self) -> Option<Retained<SpeckListItemView>> {
+        self.view().downcast::<SpeckListItemView>().ok()
     }
 }
 
 // ---------------------------------------------------------------------------
-// ReactiveCollectionView: keyboard arrow-key navigation + Enter/Space activation
+// SpeckCollectionView: keyboard arrow-key navigation + Enter/Space activation
 // ---------------------------------------------------------------------------
 
 define_class!(
     #[unsafe(super(NSCollectionView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveCollectionView"]
+    #[name = "SpeckCollectionView"]
     #[ivars = Cell<bool>]
-    struct ReactiveCollectionView;
+    struct SpeckCollectionView;
 
-    impl ReactiveCollectionView {
+    impl SpeckCollectionView {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
             true
@@ -314,7 +314,7 @@ fn find_button_descendant(view: &NSView) -> Option<Retained<NSButton>> {
     None
 }
 
-impl ReactiveCollectionView {
+impl SpeckCollectionView {
     fn new_with_orientation(mtm: MainThreadMarker, horizontal: bool) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Cell::new(horizontal));
         unsafe { msg_send![super(this), init] }
@@ -325,7 +325,7 @@ impl ReactiveCollectionView {
         let responder = window.firstResponder()?;
         let mut cursor = responder.downcast::<NSView>().ok()?;
         loop {
-            if let Some(item_view) = cursor.downcast_ref::<ReactiveListItemView>() {
+            if let Some(item_view) = cursor.downcast_ref::<SpeckListItemView>() {
                 let item = item_view.ivars().item.load()?;
                 let path = self.indexPathForItem(&item)?;
                 return Some(path.item() as usize);
@@ -369,7 +369,7 @@ impl ReactiveCollectionView {
             return false;
         };
         // Focus the row's primary interactive control when present, or the
-        // focusable ReactiveListItemView itself for label-only rows so
+        // focusable SpeckListItemView itself for label-only rows so
         // traversal stays O(1) and never scans offscreen rows.
         let target = find_focusable_descendant(&item.view()).unwrap_or_else(|| item.view());
         if let Some(window) = self.window() {
@@ -428,7 +428,7 @@ enum FocusNav {
 }
 
 /// Computes the single O(1) target row index for a keyboard navigation step.
-/// Because every `ReactiveListItemView` accepts first responder, traversal
+/// Because every `SpeckListItemView` accepts first responder, traversal
 /// never scans offscreen rows even in large non-interactive lists.
 fn next_focus_index(count: usize, current: Option<usize>, direction: FocusNav) -> Option<usize> {
     if count == 0 {
@@ -451,24 +451,24 @@ fn next_focus_index(count: usize, current: Option<usize>, direction: FocusNav) -
 }
 
 // ---------------------------------------------------------------------------
-// ReactiveListDataSource
+// SpeckListDataSource
 // ---------------------------------------------------------------------------
 
 struct DataSourceIvars {
     item_count: Box<dyn Fn() -> usize>,
-    configure_item: Box<dyn Fn(&ReactiveListItemView, usize)>,
+    configure_item: Box<dyn Fn(&SpeckListItemView, usize)>,
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListDataSource"]
+    #[name = "SpeckListDataSource"]
     #[ivars = DataSourceIvars]
-    struct ReactiveListDataSource;
+    struct SpeckListDataSource;
 
-    unsafe impl NSObjectProtocol for ReactiveListDataSource {}
+    unsafe impl NSObjectProtocol for SpeckListDataSource {}
 
-    unsafe impl NSCollectionViewDataSource for ReactiveListDataSource {
+    unsafe impl NSCollectionViewDataSource for SpeckListDataSource {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _view: &NSCollectionView, _section: NSInteger) -> NSInteger {
             (self.ivars().item_count)() as NSInteger
@@ -485,7 +485,7 @@ define_class!(
                 index_path,
             );
             if let Some(view) = item
-                .downcast_ref::<ReactiveListItem>()
+                .downcast_ref::<SpeckListItem>()
                 .and_then(|item| item.item_view())
             {
                 (self.ivars().configure_item)(&view, index_path.item() as usize);
@@ -495,7 +495,7 @@ define_class!(
     }
 );
 
-impl ReactiveListDataSource {
+impl SpeckListDataSource {
     fn new(mtm: MainThreadMarker, ivars: DataSourceIvars) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
@@ -616,7 +616,7 @@ fn new_layout(
 fn resize_visible_items(collection_view: &NSCollectionView) {
     for item in collection_view.visibleItems() {
         let (Some(list_item), Some(path)) = (
-            item.downcast_ref::<ReactiveListItem>(),
+            item.downcast_ref::<SpeckListItem>(),
             collection_view.indexPathForItem(&item),
         ) else {
             continue;
@@ -672,11 +672,11 @@ fn index_paths(indices: impl IntoIterator<Item = usize>) -> Retained<NSSet<NSInd
 define_class!(
     #[unsafe(super(NSScrollView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListScrollView"]
+    #[name = "SpeckListScrollView"]
     #[ivars = RefCell<Option<Rc<dyn Fn()>>>]
-    struct ReactiveListScrollView;
+    struct SpeckListScrollView;
 
-    impl ReactiveListScrollView {
+    impl SpeckListScrollView {
         #[unsafe(method(layout))]
         fn layout(&self) {
             unsafe { msg_send![super(self), layout] }
@@ -691,7 +691,7 @@ define_class!(
     }
 );
 
-impl ReactiveListScrollView {
+impl SpeckListScrollView {
     fn schedule_scroll(&self) {
         if let Some(schedule) = &*self.ivars().borrow() {
             schedule();
@@ -701,7 +701,7 @@ impl ReactiveListScrollView {
 
 fn attach_scroll(
     ctx: &SetupContext,
-    scroll: &ReactiveListScrollView,
+    scroll: &SpeckListScrollView,
     view: &NSCollectionView,
     state: Rc<ListScroll>,
     horizontal: bool,
@@ -784,7 +784,7 @@ struct ScrollCorrection {
 }
 
 fn animate_clip(
-    scroll: &ReactiveListScrollView,
+    scroll: &SpeckListScrollView,
     correction: &Rc<ScrollCorrection>,
     from: NSPoint,
     to: NSPoint,
@@ -817,7 +817,7 @@ fn animate_clip(
 }
 
 fn update_scroll(
-    scroll: &ReactiveListScrollView,
+    scroll: &SpeckListScrollView,
     view: &NSCollectionView,
     state: &ListScroll,
     horizontal: bool,
@@ -990,15 +990,15 @@ fn setup_list<I, L, Comp>(
         .read();
 
     let collection_view: Retained<NSCollectionView> =
-        ReactiveCollectionView::new_with_orientation(mtm, horizontal).into_super();
+        SpeckCollectionView::new_with_orientation(mtm, horizontal).into_super();
     collection_view.setCollectionViewLayout(Some(&new_layout(mtm, horizontal)));
     collection_view.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
         NSColor::clearColor(),
     ])));
-    // SAFETY: ReactiveListItem is an NSCollectionViewItem subclass.
+    // SAFETY: SpeckListItem is an NSCollectionViewItem subclass.
     unsafe {
         collection_view.registerClass_forItemWithIdentifier(
-            Some(ReactiveListItem::class()),
+            Some(SpeckListItem::class()),
             &NSString::from_str(ITEM_IDENTIFIER),
         );
     }
@@ -1009,7 +1009,7 @@ fn setup_list<I, L, Comp>(
     // Set while the data source ticks, so the list's update waits.
     let in_callback = Rc::new(Cell::new(false));
 
-    let data_source = ReactiveListDataSource::new(
+    let data_source = SpeckListDataSource::new(
         mtm,
         DataSourceIvars {
             item_count: {
@@ -1062,8 +1062,8 @@ fn setup_list<I, L, Comp>(
         }
     });
 
-    let scroll = ReactiveListScrollView::alloc(mtm).set_ivars(RefCell::new(None));
-    let scroll: Retained<ReactiveListScrollView> = unsafe { msg_send![super(scroll), init] };
+    let scroll = SpeckListScrollView::alloc(mtm).set_ivars(RefCell::new(None));
+    let scroll: Retained<SpeckListScrollView> = unsafe { msg_send![super(scroll), init] };
     scroll.setDocumentView(Some(&collection_view));
     scroll.setDrawsBackground(false);
     scroll.setHasVerticalScroller(!horizontal);
@@ -1157,7 +1157,7 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
     let items = items.borrow();
     for item in collection_view.visibleItems() {
         let (Some(view), Some(path)) = (
-            item.downcast_ref::<ReactiveListItem>()
+            item.downcast_ref::<SpeckListItem>()
                 .and_then(|item| item.item_view()),
             collection_view.indexPathForItem(&item),
         ) else {
@@ -1180,7 +1180,7 @@ fn configure_item<I, Comp>(
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
     in_callback: Rc<Cell<bool>>,
-) -> impl Fn(&ReactiveListItemView, usize)
+) -> impl Fn(&SpeckListItemView, usize)
 where
     I: Clone + 'static,
     Comp: ListComparator<I> + 'static,
@@ -1220,7 +1220,7 @@ mod tests {
 
     #[test]
     fn consecutive_down_and_up_step_through_mixed_and_label_only_rows() {
-        // [button, label-only, button] — every ReactiveListItemView accepts first responder,
+        // [button, label-only, button] — every SpeckListItemView accepts first responder,
         // so consecutive Down presses move 0 -> 1 -> 2 without losing focus or scanning.
         let mut current = Some(0usize);
         current = next_focus_index(3, current, FocusNav::Forward);
