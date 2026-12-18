@@ -17,7 +17,7 @@ use super::text_input::TextInput;
 use super::toggle::Toggle;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
-use reactive_core::{ContextKey, SetupContext};
+use speck_core::{ContextKey, SetupContext};
 use std::rc::Rc;
 
 pub struct WinUI;

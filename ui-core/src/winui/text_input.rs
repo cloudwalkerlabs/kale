@@ -13,7 +13,7 @@ use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::{
     FocusState, RoutedEventArgs, RoutedEventHandler, TextWrapping,
 };
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;

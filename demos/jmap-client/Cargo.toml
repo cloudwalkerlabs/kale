@@ -8,11 +8,11 @@ publish.workspace = true
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["reactive/gtk"]
+gtk = ["speck-ui/gtk"]
 
 [dependencies]
-reactive = { workspace = true, features = ["tokio"] }
-resources = { path = "../../resources", features = ["reactive"] }
+speck-ui = { workspace = true, features = ["tokio"] }
+speck-resources = { path = "../../resources", version = "0.1.0", features = ["reactive"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json = "1"
@@ -22,18 +22,18 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [build-dependencies]
-resources-build = { path = "../../resources-build" }
+speck-resources-build = { path = "../../resources-build", version = "0.1.0" }
 
 [dev-dependencies]
-reactive = { workspace = true, features = ["test-utils"] }
+speck-ui = { workspace = true, features = ["test-utils"] }
 tempfile = "3"
 
-[package.metadata.reactive]
+[package.metadata.speck]
 name = "JMAP Mail"
 identifier = "io.cloudwalkerlabs.reactive.jmap"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSPathUtilities", "NSString"] }
 
-[package.metadata.reactive.android]
+[package.metadata.speck.android]
 permissions = ["android.permission.INTERNET"]

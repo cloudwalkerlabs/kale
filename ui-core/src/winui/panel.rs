@@ -14,7 +14,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
     IFrameworkElementOverrides, IFrameworkElementOverrides_Impl, UIElement,
 };
 use naui_winui3::{ChildClass, Compose, CreateInstanceFn};
-use reactive_core::SetupContext;
+use speck_core::SetupContext;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -43,7 +43,7 @@ pub(crate) fn in_arrange() -> bool {
 }
 
 #[implement(IFrameworkElementOverrides)]
-struct ReactivePanelImpl {
+struct SpeckPanelImpl {
     /// Weak reference back to the layout state owned by `ATTACHED_LAYOUTS` for
     /// the lifetime of the component. Keeping this weak breaks the reference
     /// cycle between the native `Panel` and layout states that retain the
@@ -52,7 +52,7 @@ struct ReactivePanelImpl {
     decoration: Option<Border>,
 }
 
-impl ChildClass for ReactivePanelImpl {
+impl ChildClass for SpeckPanelImpl {
     type BaseType = Panel;
     type FactoryInterface = IPanelFactory;
 
@@ -73,7 +73,7 @@ impl ChildClass for ReactivePanelImpl {
     }
 }
 
-impl IFrameworkElementOverrides_Impl for ReactivePanelImpl_Impl {
+impl IFrameworkElementOverrides_Impl for SpeckPanelImpl_Impl {
     fn MeasureOverride(&self, available_size: &WinSize) -> Result<WinSize> {
         if let Some(decoration) = &self.decoration {
             super::ignore_error(decoration.Measure(*available_size));
@@ -127,7 +127,7 @@ pub(crate) fn create_styled_panel(
         super::ignore_error(border.SetIsHitTestVisible(false));
         border
     });
-    let panel = Compose::compose(ReactivePanelImpl {
+    let panel = Compose::compose(SpeckPanelImpl {
         layout: Rc::downgrade(&layout),
         decoration: decoration.clone(),
     })
@@ -159,7 +159,7 @@ pub(crate) fn create_styled_panel(
 /// to a `SetupContext`. The caller must call [`unregister_panel`] with the
 /// returned key when the panel is no longer needed.
 pub(crate) fn create_owned_panel(layout: Rc<dyn PanelLayout>) -> (Panel, usize) {
-    let panel = Compose::compose(ReactivePanelImpl {
+    let panel = Compose::compose(SpeckPanelImpl {
         layout: Rc::downgrade(&layout),
         decoration: None,
     })

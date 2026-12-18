@@ -6,7 +6,7 @@ use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
 use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
-use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;

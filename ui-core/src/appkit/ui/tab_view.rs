@@ -4,12 +4,12 @@ use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSTabView, NSTabViewDelegate, NSTabViewItem};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use reactive_core::{SetupContext, StoredSignal};
+use speck_core::{SetupContext, StoredSignal};
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveTabDelegate"]
+    #[name = "SpeckTabDelegate"]
     #[ivars = StoredSignal<usize>]
     struct TabDelegate;
 

@@ -9,7 +9,7 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::TextBlock;
 use naui_winui3::Microsoft::UI::Xaml::{
     FlowDirection, TextAlignment as XamlTextAlignment, TextWrapping,
 };
-use reactive_core::Signal;
+use speck_core::Signal;
 
 pub type Label = NativeView<super::NativeViewHandle, TextBlock>;
 

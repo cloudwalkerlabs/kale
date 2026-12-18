@@ -1,4 +1,4 @@
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::any::Any;
 use std::marker::PhantomData;
 use std::rc::Rc;

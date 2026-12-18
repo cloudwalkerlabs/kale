@@ -29,7 +29,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSDictionary, NSNotification, NSObjectProtocol, NSRange, NSRect, NSSize, NSString,
 };
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -75,12 +75,12 @@ define_class!(
     #[unsafe(super(NSTextView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
-    #[name = "ReactiveTextView"]
-    struct ReactiveTextView;
+    #[name = "SpeckTextView"]
+    struct SpeckTextView;
 
-    unsafe impl NSObjectProtocol for ReactiveTextView {}
+    unsafe impl NSObjectProtocol for SpeckTextView {}
 
-    impl ReactiveTextView {
+    impl SpeckTextView {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, rect: NSRect) {
             unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
@@ -162,7 +162,7 @@ define_class!(
         }
     }
 
-    unsafe impl NSTextDelegate for ReactiveTextView {
+    unsafe impl NSTextDelegate for SpeckTextView {
         #[unsafe(method(textDidChange:))]
         fn text_did_change(&self, _notification: &NSNotification) {
             self.text_layout_changed();
@@ -172,7 +172,7 @@ define_class!(
         }
     }
 
-    unsafe impl NSTextViewDelegate for ReactiveTextView {
+    unsafe impl NSTextViewDelegate for SpeckTextView {
         #[unsafe(method(textView:shouldChangeTextInRange:replacementString:))]
         fn should_change_text(
             &self,
@@ -225,7 +225,7 @@ define_class!(
     }
 );
 
-impl ReactiveTextView {
+impl SpeckTextView {
     fn new(
         mtm: MainThreadMarker,
         editor: TextEditor,
@@ -449,7 +449,7 @@ impl ReactiveTextView {
 }
 
 pub(super) fn measure_multiline(view: &NSView, width: f64) -> Option<NSSize> {
-    view.downcast_ref::<ReactiveTextView>()?
+    view.downcast_ref::<SpeckTextView>()?
         .measure_multiline(width)
 }
 
@@ -482,7 +482,7 @@ impl Component for TextInput {
         let on_submit = submit.map(|(_, callback)| callback);
         let text_view = NativeView::from_parts(
             move |_| {
-                ReactiveTextView::new(
+                SpeckTextView::new(
                     MainThreadMarker::new().unwrap(),
                     editor,
                     single_line,

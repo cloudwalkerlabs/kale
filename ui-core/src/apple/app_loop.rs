@@ -6,7 +6,7 @@
 
 use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
 use objc2::MainThreadMarker;
-use reactive_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, StoredSignal};
+use speck_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::Arc;

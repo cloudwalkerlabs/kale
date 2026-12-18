@@ -5,10 +5,10 @@
 //! - `APP_LIFECYCLE`, `LOCALE`, and `LAYOUT_DIRECTION` system contexts
 //! - Headless component tests in `cargo test` using `TestHarness`
 
-use reactive::core::{
+use speck_ui::core::{
     Component, ContextKey, IntoSignal, ReadStoredSignal, SetupContext, Show, Signal, StoredSignal,
 };
-use reactive::widgets::{
+use speck_ui::widgets::{
     APP_LIFECYCLE, Accessibility, AccessibilityRole, AlignItems, AppLifecycle, Button, ButtonRole,
     Color, CommonModifiers, Divider, DividerOrientation, EdgeInsets, Flex, FlexDirection,
     FlexProps, FlexUnit, FontWeight, JustifyContent, LAYOUT_DIRECTION, LOCALE, Label,
@@ -17,7 +17,7 @@ use reactive::widgets::{
 };
 use std::rc::Rc;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
@@ -38,7 +38,7 @@ impl NotesStore {
         let seed: Rc<[Note]> = Rc::from([
             Note {
                 id: 1,
-                text: "Read Reactive manual".to_string(),
+                text: "Read Speck UI manual".to_string(),
                 pinned: true,
             },
             Note {
@@ -96,9 +96,9 @@ impl NotesStore {
 static NOTES_STORE: ContextKey<NotesStore> = ContextKey::new();
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(<reactive::DefaultPlatform as Platform>::Window::new(
+    ctx.child(<speck_ui::DefaultPlatform as Platform>::Window::new(
         "Notes Demo",
-        notes_screen::<reactive::DefaultPlatform>,
+        notes_screen::<speck_ui::DefaultPlatform>,
         540.0,
         560.0,
     ));
@@ -203,10 +203,10 @@ pub fn notes_screen<P: Platform>(ctx: &mut SetupContext) {
                         .single_line(true)
                         .return_key(ReturnKey::Done, add_on_return)
                         .modifier(
-                Modifier::new()
-                    .with(scope.flex_grow(), 1.0_f32)
-                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
-            )
+                            Modifier::new()
+                                .with(scope.flex_grow(), 1.0_f32)
+                                .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+                        )
                 })
                 .with_child(move |_| {
                     P::Button::new("Add Note", add_on_click)
@@ -342,10 +342,10 @@ fn note_row<P: Platform>(item: ReadStoredSignal<Note>) -> impl Component + 'stat
                     }
                 })
                 .modifier(
-                Modifier::new()
-                    .with(scope.flex_grow(), 1.0_f32)
-                    .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
-            )
+                    Modifier::new()
+                        .with(scope.flex_grow(), 1.0_f32)
+                        .with(scope.flex_basis(), FlexUnit::Absolute(0).into_signal()),
+                )
             })
             .with_child(move |_| {
                 P::Button::new(
@@ -370,14 +370,14 @@ fn note_row<P: Platform>(item: ReadStoredSignal<Note>) -> impl Component + 'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reactive::testing::{MockPlatform, TestHarness};
+    use speck_ui::testing::{MockPlatform, TestHarness};
 
     #[test]
     fn renders_seed_notes_and_adds_new_note() {
         let harness = TestHarness::new(notes_screen::<MockPlatform>);
 
         assert!(harness.has_label("Showing 2 of 2 notes"));
-        assert!(harness.has_label("★ Read Reactive manual"));
+        assert!(harness.has_label("★ Read Speck UI manual"));
         assert!(harness.has_label("Write headless MockPlatform tests"));
 
         assert!(harness.type_text("Ship v0.1 crates"));
@@ -397,7 +397,7 @@ mod tests {
         assert!(harness.set_toggle(true));
         harness.tick();
         assert!(harness.has_label("Showing 1 of 2 notes"));
-        assert!(harness.has_label("★ Read Reactive manual"));
+        assert!(harness.has_label("★ Read Speck UI manual"));
         assert!(!harness.has_label("Write headless MockPlatform tests"));
 
         assert!(harness.set_toggle(false));

@@ -5,14 +5,14 @@ use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
 use jni::Env;
 use jni::objects::{JObject, JValue};
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 
 #[derive(Clone)]
 pub struct PressableView(JavaObject);
 
 pub type Pressable = NativePressable<JavaObject, PressableView>;
 
-const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactivePressable";
+const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckPressable";
 const CLICK: &str = "setOnClickListener";
 const CLICK_SIG: &str = "(Landroid/view/View$OnClickListener;)V";
 

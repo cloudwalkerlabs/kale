@@ -1,5 +1,5 @@
 use crate::widgets::{Color, WithModifier};
-use reactive_core::{Component, Signal};
+use speck_core::{Component, Signal};
 
 /// Visual emphasis for a native button.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

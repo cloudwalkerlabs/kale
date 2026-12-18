@@ -3,9 +3,9 @@
 //! case. The buttons change the text from the app, and the labels below show
 //! the model, so what the view shows can be compared with what the app has.
 
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     ctx.child(Window::new("Text demo", text_demo, 510.0, 655.0));

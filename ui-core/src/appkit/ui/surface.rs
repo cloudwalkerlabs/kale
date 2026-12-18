@@ -5,7 +5,7 @@ use block2::StackBlock;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAppearanceCustomization, NSView};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 
 pub(super) fn bind(ctx: &SetupContext, view: Retained<NSView>, style: SurfaceSignal) {
     view.setWantsLayer(true);

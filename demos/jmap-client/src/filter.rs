@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 
 use crate::{Summary, assets::icons, design::*};
 
@@ -317,9 +317,8 @@ pub fn controls(search: Search, compact: bool) -> Flex {
                 let dismiss = search.clone();
                 super::panes::icon_row(8)
                     .with_child(move |layout| {
-                        search_row.modifier(
-                            super::fill(&layout).paddings(EdgeInsets::symmetric(6, 10)),
-                        )
+                        search_row
+                            .modifier(super::fill(&layout).paddings(EdgeInsets::symmetric(6, 10)))
                     })
                     .with_child(move |_| {
                         Pressable::new(

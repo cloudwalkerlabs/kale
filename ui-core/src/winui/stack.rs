@@ -8,7 +8,7 @@ use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, 
 use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;

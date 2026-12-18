@@ -1,7 +1,7 @@
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
 use gtk4::prelude::*;
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 
 thread_local! {
@@ -14,12 +14,12 @@ fn style_pressable(button: &gtk4::Button) {
         style.get_or_init(|| {
             let provider = gtk4::CssProvider::new();
             provider.load_from_string(
-                "button.reactive-pressable { padding: 0; min-width: 0; min-height: 0; border-width: 0; }
-                 button.reactive-pressable:disabled {
+                "button.speck-pressable { padding: 0; min-width: 0; min-height: 0; border-width: 0; }
+                 button.speck-pressable:disabled {
                      color: inherit; background: transparent; box-shadow: none; opacity: 1;
                  }
-                 button.reactive-pressable:disabled label,
-                 button.reactive-pressable:disabled image { color: inherit; opacity: 1; }",
+                 button.speck-pressable:disabled label,
+                 button.speck-pressable:disabled image { color: inherit; opacity: 1; }",
             );
             gtk4::style_context_add_provider_for_display(
                 &button.display(),
@@ -29,7 +29,7 @@ fn style_pressable(button: &gtk4::Button) {
         });
     });
     button.add_css_class("flat");
-    button.add_css_class("reactive-pressable");
+    button.add_css_class("speck-pressable");
 }
 
 pub type Pressable = NativePressable<gtk4::Widget, gtk4::Button>;

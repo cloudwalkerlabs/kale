@@ -3,15 +3,15 @@ use crate::android::{JavaObject, callback::new_callback};
 use crate::widgets::{self, NativeView};
 use jni::Env;
 use jni::objects::{JObject, JValue};
-use reactive_core::Signal;
+use speck_core::Signal;
 
 #[derive(Clone)]
 pub struct PickerButton(JavaObject);
 
 pub type Picker = NativeView<JavaObject, PickerButton>;
 
-const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactivePicker";
-const SET_CALLBACK: &str = "(Lio/cloudwalkerlabs/reactive/NativeCallback;)V";
+const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckPicker";
+const SET_CALLBACK: &str = "(Lio/cloudwalkerlabs/speck/NativeCallback;)V";
 
 pub(crate) fn register_class(env: &mut Env) {
     let class = env.find_class(jni::strings::JNIString::new(CLASS));

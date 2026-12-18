@@ -1,10 +1,10 @@
 use crate::android::{JavaObject, java};
 use crate::widgets::{Accessibility, AccessibilityRole, NativeAccessibility};
 use jni::objects::{JObject, JValue};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
-const CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
+const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckDialogs";
 
 impl NativeAccessibility for JavaObject {
     fn bind_accessibility(

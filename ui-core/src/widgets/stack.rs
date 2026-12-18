@@ -1,6 +1,6 @@
 use crate::widgets::common_modifiers::PADDINGS_KEY;
 use crate::widgets::{CommonModifiers, EdgeInsets, Modifier, SizeSpec};
-use reactive_core::{Component, ComponentId, ReactiveScope, Signal};
+use speck_core::{Component, ComponentId, ReactiveScope, Signal};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -271,7 +271,7 @@ impl<V: Clone + PartialEq> StackLayout<V> {
 mod tests {
     use super::*;
     use crate::widgets::CommonModifiers;
-    use reactive_core::SetupContext;
+    use speck_core::SetupContext;
 
     #[test]
     fn alignment_offsets() {

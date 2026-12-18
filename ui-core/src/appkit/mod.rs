@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSApplicationDidUnhideNotification, NSApplicationWillTerminateNotification,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter};
-use reactive_core::{ReactiveScope, SetupContext};
+use speck_core::{ReactiveScope, SetupContext};
 
 /// Start the app. Initializes NSApplication, runs `setup` to build the
 /// component tree, then enters the macOS main run loop.

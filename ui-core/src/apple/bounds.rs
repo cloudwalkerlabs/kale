@@ -8,12 +8,12 @@ use objc2_foundation::NSDefaultRunLoopMode;
 #[cfg(target_os = "ios")]
 use objc2_foundation::NSRunLoopCommonModes;
 use objc2_foundation::{NSArray, NSObject, NSRunLoop};
-use reactive_core::{SetupContext, StoredSignal};
+use speck_core::{SetupContext, StoredSignal};
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveBoxBoundsPublisher"]
+    #[name = "SpeckBoxBoundsPublisher"]
     #[ivars = PendingBounds]
     pub(crate) struct BoundsPublisher;
 

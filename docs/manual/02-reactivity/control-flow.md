@@ -2,7 +2,7 @@
 
 Because component setup runs **once**, plain Rust `if` and `match` statements only choose a branch at setup time — they will not react when a signal changes later.
 
-To conditionally mount and unmount subtrees reactively, Reactive provides three control-flow components: **`Show`**, **`Switch`**, and **`Match`**.
+To conditionally mount and unmount subtrees reactively, Speck UI provides three control-flow components: **`Show`**, **`Switch`**, and **`Match`**.
 
 ---
 
@@ -15,7 +15,7 @@ flowchart TD
     CF -->|"Different branch"| Swap["Dispose old ComponentScope\n& mount new branch"]
 ```
 
-When a branch stays active, its subtree is kept intact. When the active branch changes, Reactive disposes the old `ComponentScope` (stopping effects, cancelling async resources, and removing native views) and mounts the new branch.
+When a branch stays active, its subtree is kept intact. When the active branch changes, Speck UI disposes the old `ComponentScope` (stopping effects, cancelling async resources, and removing native views) and mounts the new branch.
 
 > **Tip:** Local signals created inside a branch reset when that branch unmounts. Lift state to a parent component if it should survive hide/show cycles.
 
@@ -94,11 +94,11 @@ When branching on a Rust `enum` that carries data (like `ResourceState<T>` or a 
 3. **If the active variant stays the same** and only `E` changes, `Match` updates the `ReadStoredSignal<E>` passed to `factory` (via `update_if_changes`) **without** rebuilding the native views!
 4. Only when the active case actually changes does `Match` dispose the old branch and mount the new one.
 
-Use the `extract!` macro from `reactive::core::extract` to write extractors concisely:
+Use the `extract!` macro from `speck_ui::core::extract` to write extractors concisely:
 
 ```rust
-use reactive::core::extract;
-use reactive::prelude::*;
+use speck_ui::core::extract;
+use speck_ui::prelude::*;
 
 #[derive(Clone, PartialEq)]
 enum LoadState {

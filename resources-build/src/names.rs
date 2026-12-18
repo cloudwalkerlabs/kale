@@ -38,7 +38,7 @@ pub fn to_snake_case(s: &str) -> String {
 
 /// Canonical native resource name for a vector asset relative path.
 ///
-/// Maps e.g. `icons/arrow-left.svg` → `"reactive_icons_arrow_left"`, matching
+/// Maps e.g. `icons/arrow-left.svg` → `"speck_icons_arrow_left"`, matching
 /// Android's `[a-z0-9_]` resource rules and Apple `.imageset` names while
 /// avoiding collisions with host app resources such as `AppIcon`.
 pub fn canonical_vector_name(relative_path: &str) -> String {
@@ -46,7 +46,7 @@ pub fn canonical_vector_name(relative_path: &str) -> String {
         .strip_suffix(".svg")
         .or_else(|| relative_path.strip_suffix(".SVG"))
         .unwrap_or(relative_path);
-    let mut out = String::from("reactive_");
+    let mut out = String::from("speck_");
     let mut prev_underscore = true;
     for ch in stripped.chars() {
         let lower = ch.to_ascii_lowercase();
@@ -58,7 +58,7 @@ pub fn canonical_vector_name(relative_path: &str) -> String {
             prev_underscore = true;
         }
     }
-    if out.ends_with('_') && out.len() > "reactive_".len() {
+    if out.ends_with('_') && out.len() > "speck_".len() {
         out.pop();
     }
     out

@@ -10,7 +10,7 @@ use gtk4::gdk::{self, Texture};
 use gtk4::graphene;
 use gtk4::prelude::{AccessibleExt, PaintableExt, SnapshotExt, WidgetExt};
 use gtk4::subclass::prelude::PaintableImpl;
-use reactive_core::{Signal, SignalExt};
+use speck_core::{Signal, SignalExt};
 use std::cell::RefCell;
 
 pub type ImageView = NativeView<gtk4::Widget, gtk4::Picture>;
@@ -100,7 +100,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for VectorPaintable {
-        const NAME: &'static str = "ReactiveVectorPaintable";
+        const NAME: &'static str = "SpeckVectorPaintable";
         type Type = super::VectorPaintable;
         type Interfaces = (gdk::Paintable,);
     }

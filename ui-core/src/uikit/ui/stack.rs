@@ -11,7 +11,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObjectProtocol;
 use objc2_ui_kit::UIView;
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;
@@ -40,13 +40,13 @@ define_class!(
     // implement Drop.
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveStackView"]
+    #[name = "SpeckStackView"]
     #[ivars = StackViewIvars]
-    pub(crate) struct ReactiveStackView;
+    pub(crate) struct SpeckStackView;
 
-    unsafe impl NSObjectProtocol for ReactiveStackView {}
+    unsafe impl NSObjectProtocol for SpeckStackView {}
 
-    impl ReactiveStackView {
+    impl SpeckStackView {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe {
@@ -86,7 +86,7 @@ fn measure_child(view: &Retained<UIView>, limit: (Option<f32>, Option<f32>)) -> 
     (size.width, size.height)
 }
 
-impl ReactiveStackView {
+impl SpeckStackView {
     fn new(
         layout: &Rc<RefCell<Layout>>,
         bounds: Option<Retained<BoundsPublisher>>,
@@ -153,7 +153,7 @@ impl ReactiveStackView {
 
 struct ViewRegistry {
     layout: Rc<RefCell<Layout>>,
-    view: Retained<ReactiveStackView>,
+    view: Retained<SpeckStackView>,
 }
 
 impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
@@ -237,14 +237,14 @@ impl Component for Stack {
             &mut modifier,
         )));
         let bounds = bounds.map(|signal| BoundsPublisher::new(ctx, signal, mtm));
-        let view = ReactiveStackView::new(&layout, bounds, mtm);
+        let view = SpeckStackView::new(&layout, bounds, mtm);
 
         NativeView::from_parts(
             {
                 let view = view.clone();
                 move |_| view
             },
-            |view: Retained<ReactiveStackView>| view.into_super(),
+            |view: Retained<SpeckStackView>| view.into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

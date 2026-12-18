@@ -40,7 +40,7 @@ use objc2_ui_kit::{
     UICollectionViewDelegate, UICollectionViewLayoutAttributes, UICollectionViewScrollDirection,
     UICollectionViewScrollPosition, UIColor, UIScrollView, UIScrollViewDelegate, UIView,
 };
-use reactive_core::{
+use speck_core::{
     Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
     WeakReactiveScope,
 };
@@ -51,13 +51,13 @@ use std::rc::Rc;
 use std::task::Waker;
 use taffy::{AvailableSpace, Size};
 
-const CELL_IDENTIFIER: &str = "ReactiveListCell";
+const CELL_IDENTIFIER: &str = "SpeckListCell";
 
 /// A first guess at a row's extent along the scroll axis, before it measures.
 const ESTIMATED_EXTENT: f64 = 44.0;
 
 // ---------------------------------------------------------------------------
-// ReactiveListCell: a collection view cell that owns its row
+// SpeckListCell: a collection view cell that owns its row
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -74,13 +74,13 @@ define_class!(
     // class does not implement Drop.
     #[unsafe(super(UICollectionViewCell))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListCell"]
+    #[name = "SpeckListCell"]
     #[ivars = CellIvars]
-    struct ReactiveListCell;
+    struct SpeckListCell;
 
-    unsafe impl NSObjectProtocol for ReactiveListCell {}
+    unsafe impl NSObjectProtocol for SpeckListCell {}
 
-    impl ReactiveListCell {
+    impl SpeckListCell {
         /// The collection view creates cells itself, from the registered class.
         #[unsafe(method_id(initWithFrame:))]
         fn init_with_frame(this: Allocated<Self>, frame: CGRect) -> Retained<Self> {
@@ -114,7 +114,7 @@ define_class!(
     }
 );
 
-impl ReactiveListCell {
+impl SpeckListCell {
     /// The row's size with its cross-axis extent fixed to the layout's.
     fn fitting_size(&self, proposed: CGSize) -> Option<CGSize> {
         let view = self.ivars().view.borrow().clone()?;
@@ -175,26 +175,26 @@ impl ReactiveListCell {
 }
 
 // ---------------------------------------------------------------------------
-// ReactiveListDataSource: data source and delegate
+// SpeckListDataSource: data source and delegate
 // ---------------------------------------------------------------------------
 
 struct DataSourceIvars {
     item_count: Box<dyn Fn() -> usize>,
-    cell_for_item: Box<dyn Fn(&ReactiveListCell, usize)>,
-    will_display: Box<dyn Fn(&ReactiveListCell, usize)>,
+    cell_for_item: Box<dyn Fn(&SpeckListCell, usize)>,
+    will_display: Box<dyn Fn(&SpeckListCell, usize)>,
     scroll: Option<Rc<CollectionScroll>>,
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListDataSource"]
+    #[name = "SpeckListDataSource"]
     #[ivars = DataSourceIvars]
-    struct ReactiveListDataSource;
+    struct SpeckListDataSource;
 
-    unsafe impl NSObjectProtocol for ReactiveListDataSource {}
+    unsafe impl NSObjectProtocol for SpeckListDataSource {}
 
-    unsafe impl UICollectionViewDataSource for ReactiveListDataSource {
+    unsafe impl UICollectionViewDataSource for SpeckListDataSource {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _view: &UICollectionView, _section: NSInteger) -> NSInteger {
             (self.ivars().item_count)() as NSInteger
@@ -210,14 +210,14 @@ define_class!(
                 &NSString::from_str(CELL_IDENTIFIER),
                 index_path,
             );
-            if let Some(list_cell) = cell.downcast_ref::<ReactiveListCell>() {
+            if let Some(list_cell) = cell.downcast_ref::<SpeckListCell>() {
                 (self.ivars().cell_for_item)(list_cell, index_path.item() as usize);
             }
             cell
         }
     }
 
-    unsafe impl UIScrollViewDelegate for ReactiveListDataSource {
+    unsafe impl UIScrollViewDelegate for SpeckListDataSource {
         #[unsafe(method(scrollViewDidScroll:))]
         fn did_scroll(&self, _view: &UIScrollView) {
             self.schedule_scroll();
@@ -250,7 +250,7 @@ define_class!(
         }
     }
 
-    unsafe impl UICollectionViewDelegate for ReactiveListDataSource {
+    unsafe impl UICollectionViewDelegate for SpeckListDataSource {
         #[unsafe(method(collectionView:willDisplayCell:forItemAtIndexPath:))]
         fn will_display_cell(
             &self,
@@ -258,14 +258,14 @@ define_class!(
             cell: &UICollectionViewCell,
             index_path: &NSIndexPath,
         ) {
-            if let Some(list_cell) = cell.downcast_ref::<ReactiveListCell>() {
+            if let Some(list_cell) = cell.downcast_ref::<SpeckListCell>() {
                 (self.ivars().will_display)(list_cell, index_path.item() as usize);
             }
         }
     }
 );
 
-impl ReactiveListDataSource {
+impl SpeckListDataSource {
     fn schedule_scroll(&self) {
         if let Some(scroll) = &self.ivars().scroll {
             (scroll.schedule)();
@@ -376,7 +376,7 @@ fn swipe_layout<I: 'static>(
         let action = (|| {
             let view = view.borrow().as_ref()?.load()?;
             let cell = view.cellForItemAtIndexPath(path)?;
-            let cell = cell.downcast_ref::<ReactiveListCell>()?;
+            let cell = cell.downcast_ref::<SpeckListCell>()?;
             let mut action = None;
             cell.with_row::<I>(|row| action = row.swipe_action());
             action
@@ -465,11 +465,11 @@ fn index_paths(indices: impl IntoIterator<Item = usize>) -> Retained<NSArray<NSI
 define_class!(
     #[unsafe(super(UICollectionView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveListCollectionView"]
+    #[name = "SpeckListCollectionView"]
     #[ivars = RefCell<Option<Rc<dyn Fn()>>>]
-    struct ReactiveListCollectionView;
+    struct SpeckListCollectionView;
 
-    impl ReactiveListCollectionView {
+    impl SpeckListCollectionView {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe { msg_send![super(self), layoutSubviews] }
@@ -487,7 +487,7 @@ struct CollectionScroll {
 
 fn attach_scroll(
     ctx: &SetupContext,
-    view: &ReactiveListCollectionView,
+    view: &SpeckListCollectionView,
     state: Rc<ListScroll>,
     horizontal: bool,
     mtm: MainThreadMarker,
@@ -669,8 +669,8 @@ fn setup_list<I, L, Comp>(
         Some(view) => swipe_layout::<I>(mtm, view.clone()),
         None => new_layout(mtm, horizontal),
     };
-    let view = ReactiveListCollectionView::alloc(mtm).set_ivars(RefCell::new(None));
-    let view: Retained<ReactiveListCollectionView> = unsafe {
+    let view = SpeckListCollectionView::alloc(mtm).set_ivars(RefCell::new(None));
+    let view: Retained<SpeckListCollectionView> = unsafe {
         msg_send![super(view), initWithFrame: CGRect::default(), collectionViewLayout: &*layout]
     };
     let scroll = state
@@ -682,10 +682,10 @@ fn setup_list<I, L, Comp>(
     }
     collection_view.setBackgroundColor(Some(&UIColor::clearColor()));
     collection_view.setShowsHorizontalScrollIndicator(false);
-    // SAFETY: ReactiveListCell is a UICollectionViewCell subclass.
+    // SAFETY: SpeckListCell is a UICollectionViewCell subclass.
     unsafe {
         collection_view.registerClass_forCellWithReuseIdentifier(
-            Some(ReactiveListCell::class()),
+            Some(SpeckListCell::class()),
             &NSString::from_str(CELL_IDENTIFIER),
         );
     }
@@ -704,7 +704,7 @@ fn setup_list<I, L, Comp>(
         in_callback: Cell::new(false),
     });
 
-    let data_source = ReactiveListDataSource::new(
+    let data_source = SpeckListDataSource::new(
         mtm,
         DataSourceIvars {
             scroll,
@@ -821,7 +821,7 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
     let items = items.borrow();
     for cell in collection_view.visibleCells() {
         let (Some(cell), Some(path)) = (
-            cell.downcast_ref::<ReactiveListCell>(),
+            cell.downcast_ref::<SpeckListCell>(),
             collection_view.indexPathForCell(&cell),
         ) else {
             continue;
@@ -852,7 +852,7 @@ where
     I: Clone + 'static,
     Comp: ListComparator<I> + 'static,
 {
-    fn cell_for_item(&self, cell: &ReactiveListCell, index: usize) {
+    fn cell_for_item(&self, cell: &SpeckListCell, index: usize) {
         let (Some(scope), Some(item)) = (self.scope.upgrade(), self.item(index)) else {
             return;
         };
@@ -880,7 +880,7 @@ where
 
     /// UIKit may prepare a cell ahead of time and show it later without asking
     /// for it again; an item that changed meanwhile reaches the row here.
-    fn will_display(&self, cell: &ReactiveListCell, index: usize) {
+    fn will_display(&self, cell: &SpeckListCell, index: usize) {
         let (Some(scope), Some(item)) = (self.scope.upgrade(), self.item(index)) else {
             return;
         };

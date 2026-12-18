@@ -5,13 +5,13 @@ use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString};
 use objc2_ui_kit::{UIRectEdge, UITabBarController, UITabBarControllerDelegate, UIViewController};
-use reactive_core::{SetupContext, StoredSignal};
+use speck_core::{SetupContext, StoredSignal};
 use std::cell::RefCell;
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveUIKitTabDelegate"]
+    #[name = "SpeckUIKitTabDelegate"]
     #[ivars = StoredSignal<usize>]
     struct TabDelegate;
 

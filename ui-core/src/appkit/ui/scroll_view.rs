@@ -5,11 +5,11 @@ use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSScrollView, NSView};
 use objc2_foundation::NSSize;
-use reactive_core::{Component, FunctionTracker, SetupContext};
+use speck_core::{Component, FunctionTracker, SetupContext};
 use std::cell::OnceCell;
 use taffy::Size;
 
-pub type ScrollView = NativeView<Retained<NSView>, Retained<ReactiveScrollView>>;
+pub type ScrollView = NativeView<Retained<NSView>, Retained<SpeckScrollView>>;
 
 pub struct ScrollLayout {
     direction: ScrollDirection,
@@ -20,10 +20,10 @@ define_class!(
     #[unsafe(super(NSScrollView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = ScrollLayout]
-    #[name = "ReactiveScrollView"]
-    pub struct ReactiveScrollView;
+    #[name = "SpeckScrollView"]
+    pub struct SpeckScrollView;
 
-    impl ReactiveScrollView {
+    impl SpeckScrollView {
         #[unsafe(method(layout))]
         fn layout(&self) {
             unsafe { let _: () = msg_send![super(self), layout]; }
@@ -52,11 +52,11 @@ impl widgets::ScrollView for ScrollView {
         NativeView::from_parts(
             move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
-                let view = ReactiveScrollView::alloc(mtm).set_ivars(ScrollLayout {
+                let view = SpeckScrollView::alloc(mtm).set_ivars(ScrollLayout {
                     direction,
                     tracker: OnceCell::new(),
                 });
-                let view: Retained<ReactiveScrollView> = unsafe { msg_send![super(view), init] };
+                let view: Retained<SpeckScrollView> = unsafe { msg_send![super(view), init] };
                 let weak = Weak::new(&*view);
                 let _ = view.ivars().tracker.set(ctx.create_fn_tracking(move || {
                     if let Some(view) = weak.load() {

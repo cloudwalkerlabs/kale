@@ -4,13 +4,13 @@
 //! `Match` + `extract!`, Tokio integration, and `on_cleanup`.
 
 use futures::stream;
-use reactive::core::extract;
-use reactive::prelude::*;
 use serde::Deserialize;
+use speck_ui::core::extract;
+use speck_ui::prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 struct SearchHit {
@@ -51,7 +51,7 @@ async fn search_hn(query: String) -> SearchOutcome {
     // this in-flight future before the network request is even sent.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    match reactive::run_in_background(fetch_hits(trimmed)).await {
+    match speck_ui::run_in_background(fetch_hits(trimmed)).await {
         Ok(Ok((query, data))) => SearchOutcome::Results {
             query,
             total_hits: data.total_hits,

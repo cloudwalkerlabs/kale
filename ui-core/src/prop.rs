@@ -1,4 +1,4 @@
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::marker::PhantomData;
 
 pub struct Prop<FrameworkType, Target, ValueType> {

@@ -7,14 +7,14 @@ use objc2_foundation::{NSArray, NSString};
 use objc2_ui_kit::{
     UIAction, UIButton, UIControlState, UIMenu, UIMenuElement, UIMenuElementState, UIView,
 };
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 define_class!(
     #[unsafe(super(UIButton))]
     #[thread_kind = objc2::MainThreadOnly]
-    #[name = "ReactivePicker"]
+    #[name = "SpeckPicker"]
     pub struct PickerButton;
 );
 

@@ -12,7 +12,7 @@ use objc2_app_kit::{
     NSModalResponse, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -102,7 +102,7 @@ struct SheetDelegateState {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveSheetWindowDelegate"]
+    #[name = "SpeckSheetWindowDelegate"]
     #[ivars = SheetDelegateState]
     struct SheetWindowDelegate;
 

@@ -8,7 +8,7 @@ Beyond widgets and layout, shipping a production app to the App Store, Play Stor
 
 1. **App lifecycle & state survival** (foreground/background, Android Activity recreation, iOS scene reconnection, desktop window close).
 2. **Accessibility & localization** (VoiceOver, TalkBack, AT-SPI, RTL/locale).
-3. **Reactive runtime scaling** (avoiding full-tree walks on every signal write).
+3. **Speck UI runtime scaling** (avoiding full-tree walks on every signal write).
 4. **Diagnostics, crash safety & release packaging** (`tracing` routing, panic reporting, signing, bundling `resources/`).
 5. **App-level testing** (testing app components without booting a simulator or display server).
 
@@ -29,19 +29,19 @@ pub enum AppLifecycle {
 
 - **UIKit:** `UISceneDelegate` (`sceneDidBecomeActive:`, `sceneWillResignActive:`, `sceneDidEnterBackground:`) in `ui-core/src/uikit/`.
 - **AppKit:** `NSApplicationDelegate` (`applicationDidBecomeActive:`, `applicationDidResignActive:`, `applicationWillTerminate:`).
-- **Android:** `ReactiveActivity` (`onResume`, `onPause`, `onStop`) forwarding to Rust via JNI.
+- **Android:** `SpeckActivity` (`onResume`, `onPause`, `onStop`) forwarding to Rust via JNI.
 - **GTK4:** `GtkWindow::notify::is-active` / `GtkApplication::shutdown`.
 
 ### Android Activity recreation and iOS scene reconnection
 
-This is already tracked in Phase 3 of [roadmap.md](./roadmap.md) for Android and partially handled on iOS (`run_app_reconnectable` in `reactive/src/lib.rs`).
+This is already tracked in Phase 3 of [roadmap.md](./roadmap.md) for Android and partially handled on iOS (`run_app_reconnectable` in `speck-ui/src/lib.rs`).
 
 Two complementary layers are needed:
 
 1. **Retain the Rust app state across UI rebuilds.**
    - On Android, configuration changes (rotation, dark-mode toggle, foldables, font-scale change) destroy and recreate the `Activity` and all its `View`s, while the process stays alive.
    - Keeping the `ReactiveScope` alive across Activity recreation is tricky if native `JavaObject` view references live inside effects/closures bound to the old `Activity`. A cleaner split:
-     - **Short-term:** allow apps to opt into `android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"` in `cargo-reactive` templates (covers the common rotation/dark-mode case without rebuilding views, as long as `onConfigurationChanged` updates `COLOR_SCHEME` and layout re-measures).
+     - **Short-term:** allow apps to opt into `android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"` in `cargo-speck` templates (covers the common rotation/dark-mode case without rebuilding views, as long as `onConfigurationChanged` updates `COLOR_SCHEME` and layout re-measures).
      - **Long-term:** separate an **app-lifetime root scope** (holding signals, `NavStack`, `TextEditor`, `ListState`, async resources) from a **view/scene child scope** that is disposed and rebuilt when an Android `Activity` recreates or an iOS `UIWindowScene` reconnects. That single design solves both Android recreation and iOS `run_app_reconnectable` consistently.
 2. **Process-death state restoration (mobile).** For OS kills in the background, apps persist serializable state (e.g. `NavStack` routes, draft text) via standard Rust serialization to the platform app-data directory on `AppLifecycle::Background`.
 
@@ -95,20 +95,20 @@ This preserves SolidJS semantics and existing `core/` APIs with zero changes to 
 
 ### Logging and panic reporting (Phase 3)
 
-- Wire `tracing` subscribers in `reactive::__private::init()`:
+- Wire `tracing` subscribers in `speck_ui::__private::init()`:
   - **Android:** `tracing-android` (or direct `__android_log_write` layer) to logcat.
   - **Apple (macOS/iOS):** `tracing-oslog` to Unified Logging (`os_log`), with
     an info-level default. Set `RUST_LOG` to a level or target filter such as
-    `RUST_LOG=ui_core::appkit=debug` to enable detailed diagnostics.
+    `RUST_LOG=speck_ui_core::appkit=debug` to enable detailed diagnostics.
   - **Linux/Desktop:** `tracing-subscriber` fmt layer to stderr.
 - Install a panic hook on mobile (Android already logs panics to logcat in `ui-core/src/android/app.rs`; add an equivalent hook on iOS writing to `os_log`) and consider exposing a `Result`-returning JNI/FFI boundary for recoverable platform errors instead of unconditional `panic!` on Java exceptions in `ui-core/src/android/java.rs`.
 
-### Release packaging in `cargo-reactive`
+### Release packaging in `cargo-speck`
 
-`cargo-reactive/src/project.rs` already reads `name`, `identifier`, `icon`, `android.{min_sdk, target_sdk, compile_sdk, version_code, permissions, abis}`, and `ios.{deployment_target, development_team, build_number}`. To ship to stores, the remaining gaps are:
+`cargo-speck/src/project.rs` already reads `name`, `identifier`, `icon`, `android.{min_sdk, target_sdk, compile_sdk, version_code, permissions, abis}`, and `ios.{deployment_target, development_team, build_number}`. To ship to stores, the remaining gaps are:
 
-- **Android release builds:** AAB output (`bundleRelease`), keystore signing configuration (env vars / gradle properties, never committed secrets), ProGuard/R8 keep rules for `io.cloudwalkerlabs.reactive.*` JNI callbacks in `android-lib/consumer-rules.pro`.
-- **iOS release builds:** `xcodebuild archive` + export IPA, provisioning profile / signing config, launch screen / splash config, and real-device run verification (`cargo reactive run --target ios --device`).
+- **Android release builds:** AAB output (`bundleRelease`), keystore signing configuration (env vars / gradle properties, never committed secrets), ProGuard/R8 keep rules for `io.cloudwalkerlabs.speck.*` JNI callbacks in `android-lib/consumer-rules.pro`.
+- **iOS release builds:** `xcodebuild archive` + export IPA, provisioning profile / signing config, launch screen / splash config, and real-device run verification (`cargo speck run --target ios --device`).
 - **macOS bundling:** `.app` bundle generation with `Info.plist`, app icon (`.icns`), and codesign/notarization hooks (currently desktop builds a raw binary).
 - **`resources/` bundling:** ensure build-time assets from `resources/` are copied into Android `assets/`, iOS/macOS app bundles, and Linux data dirs, and resolved uniformly at runtime.
 
@@ -118,12 +118,12 @@ This preserves SolidJS semantics and existing `core/` APIs with zero changes to 
 
 ### Integration plan
 
-- Add a headless `MockPlatform` (behind a `test-utils` feature in `ui-core` / `reactive`) implementing `Platform` with in-memory fake views (`MockLabel`, `MockButton`, `MockTextInput`, `MockList`, `MockFlex`, etc.).
+- Add a headless `MockPlatform` (behind a `test-utils` feature in `speck-ui-core` / `speck-ui`) implementing `Platform` with in-memory fake views (`MockLabel`, `MockButton`, `MockTextInput`, `MockList`, `MockFlex`, etc.).
 - Provide a small `TestHarness` wrapping `ReactiveScope` + synchronous `tick()` + queries (`find_label_text()`, `tap_button("Save")`, `type_text(...)`).
 - Because components can be generic over `P: Platform` (or run against `MockPlatform` under `#[cfg(test)]`), apps can test complex reactive flows, form validation (`TextEditor` filters), navigation (`NavStack`), and async `Resource` states in milliseconds on any CI runner without a GUI.
 
 ## Open questions
 
-- **Android R8/ProGuard consumer rules.** Should `android-lib` ship `consumer-rules.pro` keeping `io.cloudwalkerlabs.reactive.**` native entry points now, before release builds are tested? (Yes — otherwise the first `minifyEnabled true` build will strip methods called from Rust via JNI.)
+- **Android R8/ProGuard consumer rules.** Should `android-lib` ship `consumer-rules.pro` keeping `io.cloudwalkerlabs.speck.**` native entry points now, before release builds are tested? (Yes — otherwise the first `minifyEnabled true` build will strip methods called from Rust via JNI.)
 - **Tree-order sorting for targeted ticks.** If `core/` switches to subscriber-indexed ticks, how should parent-before-child ordering be maintained cheaply? Assigning each `ComponentScope` a monotonic depth (or lazily maintaining DFS order on structural changes) makes sorting dirty effects O(k log k) in the number of dirty effects rather than O(N) in tree size.
-- **Concrete vs. generic app components for testing.** `reactive::prelude::*` aliases `DefaultPlatform` concrete types (`Label`, `Button`, …) for ergonomics. For `MockPlatform` to test real app code without forcing `<P: Platform>` everywhere, `reactive` could offer a `mock` Cargo feature that swaps `DefaultPlatform` to `MockPlatform` during `cargo test`.
+- **Concrete vs. generic app components for testing.** `speck_ui::prelude::*` aliases `DefaultPlatform` concrete types (`Label`, `Button`, …) for ergonomics. For `MockPlatform` to test real app code without forcing `<P: Platform>` everywhere, `speck-ui` could offer a `mock` Cargo feature that swaps `DefaultPlatform` to `MockPlatform` during `cargo test`.

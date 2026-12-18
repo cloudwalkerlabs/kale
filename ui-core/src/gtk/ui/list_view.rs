@@ -15,16 +15,14 @@ use gtk4::{
     ListView as GtkListView, NoSelection, Orientation as GtkOrientation, PolicyType,
     ScrolledWindow, Widget, gio,
 };
-use reactive_core::{
-    Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
-};
+use speck_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const ROW_KEY: &str = "reactive-list-row";
-const LIST_ITEM_KEY: &str = "reactive-list-item";
+const ROW_KEY: &str = "speck-list-row";
+const LIST_ITEM_KEY: &str = "speck-list-item";
 
 type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 

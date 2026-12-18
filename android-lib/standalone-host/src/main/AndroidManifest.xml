@@ -1,13 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:theme="@style/ReactiveStandaloneTheme">
+    <application android:theme="@style/SpeckStandaloneTheme">
         <activity
-            android:name="io.cloudwalkerlabs.reactive.ReactiveActivity"
+            android:name="io.cloudwalkerlabs.speck.SpeckActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <meta-data
-                android:name="io.cloudwalkerlabs.reactive.lib_name"
-                android:value="${reactiveLibName}" />
+                android:name="io.cloudwalkerlabs.speck.lib_name"
+                android:value="${speckLibName}" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

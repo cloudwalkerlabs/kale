@@ -82,22 +82,26 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
         };
         writeln!(
             out,
-            "    pub static {const_name}: &::resources::AssetDescriptor<::resources::TranslationData<{msg_type}>> = \
-             &::resources::AssetDescriptor {{"
+            "    pub static {const_name}: &::speck_resources::AssetDescriptor<::speck_resources::TranslationData<{msg_type}>> = \
+             &::speck_resources::AssetDescriptor {{"
         )
         .unwrap();
 
         let (default_locale, default_value) = locale_variants[0];
-        writeln!(out, "        default_variant: ::resources::AssetVariant {{").unwrap();
         writeln!(
             out,
-            "            qualifiers: ::resources::QualifierSet {{ \
+            "        default_variant: ::speck_resources::AssetVariant {{"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "            qualifiers: ::speck_resources::QualifierSet {{ \
              locale: Some({default_locale:?}), density: None, color_scheme: None }},"
         )
         .unwrap();
         writeln!(
             out,
-            "            value: ::resources::TranslationData::new({default_value:?}),"
+            "            value: ::speck_resources::TranslationData::new({default_value:?}),"
         )
         .unwrap();
         writeln!(out, "        }},").unwrap();
@@ -108,16 +112,16 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
         )
         .unwrap();
         for (locale, value) in &locale_variants[1..] {
-            writeln!(out, "            ::resources::AssetVariant {{").unwrap();
+            writeln!(out, "            ::speck_resources::AssetVariant {{").unwrap();
             writeln!(
                 out,
-                "                qualifiers: ::resources::QualifierSet {{ \
+                "                qualifiers: ::speck_resources::QualifierSet {{ \
                  locale: Some({locale:?}), density: None, color_scheme: None }},"
             )
             .unwrap();
             writeln!(
                 out,
-                "                value: ::resources::TranslationData::new({value:?}),"
+                "                value: ::speck_resources::TranslationData::new({value:?}),"
             )
             .unwrap();
             writeln!(out, "            }},").unwrap();
@@ -133,7 +137,11 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
                 writeln!(out, "        pub {field}: ::std::string::String,").unwrap();
             }
             writeln!(out, "    }}").unwrap();
-            writeln!(out, "    impl ::resources::Message for {struct_name} {{").unwrap();
+            writeln!(
+                out,
+                "    impl ::speck_resources::Message for {struct_name} {{"
+            )
+            .unwrap();
             writeln!(
                 out,
                 "        fn apply(&self, template: &str) -> ::std::string::String {{"
@@ -144,7 +152,7 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
                 let field = to_snake_case(param);
                 writeln!(
                     out,
-                    "            let s = ::resources::replace_param(&s, {param:?}, &self.{field});"
+                    "            let s = ::speck_resources::replace_param(&s, {param:?}, &self.{field});"
                 )
                 .unwrap();
             }

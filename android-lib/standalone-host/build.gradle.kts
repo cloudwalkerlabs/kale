@@ -7,7 +7,7 @@ group = rootProject.group
 version = rootProject.version
 
 android {
-    namespace = "io.cloudwalkerlabs.reactive.standalone"
+    namespace = "io.cloudwalkerlabs.speck.standalone"
     compileSdk = 36
     defaultConfig { minSdk = 26 }
 }
@@ -28,8 +28,8 @@ mavenPublishing {
     coordinates(group.toString(), "standalone-host", version.toString())
 
     pom {
-        name.set("Reactive Android Standalone Host")
-        description.set("Standard Android manifest and Activity host for standalone Reactive apps.")
+        name.set("Speck UI Android Standalone Host")
+        description.set("Standard Android manifest and Activity host for standalone Speck UI apps.")
         inceptionYear.set("2026")
         url.set("https://github.com/cloudwalkerlabs/reactive")
         licenses {

@@ -19,7 +19,7 @@ use crate::widgets::{
     WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes,
     row_content, row_factory,
 };
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
     ReadStoredSignal, SetupContext, Signal, StoredSignal,
 };
@@ -2122,7 +2122,7 @@ mod tests {
         AccessibilityRole, AlertActionRole, CommonModifiers, EdgeInsets, Flex, FlexDirection,
         FlexProps, MenuItemRole, NavStack, Window,
     };
-    use reactive_core::IntoSignal;
+    use speck_core::IntoSignal;
     use std::cell::Cell;
 
     fn col() -> MockFlex {
@@ -2138,7 +2138,7 @@ mod tests {
     #[test]
     fn box_switches_on_its_own_bounds_and_keeps_its_content_factory() {
         use crate::widgets::BoxWithBounds;
-        use reactive_core::Show;
+        use speck_core::Show;
 
         let builds = Rc::new(Cell::new(0));
         let reads = Rc::new(RefCell::new(None));
@@ -2177,7 +2177,7 @@ mod tests {
     #[test]
     fn box_breakpoint_uses_the_content_size_after_reactive_padding() {
         use crate::widgets::BoxWithBounds;
-        use reactive_core::Show;
+        use speck_core::Show;
 
         let padding = RefCell::new(None);
         let harness = TestHarness::new(|ctx| {
@@ -2635,7 +2635,7 @@ mod tests {
         use crate::widgets::{Theme, ThemeProvider, use_theme};
 
         const STAR: VectorAsset = VectorAsset {
-            name: "reactive_icons_star",
+            name: "speck_icons_star",
             width: 24.0,
             height: 24.0,
             light_bytes: Some(b"<svg viewBox='0 0 24 24'/>"),
@@ -2644,7 +2644,7 @@ mod tests {
             dark_pdf_bytes: None,
         };
         const STAR_FILLED: VectorAsset = VectorAsset {
-            name: "reactive_icons_star_filled",
+            name: "speck_icons_star_filled",
             width: 32.0,
             height: 32.0,
             light_bytes: Some(b"<svg viewBox='0 0 32 32'/>"),
@@ -2802,7 +2802,7 @@ mod tests {
                                 bounds_runs.set(bounds_runs.get() + 1);
                             }
                         });
-                        ctx.child(reactive_core::Show::new(
+                        ctx.child(speck_core::Show::new(
                             move || bounds.read().width >= 960.0,
                             {
                                 let folder = folder.clone();
@@ -2904,7 +2904,7 @@ mod tests {
                 col()
                     .with_child(|_| MockLabel::new("Plain"))
                     .with_child(|_| MockLabel::new("Always selectable").selectable(true))
-                    .with_child(move |_| MockLabel::new("Reactive").selectable(sig.clone()))
+                    .with_child(move |_| MockLabel::new("Speck UI").selectable(sig.clone()))
                     .with_child(|_| {
                         MockLabel::new("Overridden")
                             .selectable(true)
@@ -3077,7 +3077,7 @@ mod tests {
         assert!(!harness.tap_button("Refresh"));
         assert_eq!(refresh_taps.get(), 1);
 
-        // Reactive title updates in place.
+        // The reactive title updates in place.
         folder.borrow().as_ref().unwrap().update("Archive");
         harness.tick();
         assert_eq!(find_nav().borrow().text, "Archive");
@@ -3446,7 +3446,7 @@ mod tests {
                     .with_child(move |_| {
                         let ev_overlay = events_outer.clone();
                         let show_for_close = show_overlay.clone();
-                        reactive_core::Show::new(
+                        speck_core::Show::new(
                             move || show_overlay.read(),
                             move || {
                                 let ev = ev_overlay.clone();

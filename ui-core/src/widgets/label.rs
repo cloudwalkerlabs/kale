@@ -1,5 +1,5 @@
 use crate::widgets::{Color, HorizontalAlignment, LayoutDirection, WithModifier};
-use reactive_core::{Component, Signal};
+use speck_core::{Component, Signal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextAlignment {

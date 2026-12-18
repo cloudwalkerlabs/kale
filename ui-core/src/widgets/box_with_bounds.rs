@@ -1,7 +1,5 @@
 use super::{Alignment, ContentBounds, Modifier, Stack, SurfaceStyle, WithModifier};
-use reactive_core::{
-    BoxedComponent, Component, ReadStoredSignal, SetupContext, Signal, StoredSignal,
-};
+use speck_core::{BoxedComponent, Component, ReadStoredSignal, SetupContext, Signal, StoredSignal};
 
 /// A native stack that gives its content a read-only signal for its allocated
 /// content width and height in logical pixels, inside any padding.
@@ -145,7 +143,7 @@ pub(crate) mod publication {
 mod tests {
     use super::publication::PendingBounds;
     use super::*;
-    use reactive_core::ReactiveScope;
+    use speck_core::ReactiveScope;
 
     #[test]
     fn allocations_coalesce_and_disposal_cancels_pending_publication() {

@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIButton, UIButtonType, UIColor, UIControlEvents, UIControlState, UIView};
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 
 pub struct Button {
     view: NativeView<Retained<UIView>, Retained<UIButton>>,
