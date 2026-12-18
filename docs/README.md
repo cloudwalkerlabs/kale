@@ -19,4 +19,5 @@
 - [Production Readiness](./production-readiness.md): research for app lifecycle, accessibility/RTL, core subscriber tracking, release packaging and `MockPlatform` testing (not built yet)
 - [Windows Backend Research (WinUI 3)](./windows-research.md): research for a native Windows backend using WinUI 3 and XAML Islands (not built yet)
 - [Roadmap](./roadmap.md): current status and planned work
+- [Brand mark](../branding/README.md): the Speck UI icon, wordmark, colours and asset files
 - Archive: [Android: Jetpack Compose Backend Research](./archive/android-compose-research.md)
