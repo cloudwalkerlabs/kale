@@ -82,13 +82,15 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let mut frames = Vec::new();
-            self.run_tracking(|layout| {
-                layout.layout(
-                    (width as f32, height as f32),
-                    measure_child,
-                    |view, frame| frames.push((view.clone(), frame)),
-                )
-            });
+            let (content_width, content_height) = self
+                .run_tracking(|layout| {
+                    layout.place_children(
+                        (width as f32, height as f32),
+                        measure_child,
+                        |view, frame| frames.push((view.clone(), frame)),
+                    )
+                })
+                .unwrap_or_default();
             for (child, (x, y, width, height)) in frames {
                 let transform = gsk::Transform::new().translate(&graphene::Point::new(x, y));
                 child.allocate(
@@ -99,7 +101,7 @@ mod imp {
                 );
             }
             if let Some(bounds) = self.bounds.get()
-                && bounds.record(width as f32, height as f32)
+                && bounds.record(content_width, content_height)
             {
                 let bounds = bounds.clone();
                 glib::idle_add_local_once(move || bounds.publish());
@@ -198,7 +200,7 @@ impl StackWithBounds for GtkStack {
 impl Component for GtkStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let GtkStack {
-            modifier,
+            mut modifier,
             bounds,
             surface,
             children,
@@ -209,7 +211,10 @@ impl Component for GtkStack {
         if let Some(signal) = bounds {
             let _ = view.imp().bounds.set(PendingBounds::new(ctx, signal));
         }
-        let layout = Rc::new(RefCell::new(Layout::new(ctx.scope())));
+        let layout = Rc::new(RefCell::new(Layout::with_modifier(
+            ctx.scope(),
+            &mut modifier,
+        )));
         view.imp().layout.replace(Some(layout.clone()));
 
         let tracker = ctx.create_fn_tracking({

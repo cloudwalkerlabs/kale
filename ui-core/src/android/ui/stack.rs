@@ -82,8 +82,8 @@ impl ViewGroupLayout for StackState {
     fn layout(&self, width: i32, height: i32) {
         let size = (width as f32 / self.density, height as f32 / self.density);
         let mut frames = Vec::new();
-        self.tracker.run_tracking(|| {
-            self.layout.borrow().layout(
+        let (content_width, content_height) = self.tracker.run_tracking(|| {
+            self.layout.borrow().place_children(
                 size,
                 |view, limit| self.measure_child(view, limit),
                 |view, frame| frames.push((view.clone(), frame)),
@@ -100,7 +100,7 @@ impl ViewGroupLayout for StackState {
             layout_view(&view, left, top, right, bottom);
         }
         if let Some((bounds, callback)) = &self.bounds
-            && bounds.record(size.0, size.1)
+            && bounds.record(content_width, content_height)
             && !with_env(|env| {
                 self.view
                     .call(
@@ -210,7 +210,7 @@ impl StackWithBounds for Stack {
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
-            modifier,
+            mut modifier,
             bounds,
             surface,
             children,
@@ -243,7 +243,7 @@ impl Component for Stack {
             (bounds, callback)
         });
         let state = Rc::new(StackState {
-            layout: RefCell::new(StackLayout::new(ctx.scope())),
+            layout: RefCell::new(StackLayout::with_modifier(ctx.scope(), &mut modifier)),
             view: view.clone(),
             density: display_density(ctx),
             tracker,

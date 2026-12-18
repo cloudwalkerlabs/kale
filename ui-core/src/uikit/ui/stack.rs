@@ -121,8 +121,8 @@ impl ReactiveStackView {
         };
         let bounds = self.bounds().size;
         let mut frames = Vec::new();
-        self.run_tracking(|| {
-            layout.borrow().layout(
+        let (content_width, content_height) = self.run_tracking(|| {
+            layout.borrow().place_children(
                 (bounds.width as f32, bounds.height as f32),
                 measure_child,
                 |view, (x, y, width, height)| {
@@ -140,7 +140,7 @@ impl ReactiveStackView {
             view.setFrame(frame);
         }
         if let Some(publisher) = &self.ivars().bounds {
-            publisher.record(bounds.width as f32, bounds.height as f32);
+            publisher.record(content_width, content_height);
         }
     }
 
@@ -224,7 +224,7 @@ impl StackWithBounds for Stack {
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
-            modifier,
+            mut modifier,
             bounds,
             surface,
             children,
@@ -232,7 +232,10 @@ impl Component for Stack {
         } = *self;
 
         let mtm = MainThreadMarker::new().expect("must be on main thread");
-        let layout = Rc::new(RefCell::new(Layout::new(ctx.scope())));
+        let layout = Rc::new(RefCell::new(Layout::with_modifier(
+            ctx.scope(),
+            &mut modifier,
+        )));
         let bounds = bounds.map(|signal| BoundsPublisher::new(ctx, signal, mtm));
         let view = ReactiveStackView::new(&layout, bounds, mtm);
 

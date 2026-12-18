@@ -160,7 +160,7 @@ fn merge_size_pair(
     (old_width.plus(new_width), old_height.plus(new_height))
 }
 
-static PADDINGS_KEY: ModifierKey<EdgeInsets> =
+pub(crate) static PADDINGS_KEY: ModifierKey<EdgeInsets> =
     ModifierKey::with_merger(|old_signal, new_value| old_signal.read().plus(&new_value));
 
 static SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> = ModifierKey::with_merger(merge_size_pair);

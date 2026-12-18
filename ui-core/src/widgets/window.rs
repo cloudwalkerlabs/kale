@@ -15,7 +15,7 @@ pub struct WindowInsets {
 /// Logical size (in logical pixels: Apple points, Android dp, GTK pixels, or
 /// WinUI DIPs). [`CONTENT_BOUNDS`] uses this for a host's safe-area-adjusted
 /// viewport. [`BoxWithBounds`](super::BoxWithBounds) uses it for its local
-/// allocation.
+/// content allocation inside any padding.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ContentBounds {
     pub width: f32,

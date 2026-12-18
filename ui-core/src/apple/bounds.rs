@@ -3,7 +3,11 @@ use crate::widgets::box_with_bounds::publication::PendingBounds;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_foundation::{NSArray, NSDefaultRunLoopMode, NSObject, NSRunLoop};
+#[cfg(target_os = "macos")]
+use objc2_foundation::NSDefaultRunLoopMode;
+#[cfg(target_os = "ios")]
+use objc2_foundation::NSRunLoopCommonModes;
+use objc2_foundation::{NSArray, NSObject, NSRunLoop};
 use reactive_core::{SetupContext, StoredSignal};
 
 define_class!(
@@ -47,16 +51,21 @@ impl BoundsPublisher {
 
     pub(crate) fn record(&self, width: f32, height: f32) {
         if self.ivars().record(width, height) {
-            // The default mode also defers AppKit publication until mouse
-            // tracking during live resize has ended.
-            // SAFETY: The selector takes one optional object argument.
+            // SAFETY: The mode globals are initialized by Foundation, and
+            // the selector takes one optional object argument.
             unsafe {
+                // AppKit waits until live resize tracking ends. UIKit can
+                // publish between layout passes while a scroll view tracks.
+                #[cfg(target_os = "macos")]
+                let mode = NSDefaultRunLoopMode;
+                #[cfg(target_os = "ios")]
+                let mode = NSRunLoopCommonModes;
                 NSRunLoop::currentRunLoop().performSelector_target_argument_order_modes(
                     sel!(publish:),
                     self.as_ref(),
                     None,
                     0,
-                    &NSArray::from_slice(&[NSDefaultRunLoopMode]),
+                    &NSArray::from_slice(&[mode]),
                 );
             }
         }

@@ -4,7 +4,7 @@ use reactive_core::{
 };
 
 /// A native stack that gives its content a read-only signal for its allocated
-/// width and height in logical pixels.
+/// content width and height in logical pixels, inside any padding.
 ///
 /// The content factory runs once. Its signal starts at `None` and publishes
 /// the latest allocation after native layout returns. Use the signal in
@@ -62,7 +62,7 @@ impl<S: StackWithBounds> Component for BoxWithBounds<S> {
 
 /// Backend support for hosting a [`BoxWithBounds`] in a native Stack.
 pub trait StackWithBounds: Stack + WithModifier {
-    /// Connects a signal to the stack's own allocation in logical pixels.
+    /// Connects a signal to the stack's allocated content size in logical pixels.
     /// Publish after native layout, with at most one pending update per stack.
     fn with_bounds_signal(self, signal: StoredSignal<Option<ContentBounds>>) -> Self;
 }

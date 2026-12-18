@@ -101,12 +101,12 @@ impl PanelLayout for StackState {
     fn arrange(&self, final_size: WinSize) -> WinSize {
         let size = (final_size.Width.max(0.0), final_size.Height.max(0.0));
         let mut frames = Vec::new();
-        self.tracker.run_tracking(|| {
-            self.layout.borrow().layout(
+        let (content_width, content_height) = self.tracker.run_tracking(|| {
+            self.layout.borrow().place_children(
                 size,
                 |view, _| Self::read_child_desired(view),
                 |view, frame| frames.push((view.clone(), frame)),
-            );
+            )
         });
 
         for (view, (x, y, w, h)) in frames {
@@ -119,7 +119,7 @@ impl PanelLayout for StackState {
         }
 
         if let Some(bounds) = &self.bounds {
-            bounds.record(size.0, size.1);
+            bounds.record(content_width, content_height);
         }
         final_size
     }
@@ -220,7 +220,7 @@ impl StackWithBounds for Stack {
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
-            modifier,
+            mut modifier,
             bounds,
             surface,
             children,
@@ -238,7 +238,7 @@ impl Component for Stack {
         });
 
         let state = Rc::new(StackState {
-            layout: RefCell::new(StackLayout::new(ctx.scope())),
+            layout: RefCell::new(StackLayout::with_modifier(ctx.scope(), &mut modifier)),
             panel: RefCell::new(None),
             tracker,
             bounds: bounds.map(|signal| BoundsWatch::new(ctx, signal)),

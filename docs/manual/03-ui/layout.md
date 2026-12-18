@@ -83,7 +83,7 @@ Flex::new(
 
 ## `Stack`
 
-`Stack` places children on top of one another in **drawing order** (later children draw above earlier children). The stack sizes itself to its largest child, and each child is positioned according to the stack's `Alignment`:
+`Stack` places children on top of one another in **drawing order** (later children draw above earlier children). The stack sizes itself to its largest child plus any padding, and each child is positioned according to the stack's `Alignment`:
 
 ```rust
 Stack::new()
@@ -106,7 +106,7 @@ Stack::new()
 
 ## `BoxWithBounds`
 
-Use `BoxWithBounds` when a panel needs to adapt to its own width or height within a larger screen. It uses Stack layout and gives its content a read-only signal of the box's allocated size in logical pixels. The content factory runs once. The signal starts at `None` and publishes from the native allocation after layout returns.
+Use `BoxWithBounds` when a panel needs to adapt to its own width or height within a larger screen. It uses Stack layout and gives its content a read-only signal of the box's allocated size inside its padding, in logical pixels. The content factory runs once. The signal starts at `None` and publishes from the native allocation after layout returns.
 
 ```rust
 BoxWithBounds::new(|bounds| {

@@ -116,6 +116,14 @@ impl Modifier {
             .and_then(|found| self.values[found].signal.downcast_ref().cloned())
     }
 
+    pub(crate) fn take<T: 'static>(
+        &mut self,
+        k: &ModifierKey<T>,
+    ) -> Option<Rc<dyn Signal<Value = T>>> {
+        let index = self.values.binary_search_by_key(&k.id(), |v| v.id).ok()?;
+        Some(Self::unbox_signal(&self.values.remove(index).signal))
+    }
+
     pub fn then(mut self, another: Self) -> Self {
         for value in another.values {
             match self.values.binary_search_by_key(&value.id, |v| v.id) {

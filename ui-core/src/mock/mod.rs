@@ -2,6 +2,7 @@
 //! components in `cargo test` without a display server, simulator, or emulator.
 
 use crate::widgets::box_with_bounds::publication::PendingBounds;
+use crate::widgets::stack::StackPadding;
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
@@ -88,7 +89,7 @@ pub struct MockNode {
     pub layout_invalidations: usize,
     pub canvas_invalidations: usize,
     pub children: Vec<(ComponentId, MockView)>,
-    box_bounds: Option<PendingBounds>,
+    box_bounds: Option<(PendingBounds, StackPadding)>,
     canvas_draw: Option<Rc<dyn Fn(CanvasSize) -> Vec<DrawCommand>>>,
     on_press: Option<Rc<dyn Fn()>>,
     on_toggle: Option<Rc<dyn Fn(bool)>>,
@@ -192,10 +193,11 @@ impl MockView {
 
     /// Delivers a simulated local allocation after mock layout.
     pub fn allocate_box(&self, bounds: ContentBounds) {
-        let pending = self.0.borrow().box_bounds.clone();
-        if let Some(pending) = pending
-            && pending.record(bounds.width, bounds.height)
-        {
+        let Some((pending, padding)) = self.0.borrow().box_bounds.clone() else {
+            return;
+        };
+        let (_, _, width, height) = padding.content_frame((bounds.width, bounds.height));
+        if pending.record(width, height) {
             pending.publish();
         }
     }
@@ -1050,13 +1052,15 @@ impl Component for MockStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
             children,
-            modifier,
+            mut modifier,
             bounds,
         } = *self;
+        let padding = StackPadding::take_from(&mut modifier);
         let view = NativeView::from_parts(
             move |ctx| {
                 let view = MockView::new(MockKind::Stack);
-                view.borrow_mut().box_bounds = bounds.map(|signal| PendingBounds::new(ctx, signal));
+                view.borrow_mut().box_bounds =
+                    bounds.map(|signal| (PendingBounds::new(ctx, signal), padding));
                 view
             },
             |v| v,
@@ -2115,8 +2119,8 @@ impl TestHarness {
 mod tests {
     use super::*;
     use crate::widgets::{
-        AccessibilityRole, AlertActionRole, CommonModifiers, Flex, FlexDirection, FlexProps,
-        MenuItemRole, NavStack, Window,
+        AccessibilityRole, AlertActionRole, CommonModifiers, EdgeInsets, Flex, FlexDirection,
+        FlexProps, MenuItemRole, NavStack, Window,
     };
     use reactive_core::IntoSignal;
     use std::cell::Cell;
@@ -2168,6 +2172,38 @@ mod tests {
         assert_eq!(bounds.read(), Some(ContentBounds::new(0.0, 100.0)));
         assert_eq!(harness.find_label_text(), ["compact"]);
         assert_eq!(builds.get(), 1);
+    }
+
+    #[test]
+    fn box_breakpoint_uses_the_content_size_after_reactive_padding() {
+        use crate::widgets::BoxWithBounds;
+        use reactive_core::Show;
+
+        let padding = RefCell::new(None);
+        let harness = TestHarness::new(|ctx| {
+            let insets = ctx.create_signal(EdgeInsets::all(16));
+            padding.replace(Some(insets.clone()));
+            ctx.child(
+                BoxWithBounds::<MockStack>::new(|bounds| {
+                    Show::new(
+                        move || bounds.read().is_some_and(|bounds| bounds.width >= 320.0),
+                        || Box::new(MockLabel::new("wide")),
+                        || Box::new(MockLabel::new("compact")),
+                    )
+                })
+                .modifier(Modifier::new().paddings(insets)),
+            );
+        });
+        let view = harness.root().borrow().children[0].1.clone();
+        let outer = ContentBounds::new(340.0, 100.0);
+        view.allocate_box(outer);
+        harness.tick();
+        assert_eq!(harness.find_label_text(), ["compact"]);
+
+        padding.into_inner().unwrap().update(EdgeInsets::all(8));
+        view.allocate_box(outer);
+        harness.tick();
+        assert_eq!(harness.find_label_text(), ["wide"]);
     }
 
     #[test]

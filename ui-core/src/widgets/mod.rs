@@ -54,7 +54,7 @@ pub(crate) mod secure_input;
 mod sheet;
 mod shortcut;
 mod slider;
-mod stack;
+pub(crate) mod stack;
 pub(crate) mod surface;
 mod tab_view;
 pub mod taffy;
