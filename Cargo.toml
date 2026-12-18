@@ -15,3 +15,12 @@ members = [
     "examples/canvas-demo",
 ]
 exclude = ["demos"]
+
+[workspace.package]
+version = "0.1.0"
+
+[workspace.dependencies]
+speck_core = { path = "core", version = "0.1.0", package = "speck-core" }
+speck-resources = { path = "resources", version = "0.1.0" }
+speck-resources-build = { path = "resources-build", version = "0.1.0" }
+speck-ui-core = { path = "ui-core", version = "0.1.0" }
