@@ -12,12 +12,12 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 gtk = ["speck-ui/gtk"]
 
 [dependencies]
-speck-ui = { path = "../../speck-ui", version = "0.1.0" }
-speck-resources = { path = "../../resources", version = "0.1.0", features = ["reactive"] }
+speck-ui = { path = "../../speck-ui" }
+speck-resources = { path = "../../resources", features = ["reactive"] }
 tracing-subscriber = "0.3.23"
 
 [build-dependencies]
-speck-resources-build = { path = "../../resources-build", version = "0.1.0" }
+speck-resources-build = { path = "../../resources-build" }
 
 [package.metadata.speck]
 name = "Widgets Demo"

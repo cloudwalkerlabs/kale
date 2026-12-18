@@ -12,7 +12,7 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 gtk = ["speck-ui/gtk"]
 
 [dependencies]
-speck-ui = { path = "../../speck-ui", version = "0.1.0" }
+speck-ui = { path = "../../speck-ui" }
 tracing-subscriber = "0.3.23"
 
 [package.metadata.speck]

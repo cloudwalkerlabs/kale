@@ -1,6 +1,6 @@
 [package]
 name = "speck-ui-core"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/cloudwalkerlabs/reactive"
@@ -43,8 +43,8 @@ test-utils = []
 pkg-config = "0.3"
 
 [dependencies]
-speck_core = { path = "../core", version = "0.1.0", package = "speck-core" }
-speck-resources = { path = "../resources", version = "0.1.0", features = ["reactive"] }
+speck_core.workspace = true
+speck-resources = { workspace = true, features = ["reactive"] }
 paste = { version = "1", optional = true }
 smallvec = "1.15.1"
 taffy = "0.10.1"
