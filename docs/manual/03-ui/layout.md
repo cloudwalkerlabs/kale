@@ -104,6 +104,25 @@ Stack::new()
 
 ---
 
+## `BoxWithBounds`
+
+Use `BoxWithBounds` when a panel needs to adapt to its own width or height within a larger screen. It uses Stack layout and gives its content a read-only signal of the box's allocated size in logical pixels. The content factory runs once. The signal starts at `None` and publishes from the native allocation after layout returns.
+
+```rust
+BoxWithBounds::new(|bounds| {
+    Show::new(
+        move || bounds.read().is_some_and(|size| size.width >= 320.0),
+        || Box::new(Label::new("Wide panel")),
+        || Box::new(Label::new("Compact panel")),
+    )
+})
+.modifier(Modifier::new().width(panel_width))
+```
+
+Here, `panel_width` is supplied by the surrounding layout or app state. Give the box a parent-controlled size on the axis you use for a breakpoint. If the children determine that size, switching branches can resize the box and trigger another switch. Keep state shared by both branches above the `Show`. Use [`CONTENT_BOUNDS`](../04-navigation/navigation-and-tabs.md#1-shared-cross-platform-adaptive-shell-content_bounds) for breakpoints based on the nearest window, navigation screen, or tab page.
+
+---
+
 ## `ScrollView`
 
 Wrap content that may exceed the available viewport in a `ScrollView`:

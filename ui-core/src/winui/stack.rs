@@ -3,16 +3,23 @@
 //! (clamped to the stack), placed by [`Alignment`].
 
 use super::panel::{PanelLayout, create_styled_panel};
+use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
+use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
+use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
 use reactive_core::{
-    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal,
+    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Foundation::{Rect, Size as WinSize};
 
 pub struct Stack {
+    modifier: Modifier,
+    bounds: Option<StoredSignal<Option<ContentBounds>>>,
     surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
@@ -22,6 +29,7 @@ struct StackState {
     layout: RefCell<StackLayout<super::NativeViewHandle>>,
     panel: RefCell<Option<Panel>>,
     tracker: FunctionTracker,
+    bounds: Option<BoundsWatch>,
 }
 
 impl StackState {
@@ -110,6 +118,9 @@ impl PanelLayout for StackState {
             }));
         }
 
+        if let Some(bounds) = &self.bounds {
+            bounds.record(size.0, size.1);
+        }
         final_size
     }
 }
@@ -165,6 +176,8 @@ impl NativeViewRegistry<super::NativeViewHandle> for StackRegistry {
 impl widgets::Stack for Stack {
     fn new() -> Self {
         Self {
+            modifier: Modifier::default(),
+            bounds: None,
             surface: None,
             children: Vec::new(),
             alignment: None,
@@ -190,9 +203,25 @@ impl widgets::Stack for Stack {
     }
 }
 
+impl WithModifier for Stack {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.modifier = modifier;
+        self
+    }
+}
+
+impl StackWithBounds for Stack {
+    fn with_bounds_signal(mut self, signal: StoredSignal<Option<ContentBounds>>) -> Self {
+        self.bounds = Some(signal);
+        self
+    }
+}
+
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            modifier,
+            bounds,
             surface,
             children,
             alignment,
@@ -212,6 +241,7 @@ impl Component for Stack {
             layout: RefCell::new(StackLayout::new(ctx.scope())),
             panel: RefCell::new(None),
             tracker,
+            bounds: bounds.map(|signal| BoundsWatch::new(ctx, signal)),
         });
 
         let panel = create_styled_panel(ctx, state.clone(), surface);
@@ -234,7 +264,7 @@ impl Component for Stack {
             },
             |panel| super::to_element(&panel),
             |_, _| {},
-            Modifier::default(),
+            modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
@@ -254,6 +284,51 @@ impl Component for Stack {
                 child_ctx.set_static_context(&super::VIEW_REGISTRY_KEY, registry);
                 child_ctx.boxed_child(child);
             });
+        }
+    }
+}
+
+thread_local! {
+    static BOX_BOUNDS: RefCell<HashMap<usize, PendingBounds>> = RefCell::new(HashMap::new());
+}
+
+struct BoundsWatch {
+    key: usize,
+    pending: PendingBounds,
+}
+
+impl BoundsWatch {
+    fn new(ctx: &SetupContext, signal: StoredSignal<Option<ContentBounds>>) -> Self {
+        let pending = PendingBounds::new(ctx, signal);
+        static NEXT_KEY: AtomicUsize = AtomicUsize::new(0);
+        let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
+        BOX_BOUNDS.with(|watches| watches.borrow_mut().insert(key, pending.clone()));
+        ctx.on_cleanup(move || {
+            BOX_BOUNDS.with(|watches| watches.borrow_mut().remove(&key));
+        });
+        Self { key, pending }
+    }
+
+    fn record(&self, width: f32, height: f32) {
+        if !self.pending.record(width, height) {
+            return;
+        }
+        // DispatcherQueue's delegate is Send. Capture only the key and
+        // retrieve the local signal when the delegate runs on the UI thread.
+        let key = self.key;
+        let queued = DispatcherQueue::GetForCurrentThread()
+            .and_then(|dispatcher| {
+                dispatcher.TryEnqueue(&DispatcherQueueHandler::new(move || {
+                    let pending = BOX_BOUNDS.with(|watches| watches.borrow().get(&key).cloned());
+                    if let Some(pending) = pending {
+                        pending.publish();
+                    }
+                    Ok(())
+                }))
+            })
+            .unwrap_or(false);
+        if !queued {
+            self.pending.clear();
         }
     }
 }

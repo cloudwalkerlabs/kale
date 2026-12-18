@@ -8,16 +8,20 @@ use super::layout::{
     request_layout, resolve_size,
 };
 use super::{StackLayoutView, VIEW_REGISTRY_KEY};
-use crate::android::JavaObject;
+use crate::android::{JavaObject, callback::new_callback, java::with_env};
+use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
+use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
 use jni::objects::JValue;
 use reactive_core::{
-    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal,
+    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
 
 pub struct Stack {
+    modifier: Modifier,
+    bounds: Option<StoredSignal<Option<ContentBounds>>>,
     surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
@@ -31,6 +35,7 @@ struct StackState {
     /// Requests a new layout when a child's modifier read during layout
     /// changes.
     tracker: FunctionTracker,
+    bounds: Option<(PendingBounds, JavaObject)>,
 }
 
 impl StackState {
@@ -94,6 +99,22 @@ impl ViewGroupLayout for StackState {
             );
             layout_view(&view, left, top, right, bottom);
         }
+        if let Some((bounds, callback)) = &self.bounds
+            && bounds.record(size.0, size.1)
+            && !with_env(|env| {
+                self.view
+                    .call(
+                        env,
+                        "post",
+                        "(Ljava/lang/Runnable;)Z",
+                        &[JValue::Object(callback.as_obj())],
+                    )
+                    .z()
+                    .expect("boolean return")
+            })
+        {
+            bounds.clear();
+        }
     }
 }
 
@@ -145,6 +166,8 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
 impl widgets::Stack for Stack {
     fn new() -> Self {
         Self {
+            modifier: Modifier::default(),
+            bounds: None,
             surface: None,
             children: Vec::new(),
             alignment: None,
@@ -170,9 +193,25 @@ impl widgets::Stack for Stack {
     }
 }
 
+impl WithModifier for Stack {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.modifier = modifier;
+        self
+    }
+}
+
+impl StackWithBounds for Stack {
+    fn with_bounds_signal(mut self, signal: StoredSignal<Option<ContentBounds>>) -> Self {
+        self.bounds = Some(signal);
+        self
+    }
+}
+
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            modifier,
+            bounds,
             surface,
             children,
             alignment,
@@ -183,11 +222,32 @@ impl Component for Stack {
             let view = view.clone();
             move || request_layout(&view)
         });
+        let bounds = bounds.map(|signal| {
+            let bounds = PendingBounds::new(ctx, signal);
+            let callback = new_callback({
+                let bounds = bounds.clone();
+                move || bounds.publish()
+            });
+            ctx.on_cleanup({
+                let view = view.clone();
+                let callback = callback.clone();
+                move || {
+                    view.call_void(
+                        "removeCallbacks",
+                        "(Ljava/lang/Runnable;)Z",
+                        &[JValue::Object(callback.as_obj())],
+                    );
+                    callback.call_void("release", "()V", &[]);
+                }
+            });
+            (bounds, callback)
+        });
         let state = Rc::new(StackState {
             layout: RefCell::new(StackLayout::new(ctx.scope())),
             view: view.clone(),
             density: display_density(ctx),
             tracker,
+            bounds,
         });
         attach(ctx, &view, state.clone());
 
@@ -198,7 +258,7 @@ impl Component for Stack {
             },
             Into::into,
             |_, _| {},
-            Modifier::default(),
+            modifier,
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);

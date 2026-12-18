@@ -92,6 +92,8 @@ pub mod ui {
     use ui_core::widgets::Platform;
 
     pub type Alert = ui_core::widgets::Alert<DefaultPlatform>;
+    pub type BoxWithBounds = ui_core::widgets::BoxWithBounds<Stack>;
+
     pub type Button = <DefaultPlatform as Platform>::Button;
     pub type Canvas = <DefaultPlatform as Platform>::Canvas;
     pub type ContextMenu = ui_core::widgets::ContextMenu<DefaultPlatform>;

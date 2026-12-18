@@ -9,7 +9,7 @@ import android.widget.SeekBar;
  * makes to a SeekBar (the closure reads the new progress from the view).
  */
 public final class NativeCallback implements View.OnClickListener, SeekBar.OnSeekBarChangeListener,
-        CompoundButton.OnCheckedChangeListener {
+        CompoundButton.OnCheckedChangeListener, Runnable {
     private long handle;
 
     private NativeCallback(long handle) {
@@ -38,6 +38,11 @@ public final class NativeCallback implements View.OnClickListener, SeekBar.OnSee
 
     @Override
     public void onStopTrackingTouch(SeekBar seekBar) {}
+
+    @Override
+    public void run() {
+        invoke();
+    }
 
     void invoke() {
         if (handle != 0) {

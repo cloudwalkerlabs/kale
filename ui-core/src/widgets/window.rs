@@ -13,8 +13,9 @@ pub struct WindowInsets {
 }
 
 /// Logical size (in logical pixels: Apple points, Android dp, GTK pixels, or
-/// WinUI DIPs) of the safe-area-adjusted content viewport offered by the
-/// nearest window, navigation screen, or tab page.
+/// WinUI DIPs). [`CONTENT_BOUNDS`] uses this for a host's safe-area-adjusted
+/// viewport. [`BoxWithBounds`](super::BoxWithBounds) uses it for its local
+/// allocation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ContentBounds {
     pub width: f32,

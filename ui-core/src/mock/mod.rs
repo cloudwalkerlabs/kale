@@ -1,6 +1,7 @@
 //! Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
 //! components in `cargo test` without a display server, simulator, or emulator.
 
+use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
@@ -12,9 +13,10 @@ use crate::widgets::{
     NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer, NavigationPlatform,
     NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
     ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput,
-    Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, SurfaceStyle, TabPlatform, TabView,
-    TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets,
-    WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, row_content, row_factory,
+    Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, StackWithBounds, SurfaceStyle,
+    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
+    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes,
+    row_content, row_factory,
 };
 use reactive_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -86,6 +88,7 @@ pub struct MockNode {
     pub layout_invalidations: usize,
     pub canvas_invalidations: usize,
     pub children: Vec<(ComponentId, MockView)>,
+    box_bounds: Option<PendingBounds>,
     canvas_draw: Option<Rc<dyn Fn(CanvasSize) -> Vec<DrawCommand>>>,
     on_press: Option<Rc<dyn Fn()>>,
     on_toggle: Option<Rc<dyn Fn(bool)>>,
@@ -135,6 +138,7 @@ impl MockNode {
             layout_invalidations: 0,
             canvas_invalidations: 0,
             children: Vec::new(),
+            box_bounds: None,
             canvas_draw: None,
             on_press: None,
             on_toggle: None,
@@ -184,6 +188,16 @@ impl MockView {
     pub fn draw_canvas(&self, size: CanvasSize) -> Vec<DrawCommand> {
         let draw = self.0.borrow().canvas_draw.clone();
         draw.map(|f| f(size)).unwrap_or_default()
+    }
+
+    /// Delivers a simulated local allocation after mock layout.
+    pub fn allocate_box(&self, bounds: ContentBounds) {
+        let pending = self.0.borrow().box_bounds.clone();
+        if let Some(pending) = pending
+            && pending.record(bounds.width, bounds.height)
+        {
+            pending.publish();
+        }
     }
 
     fn insert_child(&self, scope: &ReactiveScope, id: ComponentId, child: MockView) {
@@ -992,6 +1006,7 @@ impl Component for MockScrollView {
 pub struct MockStack {
     children: Vec<BoxedComponent>,
     modifier: Modifier,
+    bounds: Option<StoredSignal<Option<ContentBounds>>>,
 }
 
 impl WithModifier for MockStack {
@@ -1006,6 +1021,7 @@ impl Stack for MockStack {
         Self {
             children: Vec::new(),
             modifier: Modifier::default(),
+            bounds: None,
         }
     }
 
@@ -1023,11 +1039,26 @@ impl Stack for MockStack {
     }
 }
 
+impl StackWithBounds for MockStack {
+    fn with_bounds_signal(mut self, signal: StoredSignal<Option<ContentBounds>>) -> Self {
+        self.bounds = Some(signal);
+        self
+    }
+}
+
 impl Component for MockStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { children, modifier } = *self;
+        let Self {
+            children,
+            modifier,
+            bounds,
+        } = *self;
         let view = NativeView::from_parts(
-            |_| MockView::new(MockKind::Stack),
+            move |ctx| {
+                let view = MockView::new(MockKind::Stack);
+                view.borrow_mut().box_bounds = bounds.map(|signal| PendingBounds::new(ctx, signal));
+                view
+            },
             |v| v,
             |_, _| {},
             modifier,
@@ -2098,6 +2129,45 @@ mod tests {
             }
             .into_signal(),
         )
+    }
+
+    #[test]
+    fn box_switches_on_its_own_bounds_and_keeps_its_content_factory() {
+        use crate::widgets::BoxWithBounds;
+        use reactive_core::Show;
+
+        let builds = Rc::new(Cell::new(0));
+        let reads = Rc::new(RefCell::new(None));
+        let harness = TestHarness::new(|ctx| {
+            let builds = builds.clone();
+            let reads = reads.clone();
+            ctx.child(BoxWithBounds::<MockStack>::new(move |bounds| {
+                builds.set(builds.get() + 1);
+                reads.replace(Some(bounds.clone()));
+                Show::new(
+                    move || bounds.read().is_some_and(|bounds| bounds.width >= 320.0),
+                    || Box::new(MockLabel::new("wide")),
+                    || Box::new(MockLabel::new("compact")),
+                )
+            }));
+        });
+        let bounds = reads.borrow_mut().take().unwrap();
+        assert_eq!(bounds.read(), None);
+        assert_eq!(harness.find_label_text(), ["compact"]);
+
+        harness.set_content_bounds(ContentBounds::new(800.0, 600.0));
+        assert_eq!(harness.find_label_text(), ["compact"]);
+
+        let view = harness.root().borrow().children[0].1.clone();
+        view.allocate_box(ContentBounds::new(350.0, 100.0));
+        harness.tick();
+        assert_eq!(harness.find_label_text(), ["wide"]);
+
+        view.allocate_box(ContentBounds::new(0.0, 100.0));
+        harness.tick();
+        assert_eq!(bounds.read(), Some(ContentBounds::new(0.0, 100.0)));
+        assert_eq!(harness.find_label_text(), ["compact"]);
+        assert_eq!(builds.get(), 1);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 pub(crate) mod accessibility;
 mod alert;
+pub(crate) mod box_with_bounds;
+
 mod button;
 mod canvas;
 mod color;
@@ -67,6 +69,8 @@ mod window;
 
 pub use accessibility::{Accessibility, AccessibilityRole, NativeAccessibility};
 pub use alert::{Alert, AlertAction, AlertActionRole, AlertPlatform};
+pub use box_with_bounds::{BoxWithBounds, StackWithBounds};
+
 pub use button::{Button, ButtonRole};
 pub use canvas::{
     Canvas, CanvasSize, DrawCommand, DrawContext, LineCap, LineJoin, Path, PathSegment, Point,
