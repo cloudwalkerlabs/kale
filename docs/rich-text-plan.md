@@ -37,9 +37,11 @@ Use a small JMAP draft with bold, italic, and underline to test the behavior use
 
 ### JMAP sample composer
 
-Open **Open sample draft** from JMAP Mail’s setup page or sample mailbox. The prototype keeps the draft in memory across view remounts. It uses the existing native plain-text editor for input and a separate `RichText` preview to exercise formatting at a caret, on a selection, and through text replacements. The toolbar reports mixed formatting and restores committed text and styles through Undo and Redo. Marked text remains in the editor until commit.
+Open **Open sample draft** from JMAP Mail’s setup page or sample mailbox. The prototype keeps the draft in memory across view remounts. The toolbar reports mixed formatting and restores committed text, styles, and selection through Undo and Redo. Marked text remains in the editor until commit. UIKit, Android, GTK, and WinUI use the plain-text editor with a separate `RichText` preview.
 
-This gives the native editor prototypes a common fixture and behavior to compare. Inline editing projection, native shortcut and clipboard verification, IME cancellation and selection restoration across backends, and persisted drafts are pending.
+**AppKit prototype implemented.** The draft projects committed runs and typing styles into the native `NSTextView`. The composer routes ⌘B, ⌘I, ⌘U, ⌘Z, and ⇧⌘Z through the same commands as the toolbar, and the view requests plain-text paste. The AppKit smoke test exercised the shortcut handlers, selection preservation during a formatting change, native text replacement, and Undo and Redo.
+
+Follow-up validation covers real IME commit and cancellation over mixed runs, clipboard and text services, accessibility editing, and process-level draft recovery. The prototype projects a committed snapshot after text replay. Attribute deltas with a shared revision log are still part of the editor design below.
 
 ### Model and native synchronization
 
@@ -52,7 +54,7 @@ This gives the native editor prototypes a common fixture and behavior to compare
 
 | Backend | First integration question |
 | --- | --- |
-| AppKit | Enable formatted storage in the prototype; the existing `SpeckTextView` has `setRichText(false)`. Use its edit and selection hooks and apply run changes through `NSTextStorage`. Verify which native commands and services can mutate text or attributes outside those hooks. |
+| AppKit | Inline prototype implemented with `SpeckTextView` and `NSTextStorage`. Verify which native commands and services can mutate text or attributes outside the existing edit and selection hooks. |
 | WinUI | Spike `RichEditBox` and its `ITextDocument` alongside AppKit. The current plain `TextBox` reconciles in `TextChanged`. `RichEditBox.TextChanging` fires before rendering with an already mutated document. Verify synchronous correction, range replacements, native newline and terminal-paragraph representation, formatting-only changes, and whether undo can be routed through the model. [RichEditBox](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.richeditbox?view=windows-app-sdk-1.8), [TextChanging](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.richeditbox.textchanging?view=windows-app-sdk-2.0) |
 | UIKit | Extend the `UITextView` adapter with attributed storage patches. Verify marked text, typing attributes, input-delegate notifications, and stable selection during a formatting-only update. [TextKit storage](https://developer.apple.com/documentation/UIKit/textkit) |
 | Android | Keep the Java-side `Editable` and reuse its synchronous replacement hook. Apply only framework-owned spans in batches. Preserve composing and selection spans, and verify the effects of paste and IME batch edits. |

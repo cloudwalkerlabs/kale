@@ -301,11 +301,16 @@ impl Compose {
 
 pub(crate) fn view(ctx: &mut SetupContext, app: App) {
     let compose = app.compose.clone();
+    #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+    register_formatting_shortcuts(ctx, &compose);
     let insets = ctx.use_context(&CONTENT_INSETS);
     let body = ScrollView::new(ScrollDirection::Vertical, move |_| {
         let editor = compose.editor.clone();
+        #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+        let formatting = compose.draft.clone();
+        #[cfg(not(all(target_os = "macos", not(feature = "gtk"))))]
         let preview = compose.draft.clone();
-        column(12)
+        let body = column(12)
             .modifier(Modifier::new().paddings(move || EdgeInsets {
                 bottom: 20 + insets.as_ref().map(|s| s.read().ime.bottom).unwrap_or(0),
                 ..EdgeInsets::all(16)
@@ -320,12 +325,20 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
             .with_child(|_| Label::new("Subject: Café Atlas proof"))
             .with_child(move |_| toolbar(compose))
             .with_child(move |_| {
-                TextInput::new(editor).font_size(17.).modifier(
+                let input = TextInput::new(editor).font_size(17.);
+                #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+                let input = input.experimental_formatting(formatting.map_value(|draft| {
+                    let typing = draft.caret_style(draft.selection.focus);
+                    (draft.content, typing)
+                }));
+                input.modifier(
                     Modifier::new()
                         .min_height(200_usize)
                         .accessibility(Accessibility::new().label("Message body")),
                 )
-            })
+            });
+        #[cfg(not(all(target_os = "macos", not(feature = "gtk"))))]
+        let body = body
             .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child(|_| title("Formatted preview", 17.))
             .with_child(move |_| {
@@ -333,7 +346,8 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
                     .font_size(17.)
                     .max_lines(None.into_signal())
                     .selectable(true)
-            })
+            });
+        body
     });
     ctx.child(
         Flex::new(
@@ -349,6 +363,43 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
             body.modifier(fill(&layout).min_width(0_usize).max_width(672_usize))
         }),
     );
+}
+
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+fn register_formatting_shortcuts(ctx: &SetupContext, compose: &Compose) {
+    for (key, format) in [
+        ('b', Format::Bold),
+        ('i', Format::Italic),
+        ('u', Format::Underline),
+    ] {
+        let compose = compose.clone();
+        register_shortcut(ctx, KeyShortcut::primary(Key::Char(key)), move || {
+            compose.toggle(format);
+            true
+        });
+    }
+    for (modifiers, from, to) in [
+        (
+            KeyModifiers::PRIMARY,
+            compose.undo.clone(),
+            compose.redo.clone(),
+        ),
+        (
+            KeyModifiers::PRIMARY.with_shift(),
+            compose.redo.clone(),
+            compose.undo.clone(),
+        ),
+    ] {
+        let compose = compose.clone();
+        register_shortcut(
+            ctx,
+            KeyShortcut::new(Key::Char('z'), modifiers),
+            move || {
+                compose.restore(&from, &to);
+                true
+            },
+        );
+    }
 }
 
 fn toolbar(compose: Compose) -> Flex {
