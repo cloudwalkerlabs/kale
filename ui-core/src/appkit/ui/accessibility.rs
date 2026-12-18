@@ -5,7 +5,7 @@ use objc2_app_kit::{
     NSAccessibilityLinkRole, NSAccessibilityStaticTextRole, NSAccessibilityTextFieldRole, NSView,
 };
 use objc2_foundation::NSString;
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 impl NativeAccessibility for Retained<NSView> {

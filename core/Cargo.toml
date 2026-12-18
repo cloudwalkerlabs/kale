@@ -1,7 +1,10 @@
 [package]
-name = "core"
+name = "speck-core"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/cloudwalkerlabs/reactive"
+description = "Fine-grained reactive runtime for Speck UI."
 
 [dependencies]
 futures = "0.3.32"

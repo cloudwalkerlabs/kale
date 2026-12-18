@@ -1,4 +1,4 @@
-//! `io.cloudwalkerlabs.reactive.NativeCallback`: a Java listener that forwards to a Rust
+//! `io.cloudwalkerlabs.speck.NativeCallback`: a Java listener that forwards to a Rust
 //! closure. The closure is freed by `release()`, which the owning component
 //! calls on cleanup.
 
@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 type Callback = Rc<dyn Fn()>;
 
-pub(crate) const CLASS: &str = "io/cloudwalkerlabs/reactive/NativeCallback";
+pub(crate) const CLASS: &str = "io/cloudwalkerlabs/speck/NativeCallback";
 
 /// Creates a `NativeCallback` running `f` on the main thread.
 pub(crate) fn new_callback(f: impl Fn() + 'static) -> JavaObject {

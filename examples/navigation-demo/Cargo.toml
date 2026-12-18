@@ -9,15 +9,15 @@ publish = false
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["reactive/gtk"]
+gtk = ["speck-ui/gtk"]
 
 [dependencies]
-reactive = { path = "../../reactive" }
+speck-ui = { path = "../../speck-ui", version = "0.1.0" }
 tracing-subscriber = "0.3.23"
 
-[package.metadata.reactive]
+[package.metadata.speck]
 name = "Navigation Demo"
 identifier = "io.cloudwalkerlabs.reactive.navigationdemo"
 
-[package.metadata.reactive.android]
+[package.metadata.speck.android]
 min_sdk = 26

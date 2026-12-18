@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::{MainThreadOnly, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use reactive_core::{Signal, SignalExt};
+use speck_core::{Signal, SignalExt};
 
 pub type ProgressIndicator = NativeView<Retained<NSView>, Retained<NSProgressIndicator>>;
 

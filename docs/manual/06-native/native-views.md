@@ -1,9 +1,9 @@
 # Native Escape Hatches
 
-Cross-platform abstractions cover the common 80% of an app. For the remaining 20% — a native map (`MKMapView` / Google Maps), a WebView, a video player, a Metal/Vulkan canvas, or adopting Reactive incrementally inside an existing native app — Reactive provides **two first-class escape hatches**:
+Cross-platform abstractions cover the common 80% of an app. For the remaining 20% — a native map (`MKMapView` / Google Maps), a WebView, a video player, a Metal/Vulkan canvas, or adopting Speck UI incrementally inside an existing native app — Speck UI provides **two first-class escape hatches**:
 
-1. **Native inside Reactive:** Embed any platform-native view inside a Reactive `Flex` or `Stack` via `NativeView` and `reactive::platform::*`.
-2. **Reactive inside Native:** Mount a Reactive subtree inside an existing AppKit, UIKit, or Android view hierarchy via `mount_view`.
+1. **Native inside Speck UI:** Embed any platform-native view inside a Speck UI `Flex` or `Stack` via `NativeView` and `speck_ui::platform::*`.
+2. **Speck UI inside Native:** Mount a Speck UI subtree inside an existing AppKit, UIKit, or Android view hierarchy via `mount_view`.
 
 ---
 
@@ -11,24 +11,24 @@ Cross-platform abstractions cover the common 80% of an app. For the remaining 20
 
 ```mermaid
 flowchart LR
-    subgraph InReactive["1. Native inside Reactive"]
-        RFlex["Reactive Flex"] --> NView["NativeView<Base, MyNativeView>\nregisters with NativeViewRegistry"]
-        NView --> Sig["Reactive Props bound via Prop::bind"]
+    subgraph InReactive["1. Native inside Speck UI"]
+        RFlex["Speck UI Flex"] --> NView["NativeView<Base, MyNativeView>\nregisters with NativeViewRegistry"]
+        NView --> Sig["Speck UI Props bound via Prop::bind"]
     end
 
-    subgraph InNative["2. Reactive inside Native"]
+    subgraph InNative["2. Speck UI inside Native"]
         Host["Existing AppKit / UIKit / Android View"] --> MV["mount_view(parent, setup)\n→ MountedView (disposes on Drop)"]
-        MV --> RTree["Reactive Component Subtree"]
+        MV --> RTree["Speck UI Component Subtree"]
     end
 ```
 
-Because Reactive views are real platform views, native escape hatches live directly in the same view hierarchy and layout pass with no bridge layer. Gate platform-specific code with `#[cfg(target_os = ...)]`, and wrap it behind a small trait or component boundary if you want the surrounding screen to stay unit-testable in `MockPlatform`.
+Because Speck UI views are real platform views, native escape hatches live directly in the same view hierarchy and layout pass with no bridge layer. Gate platform-specific code with `#[cfg(target_os = ...)]`, and wrap it behind a small trait or component boundary if you want the surrounding screen to stay unit-testable in `MockPlatform`.
 
 ---
 
-## 1. Embedding a Native View Inside Reactive (`NativeView`)
+## 1. Embedding a Native View Inside Speck UI (`NativeView`)
 
-Every Reactive container (`Flex`, `Stack`, `Window`) provides a `NativeViewRegistry<BaseView>` in context under `DefaultPlatform::native_view_registry_key()`.
+Every Speck UI container (`Flex`, `Stack`, `Window`) provides a `NativeViewRegistry<BaseView>` in context under `DefaultPlatform::native_view_registry_key()`.
 
 Use `NativeView::from_parts(...)` to wrap any native view so it:
 1. Creates the native view during `setup`.
@@ -43,8 +43,8 @@ Conceptual sketch (macOS AppKit example):
 pub fn custom_nsview(
     tooltip: impl Signal<Value = String> + 'static,
 ) -> impl Component {
-    use reactive::platform::appkit::platform::AppKit;
-    use reactive::widgets::{Modifier, NativeView, Platform};
+    use speck_ui::platform::appkit::platform::AppKit;
+    use speck_ui::widgets::{Modifier, NativeView, Platform};
 
     // Define a native view component using AppKit's registry key
     NativeView::from_parts(
@@ -61,24 +61,24 @@ pub fn custom_nsview(
 Because `NativeView` implements `WithModifier` and `Component`, you can drop `custom_nsview(...)` straight into any `Flex::with_child(...)` or `Stack::child(...)`, apply `.modifier(Modifier::new().sized(300, 200))`, and toggle it with `Show` — just like a built-in widget.
 
 ### Accessing Platform Backends
-`reactive::platform` exposes the active backend module based on your compile target:
-- `reactive::platform::appkit` (macOS, default)
-- `reactive::platform::uikit` (iOS)
-- `reactive::platform::android` (Android)
-- `reactive::platform::gtk` (Linux, or macOS with `gtk` feature)
-- `reactive::platform::winui` (Windows)
+`speck_ui::platform` exposes the active backend module based on your compile target:
+- `speck_ui::platform::appkit` (macOS, default)
+- `speck_ui::platform::uikit` (iOS)
+- `speck_ui::platform::android` (Android)
+- `speck_ui::platform::gtk` (Linux, or macOS with `gtk` feature)
+- `speck_ui::platform::winui` (Windows)
 
 ---
 
-## 2. Embedding Reactive Inside an Existing Native App (`mount_view`)
+## 2. Embedding Speck UI Inside an Existing Native App (`mount_view`)
 
-If you already have a native macOS, iOS, or Android app and want to host a Reactive UI subtree inside one of your existing views, call `mount_view` on the native main thread:
+If you already have a native macOS, iOS, or Android app and want to host a Speck UI subtree inside one of your existing views, call `mount_view` on the native main thread:
 
 | Platform | Function | Parent argument |
 |---|---|---|
-| **macOS (AppKit)** | `reactive::platform::appkit::mount_view(parent, setup)` | `&NSView` |
-| **iOS (UIKit)** | `reactive::platform::uikit::mount_view(parent, setup)` | `&UIView` (e.g., a `UIViewController`'s `.view`) |
-| **Android** | `reactive::platform::android::mount_view(activity, parent, setup)` | `JavaObject` (`Activity`) + `ContentFrame` (around a `FrameLayout`) |
+| **macOS (AppKit)** | `speck_ui::platform::appkit::mount_view(parent, setup)` | `&NSView` |
+| **iOS (UIKit)** | `speck_ui::platform::uikit::mount_view(parent, setup)` | `&UIView` (e.g., a `UIViewController`'s `.view`) |
+| **Android** | `speck_ui::platform::android::mount_view(activity, parent, setup)` | `JavaObject` (`Activity`) + `ContentFrame` (around a `FrameLayout`) |
 
 `mount_view` returns a **`MountedView`** handle:
 - **Keep `MountedView` alive** for as long as the hosted UI should remain on screen. Dropping it disposes the reactive scope and removes the mounted views from the parent cleanly.

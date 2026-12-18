@@ -9,7 +9,7 @@ use objc2_ui_kit::{
     NSObjectUIAccessibility, UIBarButtonItem, UIBarButtonItemStyle, UIImage, UIImageRenderingMode,
     UINavigationController, UINavigationControllerDelegate, UIRectEdge, UIViewController,
 };
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -18,7 +18,7 @@ type DidShow = Box<dyn Fn(usize)>;
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveNavigationDelegate"]
+    #[name = "SpeckNavigationDelegate"]
     #[ivars = DidShow]
     struct NavigationDelegate;
 

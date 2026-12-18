@@ -15,7 +15,7 @@ use objc2_ui_kit::{
     UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection, UIUserInterfaceLayoutDirection,
     UIView,
 };
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
@@ -38,13 +38,13 @@ struct DrawerIvars {
 define_class!(
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveDrawerView"]
+    #[name = "SpeckDrawerView"]
     #[ivars = DrawerIvars]
-    struct ReactiveDrawerView;
+    struct SpeckDrawerView;
 
-    unsafe impl NSObjectProtocol for ReactiveDrawerView {}
+    unsafe impl NSObjectProtocol for SpeckDrawerView {}
 
-    impl ReactiveDrawerView {
+    impl SpeckDrawerView {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe {
@@ -100,7 +100,7 @@ define_class!(
     }
 );
 
-impl ReactiveDrawerView {
+impl SpeckDrawerView {
     fn new(
         content: Retained<UIView>,
         drawer: Retained<UIView>,
@@ -280,13 +280,8 @@ impl DrawerPlatform for super::platform::UIKit {
                     open_for_dismiss.update_if_changes(false);
                 });
 
-                let view = ReactiveDrawerView::new(
-                    content_view,
-                    drawer_view,
-                    drawer_width,
-                    on_dismiss,
-                    mtm,
-                );
+                let view =
+                    SpeckDrawerView::new(content_view, drawer_view, drawer_width, on_dismiss, mtm);
 
                 if let Some(dir) = layout_dir {
                     let view = view.clone();
@@ -310,7 +305,7 @@ impl DrawerPlatform for super::platform::UIKit {
 
                 view
             },
-            |view: Retained<ReactiveDrawerView>| view.into_super(),
+            |view: Retained<SpeckDrawerView>| view.into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

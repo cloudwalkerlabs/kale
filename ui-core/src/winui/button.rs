@@ -7,7 +7,7 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{Button as XamlButton, Control, 
 use naui_winui3::Microsoft::UI::Xaml::{
     Application, Media::Brush, ResourceDictionary, RoutedEventArgs, RoutedEventHandler, Style,
 };
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::RefCell;
 use windows::Foundation::PropertyValue;
 use windows_core::{IInspectable, Interface};

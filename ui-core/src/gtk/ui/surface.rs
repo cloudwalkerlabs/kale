@@ -3,7 +3,7 @@ use crate::widgets::surface::SurfaceSignal;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::*;
-use reactive_core::SetupContext;
+use speck_core::SetupContext;
 
 pub(super) fn bind(ctx: &SetupContext, view: gtk4::Widget, style: SurfaceSignal) {
     let provider = gtk4::CssProvider::new();

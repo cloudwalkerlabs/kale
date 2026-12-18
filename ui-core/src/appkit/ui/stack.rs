@@ -10,9 +10,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSControl, NSView, NSWindowOrderingMode};
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
 use objc2_foundation::{NSObjectProtocol, NSRect, NSSize};
-use reactive_core::{
-    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal,
-};
+use speck_core::{BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
@@ -34,13 +32,13 @@ pub(crate) struct StackViewIvars {
 define_class!(
     #[unsafe(super(NSControl))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveStackView"]
+    #[name = "SpeckStackView"]
     #[ivars = StackViewIvars]
-    pub(crate) struct ReactiveStackView;
+    pub(crate) struct SpeckStackView;
 
-    unsafe impl NSObjectProtocol for ReactiveStackView {}
+    unsafe impl NSObjectProtocol for SpeckStackView {}
 
-    impl ReactiveStackView {
+    impl SpeckStackView {
         #[unsafe(method(layout))]
         fn layout(&self) {
             unsafe {
@@ -85,7 +83,7 @@ fn measure_child(view: &Retained<NSView>, limit: (Option<f32>, Option<f32>)) -> 
     (size.width, size.height)
 }
 
-impl ReactiveStackView {
+impl SpeckStackView {
     fn new(layout: &Rc<RefCell<Layout>>, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(StackViewIvars {
             layout: Rc::downgrade(layout),
@@ -148,7 +146,7 @@ impl ReactiveStackView {
 
 struct ViewRegistry {
     layout: Rc<RefCell<Layout>>,
-    view: Retained<ReactiveStackView>,
+    view: Retained<SpeckStackView>,
 }
 
 impl NativeViewRegistry<Retained<NSView>> for ViewRegistry {
@@ -217,14 +215,14 @@ impl Component for Stack {
 
         let mtm = MainThreadMarker::new().expect("must be on main thread");
         let layout = Rc::new(RefCell::new(Layout::new(ctx.scope())));
-        let view = ReactiveStackView::new(&layout, mtm);
+        let view = SpeckStackView::new(&layout, mtm);
 
         NativeView::from_parts(
             {
                 let view = view.clone();
                 move |_| view
             },
-            |view: Retained<ReactiveStackView>| view.into_super().into_super(),
+            |view: Retained<SpeckStackView>| view.into_super().into_super(),
             |_, _| {},
             Modifier::default(),
             &super::VIEW_REGISTRY_KEY,

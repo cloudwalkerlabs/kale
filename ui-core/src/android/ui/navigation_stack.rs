@@ -10,7 +10,7 @@ use crate::widgets::{
     NavigationPlatform, NavigationStack, bind_routes, layout_nav_bar,
 };
 use jni::objects::{JObject, JValue};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -18,8 +18,8 @@ const MATCH_PARENT: i32 = -1;
 const VIEW_VISIBLE: i32 = 0;
 const VIEW_GONE: i32 = 8;
 const TITLE_TEXT_SIZE_SP: f32 = 18.0;
-const WINDOW_LAYOUT_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveWindowLayout";
-const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/reactive/ReactiveDialogs";
+const WINDOW_LAYOUT_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckWindowLayout";
+const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckDialogs";
 
 fn density(activity: &JavaObject) -> f32 {
     jni::JavaVM::singleton()
@@ -89,7 +89,7 @@ fn show_overflow_menu(anchor: &JavaObject, actions: &[NavBarAction]) {
     }
     let _ = jni::JavaVM::singleton().expect("JavaVM initialised").with_local_frame(16 + actions.len() * 3, |env| {
         let str_class = env.find_class(jni::jni_str!("java/lang/String"))?;
-        let cb_class = env.find_class(jni::jni_str!("io/cloudwalkerlabs/reactive/NativeCallback"))?;
+        let cb_class = env.find_class(jni::jni_str!("io/cloudwalkerlabs/speck/NativeCallback"))?;
         let labels = env.new_object_array(actions.len() as i32, str_class, JObject::null())?;
         let enabled = env.new_boolean_array(actions.len())?;
         let callbacks = env.new_object_array(actions.len() as i32, cb_class, JObject::null())?;
@@ -109,7 +109,7 @@ fn show_overflow_menu(anchor: &JavaObject, actions: &[NavBarAction]) {
         env.call_static_method(
             class,
             jni::jni_str!("showPopupMenu"),
-            jni::jni_sig!("(Landroid/view/View;[Ljava/lang/String;[Z[Lio/cloudwalkerlabs/reactive/NativeCallback;)V"),
+            jni::jni_sig!("(Landroid/view/View;[Ljava/lang/String;[Z[Lio/cloudwalkerlabs/speck/NativeCallback;)V"),
             &[
                 JValue::Object(anchor.as_obj()),
                 JValue::Object(&labels),
@@ -608,7 +608,7 @@ impl NavigationPlatform for super::platform::Android {
                                 let px_per_dp = density(&activity);
 
                                 // Host both the Toolbar and the content page inside an
-                                // inset-aware ReactiveWindowLayout so status-bar and cutout
+                                // inset-aware SpeckWindowLayout so status-bar and cutout
                                 // insets never cover the toolbar when the window is edge-to-edge,
                                 // while the inner page host still reports content bounds below
                                 // the toolbar and any remaining insets (e.g. IME) after rotation.

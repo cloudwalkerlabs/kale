@@ -3,10 +3,10 @@
 //! - Sparkline / bar chart with smooth Bézier curve & dashed baseline
 //! - Vector primitives panel (transforms, rounded rects, ovals, star path, clipping)
 
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 fn card_surface() -> SurfaceStyle {
     SurfaceStyle {
@@ -91,7 +91,7 @@ fn app(ctx: &mut SetupContext) {
                 })
         });
 
-    ctx.child(Window::new("Reactive Canvas Demo", root, 700.0, 560.0));
+    ctx.child(Window::new("Speck UI Canvas Demo", root, 700.0, 560.0));
 }
 
 fn gauge_card(progress: StoredSignal<usize>) -> impl Component {
@@ -171,7 +171,7 @@ fn gauge_card(progress: StoredSignal<usize>) -> impl Component {
 fn chart_card(
     progress: StoredSignal<usize>,
     show_bars: StoredSignal<bool>,
-    flex: reactive::widgets::FlexScope,
+    flex: speck_ui::widgets::FlexScope,
 ) -> impl Component {
     let props = FlexProps {
         direction: FlexDirection::Column,

@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::{ClassType, sel};
 use objc2_app_kit::{NSSlider, NSView};
 use objc2_foundation::MainThreadMarker;
-use reactive_core::Signal;
+use speck_core::Signal;
 
 pub type Slider = NativeView<Retained<NSView>, Retained<NSSlider>>;
 

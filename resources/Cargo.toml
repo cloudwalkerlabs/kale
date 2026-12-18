@@ -1,11 +1,14 @@
 [package]
-name = "resources"
+name = "speck-resources"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/cloudwalkerlabs/reactive"
+description = "Runtime assets and localization for Speck UI."
 
 [features]
-reactive = ["dep:reactive_core"]
+reactive = ["dep:speck_core"]
 
 [dependencies]
 unic-langid = "0.9"
-reactive_core = { path = "../core", package = "core", optional = true }
+speck_core = { path = "../core", version = "0.1.0", package = "speck-core", optional = true }

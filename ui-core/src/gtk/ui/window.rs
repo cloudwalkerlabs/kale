@@ -6,7 +6,7 @@ use crate::widgets::{
 use glib::object::Cast;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use reactive_core::{BoxedComponent, Component, ComponentId, SetupContext};
+use speck_core::{BoxedComponent, Component, ComponentId, SetupContext};
 use std::rc::Rc;
 
 pub type Window = CommonWindow<gtk4::Widget>;
@@ -19,24 +19,24 @@ mod viewport_imp {
     use gtk4::prelude::*;
     use gtk4::subclass::prelude::*;
     use gtk4::{Orientation, Widget, glib};
-    use reactive_core::StoredSignal;
+    use speck_core::StoredSignal;
     use std::cell::{Cell, OnceCell};
 
     #[derive(Default)]
-    pub struct ReactiveViewportHost {
+    pub struct SpeckViewportHost {
         pub content_bounds: OnceCell<StoredSignal<ContentBounds>>,
         pub pending_bounds: Cell<Option<ContentBounds>>,
         pub alive: Cell<bool>,
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for ReactiveViewportHost {
-        const NAME: &'static str = "ReactiveViewportHost";
-        type Type = super::ReactiveViewportHost;
+    impl ObjectSubclass for SpeckViewportHost {
+        const NAME: &'static str = "SpeckViewportHost";
+        type Type = super::SpeckViewportHost;
         type ParentType = Widget;
     }
 
-    impl ObjectImpl for ReactiveViewportHost {
+    impl ObjectImpl for SpeckViewportHost {
         fn dispose(&self) {
             self.alive.set(false);
             self.pending_bounds.set(None);
@@ -46,7 +46,7 @@ mod viewport_imp {
         }
     }
 
-    impl WidgetImpl for ReactiveViewportHost {
+    impl WidgetImpl for SpeckViewportHost {
         fn request_mode(&self) -> gtk4::SizeRequestMode {
             self.obj()
                 .first_child()
@@ -90,12 +90,12 @@ mod viewport_imp {
 }
 
 glib::wrapper! {
-    pub struct ReactiveViewportHost(ObjectSubclass<viewport_imp::ReactiveViewportHost>)
+    pub struct SpeckViewportHost(ObjectSubclass<viewport_imp::SpeckViewportHost>)
         @extends gtk4::Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
 }
 
-impl ReactiveViewportHost {
+impl SpeckViewportHost {
     fn new() -> Self {
         let host: Self = glib::Object::new();
         host.set_hexpand(true);
@@ -129,7 +129,7 @@ impl ReactiveViewportHost {
     }
 }
 
-struct WindowViewRegistry(ReactiveViewportHost);
+struct WindowViewRegistry(SpeckViewportHost);
 
 impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
     fn update_view(&self, _component_id: ComponentId, view: gtk4::Widget, _modifier: Modifier) {
@@ -147,8 +147,8 @@ impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
 /// [`CONTENT_BOUNDS`] reflects the page's allocated size.
 pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
     NativeView::from_parts(
-        |_| ReactiveViewportHost::new(),
-        |host: ReactiveViewportHost| host.upcast(),
+        |_| SpeckViewportHost::new(),
+        |host: SpeckViewportHost| host.upcast(),
         |_, _| {},
         Modifier::default(),
         &super::VIEW_REGISTRY_KEY,
@@ -227,7 +227,7 @@ impl Component for Window {
         .bind(PROP_TITLE, title)
         .setup_in_component(ctx);
 
-        let host = ReactiveViewportHost::new();
+        let host = SpeckViewportHost::new();
         app_window.set_child(Some(&host));
         host.provide_content_bounds(ctx, ContentBounds::sanitized(initial_width, initial_height));
 
@@ -307,7 +307,7 @@ fn shortcut_from_gdk(
 fn maybe_schedule_screenshot(window: &gtk4::ApplicationWindow) {
     use gtk4::prelude::{GskRendererExt, PaintableExt, SnapshotExt, TextureExt, WidgetExt};
 
-    let Ok(path) = std::env::var("REACTIVE_GTK_SCREENSHOT") else {
+    let Ok(path) = std::env::var("SPECK_GTK_SCREENSHOT") else {
         return;
     };
     let window = window.clone();

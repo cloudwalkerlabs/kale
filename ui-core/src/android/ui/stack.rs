@@ -1,4 +1,4 @@
-//! `Stack` as a `ReactiveLayout` running the shared [`StackLayout`]: children
+//! `Stack` as a `SpeckLayout` running the shared [`StackLayout`]: children
 //! overlap in component order, each placed by the stack's alignment.
 //! Sizes are in dp, like Flex, so modifier values mean the same everywhere.
 
@@ -11,9 +11,7 @@ use super::{StackLayoutView, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use jni::objects::JValue;
-use reactive_core::{
-    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal,
-};
+use speck_core::{BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -20,7 +20,7 @@ use objc2_ui_kit::{
     UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment,
     UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
 };
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
 };
 use std::cell::{Cell, OnceCell, RefCell};
@@ -47,7 +47,7 @@ define_class!(
     // implement Drop.
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveRootView"]
+    #[name = "SpeckRootView"]
     #[ivars = RootState]
     struct RootView;
 

@@ -1,6 +1,6 @@
-use reactive::prelude::*;
+use speck_ui::prelude::*;
 
-reactive::app!(app);
+speck_ui::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     ctx.child(Window::new("ui-core flex demo", flex_demo, 560.0, 360.0));

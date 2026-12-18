@@ -1,6 +1,6 @@
 # Modifiers, Styling & Theming
 
-Reactive separates **layout metadata** (`Modifier`), **container surface chrome** (`SurfaceStyle`), and **semantic theming** (`Color`, `COLOR_SCHEME`, `CONTENT_INSETS`).
+Speck UI separates **layout metadata** (`Modifier`), **container surface chrome** (`SurfaceStyle`), and **semantic theming** (`Color`, `COLOR_SCHEME`, `CONTENT_INSETS`).
 
 ---
 
@@ -10,7 +10,7 @@ A `Modifier` is a lightweight map of typed keys to reactive signals attached to 
 
 ### Common Modifiers
 
-Imported automatically via `reactive::prelude::*` (`CommonModifiers`):
+Imported automatically via `speck_ui::prelude::*` (`CommonModifiers`):
 
 ```rust
 Modifier::new()
@@ -44,7 +44,7 @@ let stretched = base.then(Modifier::new().with(scope.flex_grow(), 1.0));
 ```
 
 ### Scope of Modifiers
-Modifiers in Reactive carry layout metadata and native view properties (padding, size, flex item props, accessibility). Visual backgrounds, borders, and rounded corners live on container surfaces (`SurfaceStyle`) so widgets remain thin wrappers around real native views.
+Modifiers in Speck UI carry layout metadata and native view properties (padding, size, flex item props, accessibility). Visual backgrounds, borders, and rounded corners live on container surfaces (`SurfaceStyle`) so widgets remain thin wrappers around real native views.
 
 ---
 
@@ -121,13 +121,13 @@ let badge_color = move || match scheme.as_ref().map(|s| s.read()) {
 
 ---
 
-## Reactive Theme Provider (`Theme` & `ThemeProvider`)
+## Speck UI Theme Provider (`Theme` & `ThemeProvider`)
 
 To share a brand palette, typography scale, spacing scale, and card radius across screens, wrap window content in [`ThemeProvider`](../../../ui-core/src/widgets/theme.rs). `ThemeProvider` is a logical component (it adds no native view) that installs a reactive `Signal<Value = Theme>` into context so descendants can read it via `use_theme(ctx)` (or `ctx.use_context(&THEME)`).
 
 ### 1. Theme Tokens (`Theme`)
 
-`Theme` bundles four token groups, all exported from `reactive::prelude::*`:
+`Theme` bundles four token groups, all exported from `speck_ui::prelude::*`:
 
 | Type | Field | Type & Default | Role |
 | --- | --- | --- | --- |
@@ -220,7 +220,7 @@ All five backends apply theme properties directly to the underlying native view 
 | --- | --- | --- | --- | --- |
 | **AppKit (macOS)** | `NSTextField` color & font | `NSButton::setBezelColor` | `NSTextView` text, caret & placeholder colors (transparent background) | Bezel hover/pressed/disabled/focus (accent shows when window is active); first responder, selection & IME |
 | **UIKit (iOS)** | `UILabel` color & font | `UIButton` tint background & contrasting title colors | `UITextView` text & placeholder colors (clear background) | Highlighted/disabled states; first responder, selection & marked text |
-| **Android (View)** | `TextView` color, size & typeface | `Button` 2-state `ColorStateList` background tint & contrasting text | `ReactiveEditText` 2-state `ColorStateList` text & hint | Ripple on press/focus, dimmed disabled state, selection & `SPAN_COMPOSING` |
+| **Android (View)** | `TextView` color, size & typeface | `Button` 2-state `ColorStateList` background tint & contrasting text | `SpeckEditText` 2-state `ColorStateList` text & hint | Ripple on press/focus, dimmed disabled state, selection & `SPAN_COMPOSING` |
 | **GTK 4** | `gtk4::Label` CSS & Pango attributes | `button.suggested-action` scoped CSS | `gtk4::TextView` & placeholder CSS (transparent background) | `:focus-visible` outline, hover/active/disabled states, buffer & IME preedit |
 | **WinUI 3 (Windows)** | `TextBlock` foreground, size & weight | `AccentButtonStyle` + per-control brush resources | `TextBox` foreground, placeholder & transparent background resources | Fluent focus visual, hover/pressed/disabled states, focus, selection & IME |
 
@@ -295,7 +295,7 @@ fn promo_section(ctx: &mut SetupContext) {
 Keep `Theme` focused on shared cross-platform tokens. For domain-specific roles (such as a status badge color or chart palette), define your own `ContextKey<T>` and install it alongside `ThemeProvider`:
 
 ```rust
-use reactive::core::ContextKey;
+use speck_ui::core::ContextKey;
 
 #[derive(Clone, Copy)]
 struct StatusColors {

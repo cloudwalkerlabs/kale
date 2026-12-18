@@ -11,7 +11,7 @@ use objc2_app_kit::{
     NSTextField, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -37,7 +37,7 @@ struct NavPageIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveAppKitNavPageView"]
+    #[name = "SpeckAppKitNavPageView"]
     #[ivars = NavPageIvars]
     struct NavPageView;
 

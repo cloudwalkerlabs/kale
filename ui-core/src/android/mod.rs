@@ -1,7 +1,7 @@
 //! Android backend built on the classic `android.view.View` system.
 //!
 //! Rust owns real `View` objects through JNI. The only Java support code lives
-//! in `android-lib`: `ReactiveActivity` (lifecycle), `ReactiveLayout`
+//! in `android-lib`: `SpeckActivity` (lifecycle), `SpeckLayout`
 //! (a `ViewGroup` whose measure/layout run in Rust, e.g. Flex) and `NativeCallback`
 //! (listener trampolines).
 
@@ -20,11 +20,11 @@ pub use jni as __jni;
 
 /// Declares the app's entry point. Expands to `JNI_OnLoad`, which registers
 /// the backend's native methods and remembers `setup` for every
-/// `ReactiveActivity` that starts.
+/// `SpeckActivity` that starts.
 ///
 /// ```ignore
 /// fn app(ctx: &mut SetupContext) { /* build components */ }
-/// ui_core::android_main!(app);
+/// speck_ui_core::android_main!(app);
 /// ```
 #[macro_export]
 macro_rules! android_main {

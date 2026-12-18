@@ -8,7 +8,7 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal,
 };
 use std::cell::{Cell, OnceCell, RefCell};
@@ -97,7 +97,7 @@ struct MountState {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveMountedView"]
+    #[name = "SpeckMountedView"]
     #[ivars = MountState]
     struct MountHost;
 
@@ -594,7 +594,7 @@ impl Component for Window {
 
 #[cfg(debug_assertions)]
 fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
-    let Ok(path) = std::env::var("REACTIVE_APPKIT_SCREENSHOT") else {
+    let Ok(path) = std::env::var("SPECK_APPKIT_SCREENSHOT") else {
         return;
     };
     let window = window.clone();
@@ -615,7 +615,7 @@ fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
         }
         crate::appkit::stop_app();
     });
-    let delay_secs = std::env::var("REACTIVE_APPKIT_SCREENSHOT_DELAY_MS")
+    let delay_secs = std::env::var("SPECK_APPKIT_SCREENSHOT_DELAY_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .map(|ms| ms as f64 / 1000.0)

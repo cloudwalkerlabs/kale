@@ -4,7 +4,7 @@ use crate::android::JavaObject;
 use crate::android::callback::new_callback;
 use crate::widgets::{self, ButtonRole, Color, Modifier, NativeView, WithModifier, use_theme};
 use jni::objects::{JObject, JValue};
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 
 pub struct Button {
     view: NativeView<JavaObject, ButtonView>,

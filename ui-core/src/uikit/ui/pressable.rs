@@ -10,7 +10,7 @@ use objc2_ui_kit::{
     UIAccessibilityTraitButton, UIAccessibilityTraitNotEnabled, UIAccessibilityTraitSelected,
     UIAccessibilityTraits, UIButton, UIControlEvents, UIView,
 };
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use taffy::Size;
 
@@ -20,7 +20,7 @@ define_class!(
     #[unsafe(super(UIButton))]
     #[thread_kind = MainThreadOnly]
     #[ivars = OnceCell<Retained<UIView>>]
-    #[name = "ReactivePressable"]
+    #[name = "SpeckPressable"]
     pub struct PressableButton;
 
     impl PressableButton {

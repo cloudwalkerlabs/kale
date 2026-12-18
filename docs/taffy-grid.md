@@ -18,16 +18,16 @@ Expose `Flex` and `Grid` as separate public builders. At setup, each supplies it
 
 1. **Refactor the bridge with Flex as the only layout mode.** Keep the existing `FlexTaffyContainer` constructor and `set_props` entry point available so this change can land without backend edits. Move the root algorithm and its settings behind an internal boundary. Preserve the current Flex style defaults, component ordering, and signal reads during tracked layout. Run the existing Flex tests before adding Grid. [Current Flex props](../ui-core/src/widgets/flex.rs) · [Shared bridge and tracking test](../ui-core/src/widgets/taffy.rs)
 2. **Add Grid styles and algorithm dispatch.** Start with fixed, content-sized, and fractional tracks, row and column gaps, and explicit cell placement and spans. Keep the Rust builder and track types open until there is a concrete form example to drive the API. Use a small test with a fake native measurer to check track sizing, spanning, and relayout when placement changes. [Taffy style fields](https://docs.rs/taffy/0.10.1/taffy/style/struct.Style.html)
-3. **Expose Grid through the existing backend hosts.** Extract or generalize the setup path in each backend so both builders share view creation, registry setup, and reactive invalidation. Update the platform and facade exports as needed. Make sure each backend recognizes its shared host when a Taffy parent measures it through `measure_as_leaf`. Keep whole-view measurement available for callers such as list cells. [Platform widget API](../ui-core/src/widgets/platform.rs) · [App-facing facade](../reactive/src/lib.rs)
+3. **Expose Grid through the existing backend hosts.** Extract or generalize the setup path in each backend so both builders share view creation, registry setup, and reactive invalidation. Update the platform and facade exports as needed. Make sure each backend recognizes its shared host when a Taffy parent measures it through `measure_as_leaf`. Keep whole-view measurement available for callers such as list cells. [Platform widget API](../ui-core/src/widgets/platform.rs) · [App-facing facade](../speck-ui/src/lib.rs)
 
 ## Backend touchpoints
 
 | Backend | Existing host and integration point |
 | --- | --- |
-| AppKit | `ReactiveFlexView` handles sizing and frame placement. Its type is also used to identify nested hosts and walk layout invalidation up the native hierarchy. [AppKit Flex](../ui-core/src/appkit/ui/flex.rs) |
-| UIKit | `ReactiveFlexView` handles native measurement and layout. Reuse the checks that recognize nested hosts and invalidate their ancestors. [UIKit Flex](../ui-core/src/uikit/ui/flex.rs) |
-| Android | `ReactiveLayout` delegates to the Rust layout state. Reuse that state for both modes so `attached_layout` can find the nested host through the existing JNI path. [Android Flex](../ui-core/src/android/ui/flex.rs) · [Layout attachment](../ui-core/src/android/ui/layout.rs) |
-| GTK | `ReactiveFlexView` and its layout manager handle `measure` and `size_allocate`. Reuse the nested host measurement path. [GTK Flex](../ui-core/src/gtk/ui/flex.rs) |
+| AppKit | `SpeckFlexView` handles sizing and frame placement. Its type is also used to identify nested hosts and walk layout invalidation up the native hierarchy. [AppKit Flex](../ui-core/src/appkit/ui/flex.rs) |
+| UIKit | `SpeckFlexView` handles native measurement and layout. Reuse the checks that recognize nested hosts and invalidate their ancestors. [UIKit Flex](../ui-core/src/uikit/ui/flex.rs) |
+| Android | `SpeckLayout` delegates to the Rust layout state. Reuse that state for both modes so `attached_layout` can find the nested host through the existing JNI path. [Android Flex](../ui-core/src/android/ui/flex.rs) · [Layout attachment](../ui-core/src/android/ui/layout.rs) |
+| GTK | `SpeckFlexView` and its layout manager handle `measure` and `size_allocate`. Reuse the nested host measurement path. [GTK Flex](../ui-core/src/gtk/ui/flex.rs) |
 | WinUI | The custom `Panel` delegates to `FlexState`. Reuse the panel and preserve the measure and arrange guard when nesting either mode. [WinUI Flex](../ui-core/src/winui/flex.rs) · [Panel](../ui-core/src/winui/panel.rs) |
 
 ## Validation

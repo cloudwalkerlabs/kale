@@ -7,7 +7,7 @@ use objc2_ui_kit::{
     UIAccessibilityTraitImage, UIAccessibilityTraitLink, UIAccessibilityTraitSearchField,
     UIAccessibilityTraitStaticText, UIAccessibilityTraitSummaryElement, UIView,
 };
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 impl NativeAccessibility for Retained<UIView> {

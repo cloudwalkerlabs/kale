@@ -1,6 +1,6 @@
 use crate::widgets::{Accessibility, AccessibilityRole, NativeAccessibility};
 use gtk4::prelude::*;
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 impl NativeAccessibility for gtk4::Widget {

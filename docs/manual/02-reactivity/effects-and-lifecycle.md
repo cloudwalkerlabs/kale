@@ -57,7 +57,7 @@ When a component is disposed (for example, a [`Show`](./control-flow.md#show) br
 
 ## How the Tick Loop Works
 
-Updating a signal does **not** run subscriber effects synchronously inside `.update()`. Instead, Reactive batches updates into a **tick** scheduled on the platform's main thread (GCD on macOS/iOS, `ALooper` on Android, GLib main loop on GTK, `DispatcherQueue` on WinUI):
+Updating a signal does **not** run subscriber effects synchronously inside `.update()`. Instead, Speck UI batches updates into a **tick** scheduled on the platform's main thread (GCD on macOS/iOS, `ALooper` on Android, GLib main loop on GTK, `DispatcherQueue` on WinUI):
 
 ```mermaid
 sequenceDiagram

@@ -1,6 +1,6 @@
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
 use gtk4::prelude::*;
-use reactive_core::SetupContext;
+use speck_core::SetupContext;
 
 impl TabPlatform for super::platform::Gtk {
     fn mount_tabs(ctx: &mut SetupContext, tabs: TabView<Self>) {

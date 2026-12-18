@@ -5,9 +5,7 @@
 use super::panel::{PanelLayout, create_styled_panel};
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
-use reactive_core::{
-    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal,
-};
+use speck_core::{BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows::Foundation::{Rect, Size as WinSize};

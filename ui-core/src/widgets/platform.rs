@@ -2,7 +2,7 @@ use super::{
     Button, Canvas, Divider, Flex, Image, ImageCodec, Label, List, NativeViewRegistry, Picker,
     Pressable, ProgressIndicator, ScrollView, Slider, Stack, TextInput, Toggle, Window,
 };
-use reactive_core::{ContextKey, SetupContext};
+use speck_core::{ContextKey, SetupContext};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,7 +21,7 @@ pub(crate) use mobile_lifecycle::{HostLifecycle, MobileLifecycle};
 #[cfg(any(test, feature = "android", feature = "uikit"))]
 mod mobile_lifecycle {
     use super::{APP_LIFECYCLE, AppLifecycle, Rc, SetupContext};
-    use reactive_core::StoredSignal;
+    use speck_core::StoredSignal;
     use std::cell::Cell;
 
     pub(crate) struct MobileLifecycle {
@@ -97,7 +97,7 @@ mod mobile_lifecycle {
     #[cfg(test)]
     #[test]
     fn app_lifecycle_follows_the_most_active_host() {
-        use reactive_core::ReactiveScope;
+        use speck_core::ReactiveScope;
 
         let scope = ReactiveScope::new();
         let root = SetupContext::new_root(&scope);

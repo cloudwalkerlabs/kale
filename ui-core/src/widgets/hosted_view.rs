@@ -1,5 +1,5 @@
 use crate::widgets::{Modifier, NativeViewRegistry};
-use reactive_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, WeakReactiveScope};
+use speck_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, WeakReactiveScope};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -108,13 +108,13 @@ impl<V> NativeViewRegistry<V> for RootRegistry<V> {
     feature = "test-utils"
 ))]
 pub(crate) fn page_content<P: super::Platform>(
-    content: reactive_core::BoxedComponent,
-) -> reactive_core::BoxedComponent {
+    content: speck_core::BoxedComponent,
+) -> speck_core::BoxedComponent {
     use super::{
         AlignItems, CommonModifiers, Flex, FlexDirection, FlexProps, FlexUnit, KEY_FLEX_BASIS,
         KEY_FLEX_GROW, KEY_FLEX_SHRINK, SizeSpec,
     };
-    use reactive_core::{IntoSignal, Signal};
+    use speck_core::{IntoSignal, Signal};
 
     struct FillRegistry<V>(Rc<dyn NativeViewRegistry<V>>);
 
@@ -196,13 +196,13 @@ pub(crate) fn page_content<P: super::Platform>(
     feature = "test-utils"
 ))]
 pub(crate) fn sheet_content<P: super::Platform>(
-    content: reactive_core::BoxedComponent,
-) -> reactive_core::BoxedComponent {
+    content: speck_core::BoxedComponent,
+) -> speck_core::BoxedComponent {
     use super::{
         AlignItems, CommonModifiers, Flex, FlexDirection, FlexProps, KEY_FLEX_GROW,
         KEY_FLEX_SHRINK, SizeSpec,
     };
-    use reactive_core::{IntoSignal, Signal};
+    use speck_core::{IntoSignal, Signal};
 
     struct SheetRegistry<V>(Rc<dyn NativeViewRegistry<V>>);
 

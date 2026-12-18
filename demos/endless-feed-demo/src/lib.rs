@@ -9,13 +9,13 @@
 //! - `app!(state = ..., view = ...)` so feed state and scroll position survive
 //!   Android activity recreation and iOS scene reconnection
 
-use reactive::core::ContextKey;
-use reactive::prelude::*;
 use serde::Deserialize;
+use speck_ui::core::ContextKey;
+use speck_ui::prelude::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-reactive::app!(state = setup_state, view = setup_view);
+speck_ui::app!(state = setup_state, view = setup_view);
 
 const PAGE_SIZE: usize = 20;
 const PREFETCH_THRESHOLD: usize = 5;
@@ -166,7 +166,7 @@ fn setup_state(ctx: &mut SetupContext) {
 
     // Async page fetcher driven by `state.request`.
     let page_resource = ctx.create_resource(state.request.clone(), |request| async move {
-        reactive::run_in_background(fetch_page(request.clone()))
+        speck_ui::run_in_background(fetch_page(request.clone()))
             .await
             .unwrap_or_else(|err| PageResult {
                 request,

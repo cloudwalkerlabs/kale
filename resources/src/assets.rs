@@ -10,7 +10,7 @@ use std::borrow::Cow;
 /// the embedded bytes are used directly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VectorAsset {
-    /// Canonical native resource identifier (e.g. `"reactive_icons_settings"`).
+    /// Canonical native resource identifier (e.g. `"speck_icons_settings"`).
     /// Matches Android `[a-z0-9_]` rules and Apple `.imageset` names.
     pub name: &'static str,
     /// Intrinsic logical width parsed from the SVG `viewBox` (or `width`).
@@ -30,7 +30,7 @@ pub struct VectorAsset {
 }
 
 #[cfg(feature = "reactive")]
-impl reactive_core::Signal for VectorAsset {
+impl speck_core::Signal for VectorAsset {
     type Value = VectorAsset;
 
     fn read(&self) -> Self::Value {

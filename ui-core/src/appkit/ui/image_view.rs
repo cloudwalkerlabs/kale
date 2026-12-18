@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use reactive_core::{Signal, SignalExt};
+use speck_core::{Signal, SignalExt};
 use std::cell::Cell;
 
 pub type ImageView = NativeView<Retained<NSView>, Retained<NSImageView>>;
@@ -19,7 +19,7 @@ define_class!(
     #[unsafe(super(NSImageView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = AspectImageViewIvars]
-    #[name = "ReactiveAspectImageView"]
+    #[name = "SpeckAspectImageView"]
     struct AspectImageView;
 
     impl AspectImageView {

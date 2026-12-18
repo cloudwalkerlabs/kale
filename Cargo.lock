@@ -168,19 +168,19 @@ dependencies = [
 name = "canvas-demo"
 version = "0.1.0"
 dependencies = [
- "reactive",
+ "speck-ui",
  "tracing-subscriber",
 ]
 
 [[package]]
-name = "cargo-reactive"
+name = "cargo-speck"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "resources-build",
  "serde",
  "serde_json",
+ "speck-resources-build",
 ]
 
 [[package]]
@@ -269,15 +269,6 @@ checksum = "ba5a308b75df32fe02788e748662718f03fde005016435c444eea572398219fd"
 dependencies = [
  "bytes",
  "memchr",
-]
-
-[[package]]
-name = "core"
-version = "0.1.0"
-dependencies = [
- "futures",
- "slotmap",
- "smallvec",
 ]
 
 [[package]]
@@ -387,7 +378,7 @@ name = "flex-demo"
 version = "0.1.0"
 dependencies = [
  "dotenvy",
- "reactive",
+ "speck-ui",
  "tracing-subscriber",
 ]
 
@@ -952,7 +943,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "list-demo"
 version = "0.1.0"
 dependencies = [
- "reactive",
+ "speck-ui",
  "tracing-subscriber",
 ]
 
@@ -1033,7 +1024,7 @@ dependencies = [
 name = "navigation-demo"
 version = "0.1.0"
 dependencies = [
- "reactive",
+ "speck-ui",
  "tracing-subscriber",
 ]
 
@@ -1398,19 +1389,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "reactive"
-version = "0.1.0"
-dependencies = [
- "core",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-oslog",
- "tracing-subscriber",
- "ui-core",
-]
-
-[[package]]
 name = "read-fonts"
 version = "0.39.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1418,22 +1396,6 @@ checksum = "c4ed38b89c2c77ff968c524145ad65fb010f38af5c7a224b53b81d47ac2daa81"
 dependencies = [
  "bytemuck",
  "font-types",
-]
-
-[[package]]
-name = "resources"
-version = "0.1.0"
-dependencies = [
- "core",
- "unic-langid",
-]
-
-[[package]]
-name = "resources-build"
-version = "0.1.0"
-dependencies = [
- "imagesize",
- "svg2pdf",
 ]
 
 [[package]]
@@ -1667,6 +1629,77 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
+name = "speck-core"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "slotmap",
+ "smallvec",
+]
+
+[[package]]
+name = "speck-resources"
+version = "0.1.0"
+dependencies = [
+ "speck-core",
+ "unic-langid",
+]
+
+[[package]]
+name = "speck-resources-build"
+version = "0.1.0"
+dependencies = [
+ "imagesize",
+ "svg2pdf",
+]
+
+[[package]]
+name = "speck-ui"
+version = "0.1.0"
+dependencies = [
+ "speck-core",
+ "speck-ui-core",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-oslog",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "speck-ui-core"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "futures",
+ "glib",
+ "gtk4",
+ "jni",
+ "libc",
+ "naui-winui3",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-image-io",
+ "objc2-ui-kit",
+ "paste",
+ "pkg-config",
+ "smallvec",
+ "speck-core",
+ "speck-resources",
+ "taffy",
+ "thiserror",
+ "tracing",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+]
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1780,7 +1813,7 @@ checksum = "df7f62577c25e07834649fc3b39fafdc597c0a3527dc1c60129201ccfcbaa50c"
 name = "text-demo"
 version = "0.1.0"
 dependencies = [
- "reactive",
+ "speck-ui",
  "tracing-subscriber",
 ]
 
@@ -2009,39 +2042,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ui-core"
-version = "0.1.0"
-dependencies = [
- "block2",
- "core",
- "futures",
- "glib",
- "gtk4",
- "jni",
- "libc",
- "naui-winui3",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-image-io",
- "objc2-ui-kit",
- "paste",
- "pkg-config",
- "resources",
- "smallvec",
- "taffy",
- "thiserror",
- "tracing",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-future",
- "windows-numerics",
-]
-
-[[package]]
 name = "unic-langid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2172,9 +2172,9 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 name = "widgets-demo"
 version = "0.1.0"
 dependencies = [
- "reactive",
- "resources",
- "resources-build",
+ "speck-resources",
+ "speck-resources-build",
+ "speck-ui",
  "tracing-subscriber",
 ]
 

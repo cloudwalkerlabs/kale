@@ -1,12 +1,12 @@
 # Glossary & Framework Comparison
 
-Coming from SolidJS, React, SwiftUI, or Jetpack Compose? This table maps familiar concepts to their Reactive equivalents.
+Coming from SolidJS, React, SwiftUI, or Jetpack Compose? This table maps familiar concepts to their Speck UI equivalents.
 
 ---
 
 ## Concept Mapping
 
-| Concept | Reactive (Rust) | SolidJS | React | SwiftUI | Jetpack Compose |
+| Concept | Speck UI (Rust) | SolidJS | React | SwiftUI | Jetpack Compose |
 |---|---|---|---|---|---|
 | **Mutable state** | `ctx.create_signal(v)` → `StoredSignal<T>` | `createSignal(v)` | `useState(v)` | `@State` | `remember { mutableStateOf(v) }` |
 | **Read-only handle** | `ReadStoredSignal<T>` (`.read_only()`) | Getter `count()` | value | `let` / read-only binding | `State<T>` |
@@ -25,7 +25,7 @@ Coming from SolidJS, React, SwiftUI, or Jetpack Compose? This table maps familia
 
 ---
 
-## Core Reactive Terms
+## Core Speck UI Terms
 
 - **Component (`Component` trait)** — Anything that sets up state and child components inside a `SetupContext`. Runs **once** when mounted.
 - **`ComponentScope`** — The ownership node in the component tree that holds a component's signals, effects, contexts, cleanup hooks, and child list. Disposing a `ComponentScope` tears down everything beneath it.
