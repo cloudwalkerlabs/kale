@@ -1,5 +1,5 @@
 use crate::widgets::{Modifier, ModifierKey, WithModifier};
-use reactive_core::{BoxedComponent, Component, Signal};
+use speck_core::{BoxedComponent, Component, Signal};
 use std::marker::PhantomData;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]

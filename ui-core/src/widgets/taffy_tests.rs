@@ -6,7 +6,7 @@ use crate::widgets::{
     AlignItems, CommonModifiers, EdgeInsets, FlexDirection, FlexProps, FlexUnit, FlexWrap,
     JustifyContent, KEY_FLEX_BASIS, KEY_FLEX_GROW, KEY_FLEX_SHRINK, Modifier,
 };
-use reactive_core::{ReactiveScope, SetupContext};
+use speck_core::{ReactiveScope, SetupContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, LayoutOutput, RequestedAxis, RunMode, Size};
@@ -897,7 +897,7 @@ fn max_width_centers_form_at_narrow_exact_and_wide_viewports() {
 #[test]
 fn min_and_max_size_modifiers_merge_axes_independently() {
     use crate::widgets::SizeSpec;
-    use reactive_core::Signal;
+    use speck_core::Signal;
 
     let m = Modifier::new()
         .min_width(10usize)

@@ -8,7 +8,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_ui_kit::{UIColor, UIGraphicsGetCurrentContext, UIView, UIViewContentMode};
-use reactive_core::{Component, FunctionTracker, SetupContext};
+use speck_core::{Component, FunctionTracker, SetupContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -22,13 +22,13 @@ struct CanvasViewIvars {
 define_class!(
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveCanvasView"]
+    #[name = "SpeckCanvasView"]
     #[ivars = CanvasViewIvars]
-    struct ReactiveCanvasView;
+    struct SpeckCanvasView;
 
-    unsafe impl NSObjectProtocol for ReactiveCanvasView {}
+    unsafe impl NSObjectProtocol for SpeckCanvasView {}
 
-    impl ReactiveCanvasView {
+    impl SpeckCanvasView {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _rect: CGRect) {
             let Some(cg_ctx) = UIGraphicsGetCurrentContext() else {
@@ -48,7 +48,7 @@ define_class!(
     }
 );
 
-impl ReactiveCanvasView {
+impl SpeckCanvasView {
     fn new(draw: DrawFn, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(CanvasViewIvars {
             draw,
@@ -62,7 +62,7 @@ impl ReactiveCanvasView {
     }
 }
 
-pub struct Canvas(NativeView<Retained<UIView>, Retained<ReactiveCanvasView>>);
+pub struct Canvas(NativeView<Retained<UIView>, Retained<SpeckCanvasView>>);
 
 impl WithModifier for Canvas {
     fn modifier(self, modifier: Modifier) -> Self {
@@ -83,7 +83,7 @@ impl widgets::Canvas for Canvas {
             NativeView::from_parts(
                 move |_| {
                     let mtm = MainThreadMarker::new().expect("must be on main thread");
-                    ReactiveCanvasView::new(draw.clone(), mtm)
+                    SpeckCanvasView::new(draw.clone(), mtm)
                 },
                 |view| view.into_super(),
                 |_, _| {},

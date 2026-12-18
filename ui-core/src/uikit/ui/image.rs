@@ -7,13 +7,13 @@ use objc2_foundation::{NSData, NSString};
 use objc2_ui_kit::{
     NSObjectUIAccessibility, UIImage, UIImageRenderingMode, UIImageView, UIView, UIViewContentMode,
 };
-use reactive_core::{Signal, SignalExt};
+use speck_core::{Signal, SignalExt};
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 
 pub type Image = NativeView<Retained<UIView>, Retained<UIImageView>>;
 
-struct ReactiveImageViewIvars {
+struct SpeckImageViewIvars {
     original_image: RefCell<Option<Retained<UIImage>>>,
     tinted: Cell<bool>,
 }
@@ -21,33 +21,33 @@ struct ReactiveImageViewIvars {
 define_class!(
     #[unsafe(super(UIImageView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = ReactiveImageViewIvars]
-    #[name = "ReactiveUIImageView"]
-    struct ReactiveImageView;
+    #[ivars = SpeckImageViewIvars]
+    #[name = "SpeckUIImageView"]
+    struct SpeckImageView;
 );
 
 fn new_image_view() -> Retained<UIImageView> {
     let mtm = MainThreadMarker::new().expect("must be on main thread");
-    let view = ReactiveImageView::alloc(mtm).set_ivars(ReactiveImageViewIvars {
+    let view = SpeckImageView::alloc(mtm).set_ivars(SpeckImageViewIvars {
         original_image: RefCell::new(None),
         tinted: Cell::new(false),
     });
-    let view: Retained<ReactiveImageView> = unsafe { msg_send![super(view), init] };
+    let view: Retained<SpeckImageView> = unsafe { msg_send![super(view), init] };
     view.setContentMode(UIViewContentMode::ScaleAspectFit);
     view.into_super()
 }
 
 fn sync_rendering_mode(view: &UIImageView) {
-    let Some(reactive) = view.downcast_ref::<ReactiveImageView>() else {
+    let Some(image_view) = view.downcast_ref::<SpeckImageView>() else {
         return;
     };
-    let tinted = reactive.ivars().tinted.get();
+    let tinted = image_view.ivars().tinted.get();
     let mode = if tinted {
         UIImageRenderingMode::AlwaysTemplate
     } else {
         UIImageRenderingMode::AlwaysOriginal
     };
-    let rendered = reactive
+    let rendered = image_view
         .ivars()
         .original_image
         .borrow()
@@ -57,8 +57,8 @@ fn sync_rendering_mode(view: &UIImageView) {
 }
 
 fn set_original_image(view: &UIImageView, image: Option<Retained<UIImage>>) {
-    if let Some(reactive) = view.downcast_ref::<ReactiveImageView>() {
-        *reactive.ivars().original_image.borrow_mut() = image;
+    if let Some(image_view) = view.downcast_ref::<SpeckImageView>() {
+        *image_view.ivars().original_image.borrow_mut() = image;
         sync_rendering_mode(view);
     } else {
         view.setImage(image.as_deref());
@@ -103,8 +103,8 @@ static PROP_FIT: Prop<Image, Retained<UIImageView>, ContentFit> = Prop::new(|vie
 
 static PROP_TINT: Prop<Image, Retained<UIImageView>, Option<Color>> = Prop::new(|view, color| {
     let tinted = color.is_some();
-    if let Some(reactive) = view.downcast_ref::<ReactiveImageView>() {
-        reactive.ivars().tinted.set(tinted);
+    if let Some(image_view) = view.downcast_ref::<SpeckImageView>() {
+        image_view.ivars().tinted.set(tinted);
     }
     let ui_color = color.map(super::label::native_color);
     unsafe { view.setTintColor(ui_color.as_deref()) };

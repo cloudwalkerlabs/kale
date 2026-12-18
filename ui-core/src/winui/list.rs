@@ -18,9 +18,7 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{
 use naui_winui3::Microsoft::UI::Xaml::Input::{KeyEventHandler, KeyRoutedEventArgs};
 use naui_winui3::Microsoft::UI::Xaml::Media::VisualTreeHelper;
 use naui_winui3::Microsoft::UI::Xaml::{DependencyObject, FocusState, FrameworkElement};
-use reactive_core::{
-    Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal,
-};
+use speck_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ops::Range;

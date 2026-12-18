@@ -4,7 +4,7 @@ use crate::widgets::{self, NativeView};
 use objc2::rc::Retained;
 use objc2::{ClassType, MainThreadMarker, sel};
 use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSSwitch, NSView};
-use reactive_core::Signal;
+use speck_core::Signal;
 
 pub type Toggle = NativeView<Retained<NSView>, Retained<NSSwitch>>;
 

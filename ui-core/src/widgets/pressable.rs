@@ -1,6 +1,6 @@
 use super::{Modifier, NativeView, WithModifier};
 use crate::Prop;
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 

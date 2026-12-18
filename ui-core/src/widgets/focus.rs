@@ -1,4 +1,4 @@
-use reactive_core::{ReadStoredSignal, SetupContext, Signal, StoredSignal};
+use speck_core::{ReadStoredSignal, SetupContext, Signal, StoredSignal};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -93,7 +93,7 @@ impl FocusHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reactive_core::ReactiveScope;
+    use speck_core::ReactiveScope;
     use std::task::{Context, Waker};
 
     #[test]

@@ -4,7 +4,7 @@ use crate::widgets::accessibility::NativeAccessibility;
 use crate::widgets::common_modifiers::CommonModifiers;
 use crate::widgets::modifier::Modifier;
 use crate::widgets::theme::{Theme, use_theme};
-use reactive_core::{Component, ComponentId, ContextKey, ReactiveScope, SetupContext, Signal};
+use speck_core::{Component, ComponentId, ContextKey, ReactiveScope, SetupContext, Signal};
 use std::rc::Rc;
 
 pub struct NativeView<BN: 'static, N: 'static> {

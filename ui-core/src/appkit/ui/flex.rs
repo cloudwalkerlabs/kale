@@ -7,7 +7,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSControl, NSTextField, NSView, NSWindowOrderingMode};
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
 use objc2_foundation::{NSObjectNSScriptClassDescription, NSObjectProtocol, NSRect, NSSize};
-use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, LayoutOutput, RequestedAxis, RunMode, Size};
@@ -72,13 +72,13 @@ struct FlexViewIvars {
 define_class!(
     #[unsafe(super(NSControl))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ReactiveFlexView"]
+    #[name = "SpeckFlexView"]
     #[ivars = FlexViewIvars]
-    struct ReactiveFlexView;
+    struct SpeckFlexView;
 
-    unsafe impl NSObjectProtocol for ReactiveFlexView {}
+    unsafe impl NSObjectProtocol for SpeckFlexView {}
 
-    impl ReactiveFlexView {
+    impl SpeckFlexView {
         #[unsafe(method(layout))]
         fn layout(&self) {
             unsafe {
@@ -113,7 +113,7 @@ define_class!(
     }
 );
 
-impl ReactiveFlexView {
+impl SpeckFlexView {
     fn new(tree: Rc<RefCell<ViewTree>>) -> Retained<Self> {
         let this = Self::alloc(MainThreadMarker::new().unwrap()).set_ivars(FlexViewIvars {
             tree,
@@ -273,12 +273,12 @@ pub(crate) fn invalidate_layout(view: &NSView) {
     // reference, so it stays valid while we walk up.
     let mut current = unsafe { view.superview() };
     while let Some(parent) = current {
-        if let Some(stack) = parent.downcast_ref::<super::stack::ReactiveStackView>() {
+        if let Some(stack) = parent.downcast_ref::<super::stack::SpeckStackView>() {
             stack.mark_layout_dirty();
             current = unsafe { parent.superview() };
             continue;
         }
-        match parent.downcast_ref::<ReactiveFlexView>() {
+        match parent.downcast_ref::<SpeckFlexView>() {
             Some(flex) => flex.mark_layout_dirty(),
             None => {
                 parent.invalidateIntrinsicContentSize();
@@ -292,7 +292,7 @@ pub(crate) fn invalidate_layout(view: &NSView) {
                 }
                 if let Some(scroll) = parent.enclosingScrollView()
                     && let Some(scroll) =
-                        scroll.downcast_ref::<super::scroll_view::ReactiveScrollView>()
+                        scroll.downcast_ref::<super::scroll_view::SpeckScrollView>()
                 {
                     scroll.setNeedsLayout(true);
                 }
@@ -327,7 +327,7 @@ fn measure_native_view(
 ) -> Size<f32> {
     // A nested Flex applies its own padding, which taffy also adds around a
     // leaf: measure it inside its padding.
-    if let Some(v) = v.downcast_ref::<ReactiveFlexView>() {
+    if let Some(v) = v.downcast_ref::<SpeckFlexView>() {
         return v.measure_as_leaf(known_dimensions, available_space);
     }
 
@@ -367,7 +367,7 @@ pub(crate) fn measure_view(
     known_dimensions: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
 ) -> Size<f32> {
-    match view.downcast_ref::<ReactiveFlexView>() {
+    match view.downcast_ref::<SpeckFlexView>() {
         Some(flex) => flex.measure(known_dimensions, available_space).size,
         None => measure_native_view(view, known_dimensions, available_space),
     }
@@ -442,7 +442,7 @@ impl Component for Flex {
                 {
                     let modifier = modifier.clone();
                     move |_| {
-                        let view = ReactiveFlexView::new(tree.clone());
+                        let view = SpeckFlexView::new(tree.clone());
                         tree.borrow_mut().set_root(
                             view.clone().into_super().into_super(),
                             modifier,
@@ -452,7 +452,7 @@ impl Component for Flex {
                         view
                     }
                 },
-                |view: Retained<ReactiveFlexView>| view.into_super().into_super(),
+                |view: Retained<SpeckFlexView>| view.into_super().into_super(),
                 |_, _| {},
                 modifier,
                 &super::VIEW_REGISTRY_KEY,

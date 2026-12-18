@@ -15,7 +15,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
     FrameworkElement, GridLength, GridUnitType, HorizontalAlignment, RoutedEventHandler,
     TextTrimming, Thickness, VerticalAlignment, Visibility,
 };
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;

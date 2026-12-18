@@ -4,7 +4,7 @@ use crate::widgets::{self, NativeView};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, sel};
 use objc2_ui_kit::{UIControlEvents, UISlider, UIView};
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::ops::Range;
 
 pub type Slider = NativeView<Retained<UIView>, Retained<UISlider>>;

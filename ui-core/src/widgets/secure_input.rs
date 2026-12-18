@@ -1,5 +1,5 @@
 use super::{TextEditor, WithModifier};
-use reactive_core::{Component, Signal};
+use speck_core::{Component, Signal};
 
 /// A single-line native password field. The editor owns its text and edit
 /// filter. The native secure control manages the caret and selection.
@@ -78,7 +78,7 @@ impl SecureModel {
 #[test]
 fn secure_native_events_preserve_pending_app_edits_and_reject_filtered_input() {
     use crate::widgets::EditDecision;
-    use reactive_core::{ReactiveScope, SetupContext};
+    use speck_core::{ReactiveScope, SetupContext};
 
     let scope = ReactiveScope::new();
     let ctx = SetupContext::new_root(&scope);

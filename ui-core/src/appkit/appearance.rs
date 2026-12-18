@@ -7,7 +7,7 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
 };
-use reactive_core::{ContextKey, SetupContext, Signal, StoredSignal};
+use speck_core::{ContextKey, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 
 pub(super) static APPEARANCE: ContextKey<Retained<NSAppearance>> = ContextKey::new();
@@ -44,7 +44,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Box<dyn Fn()>]
-    #[name = "ReactiveAppearanceObserver"]
+    #[name = "SpeckAppearanceObserver"]
     struct AppearanceObserver;
 
     unsafe impl NSObjectProtocol for AppearanceObserver {}

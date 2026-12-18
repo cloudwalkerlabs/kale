@@ -4,7 +4,7 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{ScrollBarVisibility, ScrollMode
 use naui_winui3::Microsoft::UI::Xaml::{
     FrameworkElement, HorizontalAlignment, SizeChangedEventHandler, VerticalAlignment,
 };
-use reactive_core::{Component, SetupContext};
+use speck_core::{Component, SetupContext};
 use windows_core::Interface;
 
 pub type ScrollView = NativeView<super::NativeViewHandle, ScrollViewer>;

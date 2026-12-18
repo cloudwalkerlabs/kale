@@ -2,7 +2,7 @@ use crate::widgets::{
     AlignItems, Flex, FlexDirection, FlexProps, HostedView, ListState, NativeViewRegistry,
     WithModifier,
 };
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, ContextKey, IntoSignal, ReactiveScope,
     ReadStoredSignal, SetupContext, Signal, StoredSignal,
 };

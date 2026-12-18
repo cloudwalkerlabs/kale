@@ -9,7 +9,7 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{
 use naui_winui3::Microsoft::UI::Xaml::{
     FrameworkElement, HorizontalAlignment, RoutedEventHandler, TextWrapping, UIElement, XamlRoot,
 };
-use reactive_core::{SetupContext, Signal, StoredSignal};
+use speck_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -309,7 +309,7 @@ impl Drop for WinUISheetHandle {
 
 /// Hosts a sheet's root view inside a WinUI `ContentDialog`.
 ///
-/// Mirrors Android's `ReactiveSheetContainer`: if the sheet contains a
+/// Mirrors Android's `SpeckSheetContainer`: if the sheet contains a
 /// flex-growing `ScrollViewer` (`flex_basis: 0`) that collapsed to 0 height
 /// under `ContentDialog`'s auto-height measure pass, measures the scroll
 /// content's natural height, clamps to the available dialog height, and

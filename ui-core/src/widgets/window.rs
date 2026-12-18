@@ -1,5 +1,5 @@
 use super::EdgeInsets;
-use reactive_core::{BoxedComponent, Component, ContextKey, Signal};
+use speck_core::{BoxedComponent, Component, ContextKey, Signal};
 use std::marker::PhantomData;
 use std::rc::Rc;
 

@@ -3,7 +3,7 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::Primitives::{
     RangeBase, RangeBaseValueChangedEventArgs, RangeBaseValueChangedEventHandler,
 };
 use naui_winui3::Microsoft::UI::Xaml::Controls::Slider as XamlSlider;
-use reactive_core::Signal;
+use speck_core::Signal;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;

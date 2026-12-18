@@ -1,10 +1,10 @@
 # Signals
 
-A **signal** is the smallest unit of reactive state in Reactive. It holds a value, tracks who reads it, and notifies only those subscribers when the value changes.
+A **signal** is the smallest unit of reactive state in Speck UI. It holds a value, tracks who reads it, and notifies only those subscribers when the value changes.
 
 ## How `Signal` Works
 
-In Reactive, every reactive value implements the `Signal` trait:
+In Speck UI, every reactive value implements the `Signal` trait:
 
 ```rust
 pub trait Signal: Any {

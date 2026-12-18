@@ -3,8 +3,8 @@ resolver = "2"
 members = [
     "core",
     "ui-core",
-    "reactive",
-    "cargo-reactive",
+    "speck-ui",
+    "cargo-speck",
     "resources",
     "resources-build",
     "examples/flex-demo",

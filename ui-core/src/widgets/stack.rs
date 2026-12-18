@@ -1,5 +1,5 @@
 use crate::widgets::{CommonModifiers, Modifier, SizeSpec};
-use reactive_core::{Component, ComponentId, ReactiveScope, Signal};
+use speck_core::{Component, ComponentId, ReactiveScope, Signal};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Alignment {
@@ -208,7 +208,7 @@ impl<V: Clone + PartialEq> StackLayout<V> {
 mod tests {
     use super::*;
     use crate::widgets::CommonModifiers;
-    use reactive_core::SetupContext;
+    use speck_core::SetupContext;
 
     #[test]
     fn alignment_offsets() {

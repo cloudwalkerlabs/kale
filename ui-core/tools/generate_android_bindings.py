@@ -14,7 +14,7 @@ ROOT = "crate::android::bindings"
 OUTPUT = Path(__file__).resolve().parents[1] / "src/android/bindings.rs"
 VIEW = "android.view.View"
 ADAPTER = "androidx.recyclerview.widget.RecyclerView$Adapter"
-REACTIVE_ADAPTER = "io.cloudwalkerlabs.reactive.ReactiveListAdapter"
+SPECK_ADAPTER = "io.cloudwalkerlabs.speck.SpeckListAdapter"
 
 
 def class_bytes(archive, java_class):
@@ -87,7 +87,7 @@ def main():
                 "notifyItemRangeRemoved(II)V", "notifyItemRangeInserted(II)V",
                 "notifyItemMoved(II)V",
             }),
-            generate(directory, args.android_lib_aar, REACTIVE_ADAPTER, "ReactiveListAdapter", {
+            generate(directory, args.android_lib_aar, SPECK_ADAPTER, "SpeckListAdapter", {
                 "itemCount:I", "notifyContentChanged(II)V",
             }, [f"{ROOT}::androidx::recyclerview::widget::RecyclerViewAdapter=>{ADAPTER}"]),
         ]

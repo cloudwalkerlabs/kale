@@ -5,7 +5,7 @@ use crate::widgets::{
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, SizeRequestMode, Widget, glib, graphene, gsk};
-use reactive_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};
@@ -17,14 +17,14 @@ mod layout_imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct ReactiveFlexLayout {
+    pub struct SpeckFlexLayout {
         pub tree: RefCell<Option<Rc<RefCell<ViewTree>>>>,
         /// Queues a resize when a signal read while laying out (a child's
         /// modifier, say) changes.
         pub tracker: RefCell<Option<FunctionTracker>>,
     }
 
-    impl ReactiveFlexLayout {
+    impl SpeckFlexLayout {
         pub fn run_tracking<T>(&self, f: impl FnOnce() -> T) -> T {
             match self.tracker.borrow().as_ref() {
                 Some(tracker) => tracker.run_tracking(f),
@@ -34,15 +34,15 @@ mod layout_imp {
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for ReactiveFlexLayout {
-        const NAME: &'static str = "ReactiveFlexLayout";
-        type Type = super::ReactiveFlexLayout;
+    impl ObjectSubclass for SpeckFlexLayout {
+        const NAME: &'static str = "SpeckFlexLayout";
+        type Type = super::SpeckFlexLayout;
         type ParentType = gtk4::LayoutManager;
     }
 
-    impl ObjectImpl for ReactiveFlexLayout {}
+    impl ObjectImpl for SpeckFlexLayout {}
 
-    impl LayoutManagerImpl for ReactiveFlexLayout {
+    impl LayoutManagerImpl for SpeckFlexLayout {
         fn allocate(&self, _widget: &Widget, width: i32, height: i32, _baseline: i32) {
             let Some(tree) = self.tree.borrow().clone() else {
                 return;
@@ -108,13 +108,13 @@ mod layout_imp {
 }
 
 glib::wrapper! {
-    pub struct ReactiveFlexLayout(ObjectSubclass<layout_imp::ReactiveFlexLayout>)
+    pub struct SpeckFlexLayout(ObjectSubclass<layout_imp::SpeckFlexLayout>)
         @extends gtk4::LayoutManager;
 }
 
-impl ReactiveFlexLayout {
+impl SpeckFlexLayout {
     fn new(
-        scope: reactive_core::ReactiveScope,
+        scope: speck_core::ReactiveScope,
         props: FlexProps,
         modifier: Modifier,
         component_id: ComponentId,
@@ -200,16 +200,16 @@ mod view_imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct ReactiveFlexView;
+    pub struct SpeckFlexView;
 
     #[glib::object_subclass]
-    impl ObjectSubclass for ReactiveFlexView {
-        const NAME: &'static str = "ReactiveFlexView";
-        type Type = super::ReactiveFlexView;
+    impl ObjectSubclass for SpeckFlexView {
+        const NAME: &'static str = "SpeckFlexView";
+        type Type = super::SpeckFlexView;
         type ParentType = Widget;
     }
 
-    impl ObjectImpl for ReactiveFlexView {
+    impl ObjectImpl for SpeckFlexView {
         fn dispose(&self) {
             while let Some(child) = self.obj().first_child() {
                 child.unparent();
@@ -217,23 +217,23 @@ mod view_imp {
         }
     }
 
-    impl WidgetImpl for ReactiveFlexView {}
+    impl WidgetImpl for SpeckFlexView {}
 }
 
 glib::wrapper! {
-    pub struct ReactiveFlexView(ObjectSubclass<view_imp::ReactiveFlexView>)
+    pub struct SpeckFlexView(ObjectSubclass<view_imp::SpeckFlexView>)
         @extends Widget;
 }
 
-impl ReactiveFlexView {
+impl SpeckFlexView {
     fn new() -> Self {
         glib::Object::new()
     }
 }
 
 struct ViewRegistry {
-    layout: ReactiveFlexLayout,
-    parent: ReactiveFlexView,
+    layout: SpeckFlexLayout,
+    parent: SpeckFlexView,
 }
 
 impl NativeViewRegistry<Widget> for ViewRegistry {
@@ -382,9 +382,9 @@ fn measure_native_view(
     available_space: Size<AvailableSpace>,
 ) -> Size<f32> {
     if let Some(layout) = view
-        .downcast_ref::<ReactiveFlexView>()
+        .downcast_ref::<SpeckFlexView>()
         .and_then(|flex| flex.layout_manager())
-        .and_then(|layout| layout.downcast::<ReactiveFlexLayout>().ok())
+        .and_then(|layout| layout.downcast::<SpeckFlexLayout>().ok())
     {
         return layout.measure_as_leaf(known_dimensions, available_space, view.size_request());
     }
@@ -436,8 +436,8 @@ impl Component for Flex {
             ..
         } = *self;
 
-        let flex_view = ReactiveFlexView::new();
-        let layout = ReactiveFlexLayout::new(
+        let flex_view = SpeckFlexView::new();
+        let layout = SpeckFlexLayout::new(
             ctx.scope(),
             props.read(),
             modifier.clone(),

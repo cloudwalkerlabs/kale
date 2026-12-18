@@ -1,4 +1,4 @@
-use reactive_core::{ContextKey, SetupContext};
+use speck_core::{ContextKey, SetupContext};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

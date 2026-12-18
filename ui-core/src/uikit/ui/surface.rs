@@ -3,7 +3,7 @@ use crate::widgets::{COLOR_SCHEME, surface::SurfaceSignal};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_ui_kit::UIView;
-use reactive_core::{SetupContext, Signal};
+use speck_core::{SetupContext, Signal};
 
 pub(super) fn bind(ctx: &SetupContext, view: Retained<UIView>, style: SurfaceSignal) {
     let scheme = ctx.use_context(&COLOR_SCHEME);

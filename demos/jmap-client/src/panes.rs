@@ -553,8 +553,8 @@ fn bulk_status(mail: Mail) -> impl Component {
                     .with_child(move |layout| {
                         Label::status(move || {
                             text.read().map_or_else(
-                                reactive::widgets::StatusText::default,
-                                |status| reactive::widgets::StatusText {
+                                speck_ui::widgets::StatusText::default,
+                                |status| speck_ui::widgets::StatusText {
                                     revision: status.revision,
                                     text: status.text,
                                 },
@@ -664,132 +664,130 @@ pub fn messages(mail: Mail, compact: bool, open: impl Fn(MessageId) + 'static) -
                 .surface_style(paint(NAVY, 0.).into_signal())
         });
     }
-    pane
-        .with_child({
-            let mail = mail.clone();
-            move |_| selection_toolbar(mail)
-        })
-        .with_child({
-            let mail = mail.clone();
-            move |_| bulk_status(mail)
-        })
-        .with_child({
-            let search = mail.search.clone();
-            move |_| {
-                let visible = search.clone();
-                let panel_search = search.clone();
-                Show::new(
-                    move || !compact || visible.is_open(),
-                    move || Box::new(filter::controls(panel_search.clone(), compact)),
-                    || Box::new(()),
-                )
-            }
-        })
-        .with_child(|_| Divider::new(DividerOrientation::Horizontal))
-        .with_child({
-            let mail = mail.clone();
-            move |_| {
-                Show::new(
-                    {
-                        let error = mail.error.clone();
-                        move || error.read().is_some()
-                    },
-                    move || {
-                        let mail = mail.clone();
-                        Box::new(
-                            column(4)
-                                .modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12)))
-                                .with_child({
-                                    let error = mail.error.clone();
-                                    move |_| {
-                                        Label::new(move || {
-                                            error
-                                                .read()
-                                                .map(|error| error.to_string())
-                                                .unwrap_or_default()
-                                        })
+    pane.with_child({
+        let mail = mail.clone();
+        move |_| selection_toolbar(mail)
+    })
+    .with_child({
+        let mail = mail.clone();
+        move |_| bulk_status(mail)
+    })
+    .with_child({
+        let search = mail.search.clone();
+        move |_| {
+            let visible = search.clone();
+            let panel_search = search.clone();
+            Show::new(
+                move || !compact || visible.is_open(),
+                move || Box::new(filter::controls(panel_search.clone(), compact)),
+                || Box::new(()),
+            )
+        }
+    })
+    .with_child(|_| Divider::new(DividerOrientation::Horizontal))
+    .with_child({
+        let mail = mail.clone();
+        move |_| {
+            Show::new(
+                {
+                    let error = mail.error.clone();
+                    move || error.read().is_some()
+                },
+                move || {
+                    let mail = mail.clone();
+                    Box::new(
+                        column(4)
+                            .modifier(Modifier::new().paddings(EdgeInsets::symmetric(0, 12)))
+                            .with_child({
+                                let error = mail.error.clone();
+                                move |_| {
+                                    Label::new(move || {
+                                        error
+                                            .read()
+                                            .map(|error| error.to_string())
+                                            .unwrap_or_default()
+                                    })
+                                }
+                            })
+                            .with_child(move |_| {
+                                Button::new("Retry", move || {
+                                    if mail.has_more.read() {
+                                        mail.load_more();
+                                    } else {
+                                        mail.refresh();
                                     }
                                 })
-                                .with_child(move |_| {
-                                    Button::new("Retry", move || {
-                                        if mail.has_more.read() {
-                                            mail.load_more();
-                                        } else {
-                                            mail.refresh();
-                                        }
-                                    })
-                                }),
-                        )
-                    },
-                    || Box::new(()),
-                )
-            }
-        })
-        .with_child({
-            let mail = mail.clone();
-            move |_| action_error(mail)
-        })
-        .with_child(move |layout| {
-            let scroll = mail.scroll.clone();
-            LazyList::new(move |list| {
-                list.items_keyed(
-                    mail.search.results.clone(),
-                    |row: &Summary| row.id.clone(),
-                    {
-                        let selected = mail.selected();
-                        let mail = mail.clone();
-                        move |item| message_row(item, selected.clone(), mail.clone(), open.clone())
-                    },
-                );
-                list.item_when(
-                    {
-                        let mail = mail.clone();
-                        move || {
-                            mail.search.results.read().is_empty()
-                                && !mail.loading.read()
-                                && mail.error.read().is_none()
-                                && (!mail.has_more.read() || mail.search.active())
-                        }
-                    },
-                    {
-                        let mail = mail.clone();
-                        move || {
-                            muted(if mail.search.active() {
-                                "No matching messages loaded."
-                            } else if mail.folder.read().is_some() {
-                                "This folder is empty."
-                            } else {
-                                "There are no readable folders."
-                            })
-                            .modifier(Modifier::new().paddings(EdgeInsets::all(18)))
-                        }
-                    },
-                );
-                list.item_when(mail.loading.clone(), || {
-                    muted("Loading messages…")
-                        .modifier(Modifier::new().paddings(EdgeInsets::all(18)))
-                });
-                list.item_when(
-                    {
-                        let mail = mail.clone();
-                        move || {
-                            mail.has_more.read()
-                                && !mail.mutating.read()
-                                && !mail.loading.read()
-                                && mail.error.read().is_none()
-                        }
-                    },
+                            }),
+                    )
+                },
+                || Box::new(()),
+            )
+        }
+    })
+    .with_child({
+        let mail = mail.clone();
+        move |_| action_error(mail)
+    })
+    .with_child(move |layout| {
+        let scroll = mail.scroll.clone();
+        LazyList::new(move |list| {
+            list.items_keyed(
+                mail.search.results.clone(),
+                |row: &Summary| row.id.clone(),
+                {
+                    let selected = mail.selected();
+                    let mail = mail.clone();
+                    move |item| message_row(item, selected.clone(), mail.clone(), open.clone())
+                },
+            );
+            list.item_when(
+                {
+                    let mail = mail.clone();
                     move || {
-                        let mail = mail.clone();
-                        Button::new("Load more messages", move || mail.load_more())
-                            .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
-                    },
-                );
-            })
-            .state(scroll)
-            .trailing_swipe_actions()
-            .modifier(fill(&layout))
+                        mail.search.results.read().is_empty()
+                            && !mail.loading.read()
+                            && mail.error.read().is_none()
+                            && (!mail.has_more.read() || mail.search.active())
+                    }
+                },
+                {
+                    let mail = mail.clone();
+                    move || {
+                        muted(if mail.search.active() {
+                            "No matching messages loaded."
+                        } else if mail.folder.read().is_some() {
+                            "This folder is empty."
+                        } else {
+                            "There are no readable folders."
+                        })
+                        .modifier(Modifier::new().paddings(EdgeInsets::all(18)))
+                    }
+                },
+            );
+            list.item_when(mail.loading.clone(), || {
+                muted("Loading messages…").modifier(Modifier::new().paddings(EdgeInsets::all(18)))
+            });
+            list.item_when(
+                {
+                    let mail = mail.clone();
+                    move || {
+                        mail.has_more.read()
+                            && !mail.mutating.read()
+                            && !mail.loading.read()
+                            && mail.error.read().is_none()
+                    }
+                },
+                move || {
+                    let mail = mail.clone();
+                    Button::new("Load more messages", move || mail.load_more())
+                        .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
+                },
+            );
         })
+        .state(scroll)
+        .trailing_swipe_actions()
+        .modifier(fill(&layout))
+    })
 }
 
 /// Deterministic avatar background per sender: FNV-1a over the sender string.
@@ -887,7 +885,7 @@ fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, s
 }
 
 // Let single-line text shrink before it pushes the date and status icons offscreen.
-fn summary_fill(layout: &reactive::widgets::FlexScope) -> Modifier {
+fn summary_fill(layout: &speck_ui::widgets::FlexScope) -> Modifier {
     fill(layout).min_width(0_usize)
 }
 
@@ -994,7 +992,7 @@ fn message_row(
     mail: Mail,
     open: Rc<impl Fn(MessageId) + 'static>,
 ) -> impl Component {
-    use reactive::widgets::{SwipeAction, register_trailing_swipe_action};
+    use speck_ui::widgets::{SwipeAction, register_trailing_swipe_action};
 
     let archive_item = item.clone();
     let archive_mail = mail.clone();

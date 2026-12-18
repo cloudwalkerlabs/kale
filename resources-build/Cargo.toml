@@ -1,7 +1,10 @@
 [package]
-name = "resources-build"
+name = "speck-resources-build"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/cloudwalkerlabs/reactive"
+description = "Build-time asset and localization generation for Speck UI."
 
 [dependencies]
 imagesize = "0.13"

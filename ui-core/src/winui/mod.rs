@@ -42,7 +42,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
 };
 use naui_winui3::Windows::UI::Xaml::Interop::TypeName;
 use naui_winui3::{ApartmentType, ChildClass, Compose, CreateInstanceFn, bootstrap};
-use reactive_core::{ReactiveScope, SetupContext};
+use speck_core::{ReactiveScope, SetupContext};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -53,9 +53,9 @@ use windows_core::{IInspectable_Vtbl, IUnknown, Interface, Ref, Result, implemen
 
 pub(crate) type NativeViewHandle = UIElement;
 
-pub(crate) static VIEW_REGISTRY_KEY: reactive_core::ContextKey<
+pub(crate) static VIEW_REGISTRY_KEY: speck_core::ContextKey<
     Rc<dyn crate::widgets::NativeViewRegistry<NativeViewHandle>>,
-> = reactive_core::ContextKey::new();
+> = speck_core::ContextKey::new();
 
 thread_local! {
     static UI_APP: RefCell<Option<(ReactiveScope, Arc<Scheduler>)>> = const { RefCell::new(None) };
@@ -110,12 +110,12 @@ impl Wake for Scheduler {
 }
 
 #[implement(IApplicationOverrides, IXamlMetadataProvider)]
-struct ReactiveApp {
+struct SpeckApp {
     setup: RefCell<Option<Box<dyn FnOnce(&mut SetupContext)>>>,
     metadata: XamlControlsXamlMetaDataProvider,
 }
 
-impl ChildClass for ReactiveApp {
+impl ChildClass for SpeckApp {
     type BaseType = Application;
     type FactoryInterface = IApplicationFactory;
 
@@ -136,7 +136,7 @@ impl ChildClass for ReactiveApp {
     }
 }
 
-impl IXamlMetadataProvider_Impl for ReactiveApp_Impl {
+impl IXamlMetadataProvider_Impl for SpeckApp_Impl {
     fn GetXamlType(&self, r#type: &TypeName) -> Result<IXamlType> {
         self.metadata.GetXamlType(r#type)
     }
@@ -150,7 +150,7 @@ impl IXamlMetadataProvider_Impl for ReactiveApp_Impl {
     }
 }
 
-impl IApplicationOverrides_Impl for ReactiveApp_Impl {
+impl IApplicationOverrides_Impl for SpeckApp_Impl {
     fn OnLaunched(&self, _args: Ref<'_, LaunchActivatedEventArgs>) -> Result<()> {
         // Load Fluent 2 WinUI control resources so controls (Button, Slider,
         // ProgressRing, TextBox, etc.) have their native styles.
@@ -224,7 +224,7 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
     let callback = ApplicationInitializationCallback::new(|_| {
         let setup = APP_SETUP.with(|slot| slot.borrow_mut().take());
         let metadata = XamlControlsXamlMetaDataProvider::new()?;
-        let app = Compose::compose(ReactiveApp {
+        let app = Compose::compose(SpeckApp {
             setup: RefCell::new(setup),
             metadata,
         })?;

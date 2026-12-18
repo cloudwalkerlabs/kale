@@ -26,7 +26,7 @@ use crate::widgets::{
     NativeView, ReturnKey, Selection, TextEditor, TextInput, WithModifier,
 };
 use gtk4::prelude::*;
-use reactive_core::{Component, SetupContext, Signal};
+use speck_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 

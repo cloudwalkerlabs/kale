@@ -38,11 +38,11 @@ pub mod androidx {
 
 pub mod io {
     pub mod cloudwalkerlabs {
-        pub mod reactive {
+        pub mod speck {
             use jni::bind_java_type;
 
             bind_java_type! {
-                pub ReactiveListAdapter => "io.cloudwalkerlabs.reactive.ReactiveListAdapter",
+                pub SpeckListAdapter => "io.cloudwalkerlabs.speck.SpeckListAdapter",
                 type_map = {
                     crate::android::bindings::androidx::recyclerview::widget::RecyclerViewAdapter => "androidx.recyclerview.widget.RecyclerView$Adapter",
                 },

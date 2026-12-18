@@ -12,7 +12,7 @@ use naui_winui3::Microsoft::UI::Xaml::Media::{ImageSource, SolidColorBrush, Stre
 use naui_winui3::Microsoft::UI::Xaml::{
     RoutedEventHandler, SizeChangedEventHandler, XamlRoot, XamlRootChangedEventArgs,
 };
-use reactive_core::{Component, FunctionTracker, SetupContext, Signal};
+use speck_core::{Component, FunctionTracker, SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;

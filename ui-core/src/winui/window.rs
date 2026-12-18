@@ -14,7 +14,7 @@ use naui_winui3::Microsoft::UI::Xaml::{
     Application, ApplicationTheme, ElementTheme, FrameworkElement, SizeChangedEventHandler,
     Window as XamlWindow,
 };
-use reactive_core::{
+use speck_core::{
     BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
 };
 use std::cell::{Cell, RefCell};

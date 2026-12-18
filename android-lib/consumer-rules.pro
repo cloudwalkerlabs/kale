@@ -1,5 +1,5 @@
 # Classes and members are looked up from Rust through JNI.
--keep class io.cloudwalkerlabs.reactive.** { *; }
+-keep class io.cloudwalkerlabs.speck.** { *; }
 
 # Cached JNI bindings in ui-core resolve RecyclerView$Adapter and these
 # notify methods by name during JNI_OnLoad.

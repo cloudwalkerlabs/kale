@@ -1,6 +1,6 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use reactive::{prelude::*, widgets::EditOrigin};
+use speck_ui::{prelude::*, widgets::EditOrigin};
 
 use crate::{App, column, fill, title};
 
@@ -448,7 +448,7 @@ fn toolbar(compose: Compose) -> Flex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reactive::core::ReactiveScope;
+    use speck_ui::core::ReactiveScope;
     use std::task::{Context, Waker};
 
     #[test]

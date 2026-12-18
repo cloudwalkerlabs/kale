@@ -1,5 +1,5 @@
 use crate::widgets::{Color, FocusHandle, TextEditor, WithModifier};
-use reactive_core::{Component, Signal};
+use speck_core::{Component, Signal};
 
 /// Hint for the input method's keyboard layout. The `TextEditor` still owns
 /// validation and may accept any text.

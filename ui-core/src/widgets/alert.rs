@@ -1,5 +1,5 @@
 use super::Platform;
-use reactive_core::{Component, SetupContext, Signal, StoredSignal};
+use speck_core::{Component, SetupContext, Signal, StoredSignal};
 use std::marker::PhantomData;
 use std::rc::Rc;
 

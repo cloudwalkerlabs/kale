@@ -18,7 +18,7 @@ use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use objc2::rc::Retained;
 use objc2_ui_kit::UIView;
-use reactive_core::{ContextKey, SetupContext};
+use speck_core::{ContextKey, SetupContext};
 use std::rc::Rc;
 
 pub struct UIKit;
