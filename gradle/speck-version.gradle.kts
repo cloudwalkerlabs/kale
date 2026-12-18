@@ -1,7 +1,20 @@
+import org.tomlj.Toml
+
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath("org.tomlj:tomlj:2.2.0")
+    }
+}
+
 val workspaceVersion = providers.fileContents(layout.projectDirectory.file("../Cargo.toml")).asText.map { manifest ->
-    val workspacePackage = manifest.substringAfter("[workspace.package]", "").substringBefore("\n[")
-    val versionLine = Regex("""(?m)^\s*version\s*=\s*"([^"]+)"[ \t]*(?:#.*)?$""")
-    versionLine.find(workspacePackage)?.groupValues?.get(1)
+    val cargo = Toml.parse(manifest)
+    check(!cargo.hasErrors()) {
+        "Invalid root Cargo.toml:\n" + cargo.errors().joinToString("\n")
+    }
+    cargo.getString("workspace.package.version")
         ?: error("Expected a version in [workspace.package] in the root Cargo.toml")
 }
 
