@@ -2,17 +2,23 @@
 //! shared [`StackLayout`]: children overlap in component order, each placed
 //! by the stack's alignment.
 
+use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{Alignment, Modifier, NativeView, NativeViewRegistry, Stack, StackLayout};
+use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, Widget, glib, graphene, gsk};
-use speck_core::{BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use speck_core::{
+    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
 type Layout = StackLayout<Widget>;
 
 pub struct GtkStack {
+    modifier: Modifier,
+    bounds: Option<StoredSignal<Option<ContentBounds>>>,
     surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
@@ -27,6 +33,7 @@ mod imp {
         /// Queues a resize when a child's modifier read during layout
         /// changes.
         pub tracker: RefCell<Option<FunctionTracker>>,
+        pub(super) bounds: std::cell::OnceCell<PendingBounds>,
     }
 
     impl SpeckStackView {
@@ -75,13 +82,15 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let mut frames = Vec::new();
-            self.run_tracking(|layout| {
-                layout.layout(
-                    (width as f32, height as f32),
-                    measure_child,
-                    |view, frame| frames.push((view.clone(), frame)),
-                )
-            });
+            let (content_width, content_height) = self
+                .run_tracking(|layout| {
+                    layout.place_children(
+                        (width as f32, height as f32),
+                        measure_child,
+                        |view, frame| frames.push((view.clone(), frame)),
+                    )
+                })
+                .unwrap_or_default();
             for (child, (x, y, width, height)) in frames {
                 let transform = gsk::Transform::new().translate(&graphene::Point::new(x, y));
                 child.allocate(
@@ -90,6 +99,12 @@ mod imp {
                     -1,
                     Some(transform),
                 );
+            }
+            if let Some(bounds) = self.bounds.get()
+                && bounds.record(content_width, content_height)
+            {
+                let bounds = bounds.clone();
+                glib::idle_add_local_once(move || bounds.publish());
             }
         }
     }
@@ -141,6 +156,8 @@ impl NativeViewRegistry<Widget> for ViewRegistry {
 impl Stack for GtkStack {
     fn new() -> Self {
         Self {
+            modifier: Modifier::default(),
+            bounds: None,
             surface: None,
             children: Vec::new(),
             alignment: None,
@@ -166,16 +183,38 @@ impl Stack for GtkStack {
     }
 }
 
+impl WithModifier for GtkStack {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.modifier = modifier;
+        self
+    }
+}
+
+impl StackWithBounds for GtkStack {
+    fn with_bounds_signal(mut self, signal: StoredSignal<Option<ContentBounds>>) -> Self {
+        self.bounds = Some(signal);
+        self
+    }
+}
+
 impl Component for GtkStack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let GtkStack {
+            mut modifier,
+            bounds,
             surface,
             children,
             alignment,
         } = *self;
 
         let view: SpeckStackView = glib::Object::new();
-        let layout = Rc::new(RefCell::new(Layout::new(ctx.scope())));
+        if let Some(signal) = bounds {
+            let _ = view.imp().bounds.set(PendingBounds::new(ctx, signal));
+        }
+        let layout = Rc::new(RefCell::new(Layout::with_modifier(
+            ctx.scope(),
+            &mut modifier,
+        )));
         view.imp().layout.replace(Some(layout.clone()));
 
         let tracker = ctx.create_fn_tracking({
@@ -195,7 +234,7 @@ impl Component for GtkStack {
             },
             |view| view.upcast(),
             |_, _| {},
-            Modifier::default(),
+            modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);

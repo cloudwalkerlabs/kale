@@ -92,6 +92,7 @@ pub mod ui {
     use speck_ui_core::widgets::Platform;
 
     pub type Alert = speck_ui_core::widgets::Alert<DefaultPlatform>;
+    pub type BoxWithBounds = speck_ui_core::widgets::BoxWithBounds<Stack>;
     pub type Button = <DefaultPlatform as Platform>::Button;
     pub type Canvas = <DefaultPlatform as Platform>::Canvas;
     pub type ContextMenu = speck_ui_core::widgets::ContextMenu<DefaultPlatform>;

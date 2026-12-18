@@ -1,5 +1,7 @@
-use crate::widgets::{CommonModifiers, Modifier, SizeSpec};
+use crate::widgets::common_modifiers::PADDINGS_KEY;
+use crate::widgets::{CommonModifiers, EdgeInsets, Modifier, SizeSpec};
 use speck_core::{Component, ComponentId, ReactiveScope, Signal};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Alignment {
@@ -57,11 +59,40 @@ struct StackChild<V> {
     modifier: Modifier,
 }
 
+#[derive(Clone)]
+pub(crate) struct StackPadding(Option<Rc<dyn Signal<Value = EdgeInsets>>>);
+
+impl StackPadding {
+    pub(crate) fn take_from(modifier: &mut Modifier) -> Self {
+        // Stack measures and places with its own padding. Keep that padding out
+        // of the modifier passed to the parent, which may also apply padding.
+        Self(modifier.take(&PADDINGS_KEY))
+    }
+
+    fn read(&self) -> EdgeInsets {
+        self.0
+            .as_ref()
+            .map_or_else(EdgeInsets::default, |padding| padding.read())
+    }
+
+    pub(crate) fn content_frame(&self, (width, height): (f32, f32)) -> (f32, f32, f32, f32) {
+        let padding = self.read();
+        let left = (padding.left as f32).min(width);
+        let top = (padding.top as f32).min(height);
+        (
+            left,
+            top,
+            (width - left - padding.right as f32).max(0.0),
+            (height - top - padding.bottom as f32).max(0.0),
+        )
+    }
+}
+
 /// The children of a native Stack and the layout every backend shares: each
 /// child gets its fixed size from its modifier, or its own measured size,
 /// clamped by its `min_size` / `max_size` modifiers (`min` beats `max`) and
 /// finally capped at the stack's own size (`limit` beats `min`); the stack is
-/// as large as its largest child; and each child is placed by the stack's
+/// as large as its largest child plus its padding; and each child is placed by the stack's
 /// [`Alignment`]. Children are kept in component order, which is drawing order:
 /// later ones are on top.
 ///
@@ -70,14 +101,20 @@ struct StackChild<V> {
 pub struct StackLayout<V> {
     scope: ReactiveScope,
     children: Vec<StackChild<V>>,
+    padding: StackPadding,
     alignment: Alignment,
 }
 
 impl<V: Clone + PartialEq> StackLayout<V> {
     pub fn new(scope: ReactiveScope) -> Self {
+        Self::with_modifier(scope, &mut Modifier::default())
+    }
+
+    pub(crate) fn with_modifier(scope: ReactiveScope, modifier: &mut Modifier) -> Self {
         Self {
             scope,
             children: Vec::new(),
+            padding: StackPadding::take_from(modifier),
             alignment: Alignment::default(),
         }
     }
@@ -177,15 +214,29 @@ impl<V: Clone + PartialEq> StackLayout<V> {
             .collect()
     }
 
-    /// The stack's natural size: its largest child's on each axis.
+    /// The stack's natural size, including its padding and capped at `limit`.
     pub fn measure(
         &self,
         limit: (Option<f32>, Option<f32>),
         measure: impl FnMut(&V, (Option<f32>, Option<f32>)) -> (f32, f32),
     ) -> (f32, f32) {
-        self.child_sizes(limit, measure)
+        let padding = self.padding.read();
+        let horizontal = padding.left as f32 + padding.right as f32;
+        let vertical = padding.top as f32 + padding.bottom as f32;
+        let inner_limit = (
+            limit.0.map(|width| (width - horizontal).max(0.0)),
+            limit.1.map(|height| (height - vertical).max(0.0)),
+        );
+        let (width, height) = self
+            .child_sizes(inner_limit, measure)
             .into_iter()
-            .fold((0.0, 0.0), |(w, h), (cw, ch)| (w.max(cw), h.max(ch)))
+            .fold((0.0_f32, 0.0_f32), |(w, h), (cw, ch)| {
+                (w.max(cw), h.max(ch))
+            });
+        (
+            (width + horizontal).min(limit.0.unwrap_or(f32::INFINITY)),
+            (height + vertical).min(limit.1.unwrap_or(f32::INFINITY)),
+        )
     }
 
     /// Places every child inside a stack of `size`: `place` gets each view
@@ -194,13 +245,25 @@ impl<V: Clone + PartialEq> StackLayout<V> {
         &self,
         size: (f32, f32),
         measure: impl FnMut(&V, (Option<f32>, Option<f32>)) -> (f32, f32),
-        mut place: impl FnMut(&V, (f32, f32, f32, f32)),
+        place: impl FnMut(&V, (f32, f32, f32, f32)),
     ) {
-        let sizes = self.child_sizes((Some(size.0), Some(size.1)), measure);
+        self.place_children(size, measure, place);
+    }
+
+    /// Places children and returns the size of the same padded content area.
+    pub(crate) fn place_children(
+        &self,
+        size: (f32, f32),
+        measure: impl FnMut(&V, (Option<f32>, Option<f32>)) -> (f32, f32),
+        mut place: impl FnMut(&V, (f32, f32, f32, f32)),
+    ) -> (f32, f32) {
+        let (left, top, width, height) = self.padding.content_frame(size);
+        let sizes = self.child_sizes((Some(width), Some(height)), measure);
         for (child, child_size) in self.children.iter().zip(sizes) {
-            let (x, y) = self.alignment.offset(size, child_size);
-            place(&child.view, (x, y, child_size.0, child_size.1));
+            let (x, y) = self.alignment.offset((width, height), child_size);
+            place(&child.view, (left + x, top + y, child_size.0, child_size.1));
         }
+        (width, height)
     }
 }
 
@@ -235,6 +298,52 @@ mod tests {
         contexts.push(root);
         let ids = contexts[..3].iter().map(|c| c.component_id()).collect();
         (scope, contexts, ids)
+    }
+
+    #[test]
+    fn padding_is_owned_by_the_stack_and_counted_once() {
+        let (scope, _contexts, ids) = components();
+        let padding = scope.create_signal(EdgeInsets {
+            top: 3,
+            right: 7,
+            bottom: 5,
+            left: 11,
+        });
+        let mut modifier = Modifier::new().paddings(padding.clone()).width(80usize);
+        let mut stack = StackLayout::with_modifier(scope, &mut modifier);
+        stack.set_alignment(Alignment::TopLeading);
+        stack.insert(ids[0], "child", Modifier::new());
+        assert_eq!(modifier.get_paddings().read(), None);
+        assert_eq!(modifier.get_size().read().0, SizeSpec::Fixed(80));
+
+        assert_eq!(
+            stack.measure((Some(100.0), None), |_, limit| {
+                assert_eq!(limit, (Some(82.0), None));
+                (20.0, 30.0)
+            }),
+            (38.0, 38.0)
+        );
+        let inner = stack.place_children(
+            (100.0, 50.0),
+            |_, limit| {
+                assert_eq!(limit, (Some(82.0), Some(42.0)));
+                (20.0, 30.0)
+            },
+            |_, frame| assert_eq!(frame, (11.0, 3.0, 20.0, 30.0)),
+        );
+        assert_eq!(inner, (82.0, 42.0));
+
+        padding.update(EdgeInsets::all(16));
+        assert_eq!(
+            stack.measure((Some(10.0), Some(12.0)), |_, _| (20.0, 30.0)),
+            (10.0, 12.0)
+        );
+        let inner = stack.place_children(
+            (10.0, 12.0),
+            |_, _| (20.0, 30.0),
+            |_, frame| assert_eq!(frame, (10.0, 12.0, 0.0, 0.0)),
+        );
+        assert_eq!(inner, (0.0, 0.0));
     }
 
     #[test]

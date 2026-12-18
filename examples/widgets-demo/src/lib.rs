@@ -56,6 +56,7 @@ fn initial_tab() -> usize {
     match std::env::var("SPECK_DEMO_TAB").as_deref() {
         Ok("settings") => 1,
         Ok("vectors") => 2,
+        Ok("adaptive") => 3,
         _ => 0,
     }
 }
@@ -145,7 +146,8 @@ fn app(ctx: &mut SetupContext) {
                         })
                         .tab("Vectors", |ctx| {
                             vectors_showcase_screen(ctx);
-                        }),
+                        })
+                        .tab("Adaptive", adaptive_box_demo),
                 );
             },
             460.0,
@@ -338,6 +340,104 @@ fn widgets_demo(ctx: &mut SetupContext) {
                 .modifier(Modifier::new().height(120usize))
             })
     }));
+}
+
+fn adaptive_box_demo(ctx: &mut SetupContext) {
+    const BREAKPOINT: f32 = 320.0;
+    let expanded = ctx.create_signal(false);
+    ctx.child(
+        Flex::new(
+            FlexProps {
+                direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                gap: FlexUnit::Absolute(14),
+                ..Default::default()
+            }
+            .into_signal(),
+        )
+        .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
+        .with_child(|_| Label::new("Adaptive panel").font_size(24.0))
+        .with_child(|_| Label::new("The panel switches layout at 320 logical pixels."))
+        .with_child({
+            let expanded = expanded.clone();
+            move |_| {
+                Button::new(
+                    {
+                        let expanded = expanded.clone();
+                        move || {
+                            if expanded.read() {
+                                "Narrow panel".to_string()
+                            } else {
+                                "Widen panel".to_string()
+                            }
+                        }
+                    },
+                    move || expanded.update(!expanded.read()),
+                )
+                .role(ButtonRole::Primary)
+            }
+        })
+        .with_child(move |_| {
+            BoxWithBounds::new(move |bounds| {
+                Flex::new(
+                    FlexProps {
+                        direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        gap: FlexUnit::Absolute(12),
+                        ..Default::default()
+                    }
+                    .into_signal(),
+                )
+                .with_child({
+                    let bounds = bounds.clone();
+                    move |_| {
+                        Label::new(move || {
+                            bounds.read().map_or_else(
+                                || "Measuring panel".to_string(),
+                                |size| {
+                                    format!("{:.0} × {:.0} logical pixels", size.width, size.height)
+                                },
+                            )
+                        })
+                    }
+                })
+                .with_child(move |_| {
+                    Show::new(
+                        move || bounds.read().is_some_and(|size| size.width >= BREAKPOINT),
+                        || Box::new(adaptive_panel_items(FlexDirection::Row)),
+                        || Box::new(adaptive_panel_items(FlexDirection::Column)),
+                    )
+                })
+            })
+            .surface_style(
+                SurfaceStyle {
+                    background: Some(Color::SecondaryBackground),
+                    corner_radius: 12.0,
+                    border: Some((1.0, Color::Separator)),
+                    ..Default::default()
+                }
+                .into_signal(),
+            )
+            .modifier(Modifier::new().sized(
+                move || if expanded.read() { 380usize } else { 240usize },
+                180usize,
+            ))
+        }),
+    );
+}
+
+fn adaptive_panel_items(direction: FlexDirection) -> impl Component {
+    Flex::new(
+        FlexProps {
+            direction,
+            align_items: AlignItems::Center,
+            gap: FlexUnit::Absolute(8),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+    .with_child(|_| Label::new("Overview").font_weight(FontWeight::Semibold.into_signal()))
+    .with_child(|_| Label::new("Activity").font_weight(FontWeight::Semibold.into_signal()))
 }
 
 fn themed_settings_screen(ctx: &mut SetupContext) {

@@ -3,13 +3,17 @@
 //! placed by the stack's alignment.
 
 use super::flex::{invalidate_layout, measure_view};
+use crate::apple::bounds::BoundsPublisher;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
+use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObjectProtocol;
 use objc2_ui_kit::UIView;
-use speck_core::{BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use speck_core::{
+    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
@@ -17,6 +21,8 @@ use taffy::{AvailableSpace, Size};
 type Layout = StackLayout<Retained<UIView>>;
 
 pub struct Stack {
+    modifier: Modifier,
+    bounds: Option<StoredSignal<Option<ContentBounds>>>,
     surface: Option<crate::widgets::surface::SurfaceSignal>,
     children: Vec<BoxedComponent>,
     alignment: Option<Box<dyn Signal<Value = Alignment>>>,
@@ -26,6 +32,7 @@ pub(crate) struct StackViewIvars {
     /// Weak: the component keeps the layout alive until it is disposed.
     layout: std::rc::Weak<RefCell<Layout>>,
     tracker: RefCell<Option<FunctionTracker>>,
+    bounds: Option<Retained<BoundsPublisher>>,
 }
 
 define_class!(
@@ -80,10 +87,15 @@ fn measure_child(view: &Retained<UIView>, limit: (Option<f32>, Option<f32>)) -> 
 }
 
 impl SpeckStackView {
-    fn new(layout: &Rc<RefCell<Layout>>, mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(
+        layout: &Rc<RefCell<Layout>>,
+        bounds: Option<Retained<BoundsPublisher>>,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(StackViewIvars {
             layout: Rc::downgrade(layout),
             tracker: Default::default(),
+            bounds,
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -109,8 +121,8 @@ impl SpeckStackView {
         };
         let bounds = self.bounds().size;
         let mut frames = Vec::new();
-        self.run_tracking(|| {
-            layout.borrow().layout(
+        let (content_width, content_height) = self.run_tracking(|| {
+            layout.borrow().place_children(
                 (bounds.width as f32, bounds.height as f32),
                 measure_child,
                 |view, (x, y, width, height)| {
@@ -126,6 +138,9 @@ impl SpeckStackView {
         });
         for (view, frame) in frames {
             view.setFrame(frame);
+        }
+        if let Some(publisher) = &self.ivars().bounds {
+            publisher.record(content_width, content_height);
         }
     }
 
@@ -165,6 +180,8 @@ impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
 impl widgets::Stack for Stack {
     fn new() -> Self {
         Self {
+            modifier: Modifier::default(),
+            bounds: None,
             surface: None,
             children: Vec::new(),
             alignment: None,
@@ -190,17 +207,37 @@ impl widgets::Stack for Stack {
     }
 }
 
+impl WithModifier for Stack {
+    fn modifier(mut self, modifier: Modifier) -> Self {
+        self.modifier = modifier;
+        self
+    }
+}
+
+impl StackWithBounds for Stack {
+    fn with_bounds_signal(mut self, signal: StoredSignal<Option<ContentBounds>>) -> Self {
+        self.bounds = Some(signal);
+        self
+    }
+}
+
 impl Component for Stack {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            mut modifier,
+            bounds,
             surface,
             children,
             alignment,
         } = *self;
 
         let mtm = MainThreadMarker::new().expect("must be on main thread");
-        let layout = Rc::new(RefCell::new(Layout::new(ctx.scope())));
-        let view = SpeckStackView::new(&layout, mtm);
+        let layout = Rc::new(RefCell::new(Layout::with_modifier(
+            ctx.scope(),
+            &mut modifier,
+        )));
+        let bounds = bounds.map(|signal| BoundsPublisher::new(ctx, signal, mtm));
+        let view = SpeckStackView::new(&layout, bounds, mtm);
 
         NativeView::from_parts(
             {
@@ -209,7 +246,7 @@ impl Component for Stack {
             },
             |view: Retained<SpeckStackView>| view.into_super(),
             |_, _| {},
-            Modifier::default(),
+            modifier,
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
