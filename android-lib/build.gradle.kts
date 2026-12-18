@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.cloudwalkerlabs.speck"
-version = providers.gradleProperty("speckVersion").orElse("0.1.0").get()
+apply(from = "../gradle/speck-version.gradle.kts")
 
 android {
     namespace = "io.cloudwalkerlabs.speck"

@@ -17,7 +17,7 @@ publish = false
 [workspace.dependencies]
 # Points at the parent repository until `speck-ui` is published to crates.io.
 # Once published, replace this line with `speck-ui = "0.1"`.
-speck-ui = { path = "../speck-ui", version = "0.1.0" }
+speck-ui = { path = "../speck-ui" }
 futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

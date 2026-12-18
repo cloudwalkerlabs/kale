@@ -1,9 +1,21 @@
 # Releasing Speck
 
-Update the workspace version and Speck dependency versions in the root
-`Cargo.toml`, then commit the updated lockfile. Tag the release commit
-`vX.Y.Z`. **Publish Speck** runs on that tag, and can also be dispatched
-manually with the same tag selected.
+Use `cargo set-version` from `cargo-edit` to update the workspace version
+and the dependency requirements Cargo uses in published crates. For example,
+to prepare `0.2.0`:
+
+```sh
+cargo set-version 0.2.0 \
+  -p speck-core -p speck-resources -p speck-resources-build \
+  -p speck-ui-core -p speck-ui -p cargo-speck
+cargo update --workspace
+cargo update --workspace --manifest-path demos/Cargo.toml
+```
+
+Commit the version and lockfile updates, then tag that commit `v0.2.0`.
+**Publish Speck** takes the release version from the tag and checks it
+against Cargo. It can also be dispatched manually with the same tag selected.
+Local Gradle builds read the workspace version from the root `Cargo.toml`.
 
 The workflow runs CI, publishes the Rust libraries to crates.io, publishes
 `android-lib` and `standalone-host` to Maven Central, and publishes the
