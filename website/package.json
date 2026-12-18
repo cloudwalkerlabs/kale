@@ -1,0 +1,16 @@
+{
+  "name": "speck-ui-website",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@picocss/pico": "2.1.1",
+    "github-slugger": "2.0.0",
+    "markdown-it": "14.3.4"
+  }
+}
