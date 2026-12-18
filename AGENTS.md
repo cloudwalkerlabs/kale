@@ -40,6 +40,7 @@ examples/text-demo/       — Shared text input demo: a TextEditor with an edit 
 examples/widgets-demo/    — Shared demo of the smaller widgets: a slider driving a progress bar, a spinner, and a Stack stepping through every alignment
 android-lib/              — Java support classes for the Android backend
 speck-gradle-plugin/   — `io.cloudwalkerlabs.speck.android` Gradle plugin: cargo-ndk per variant, adds android-lib
+branding/                 — Brand mark (icon, favicon, wordmark lockups) and its spec
 ```
 
 `speck-ui-core` owns the platform-specific UI modules behind feature gates:
