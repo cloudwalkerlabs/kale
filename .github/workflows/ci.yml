@@ -2,12 +2,16 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      checkout-ref:
+        type: string
+        default: ''
   push:
     branches: [master]
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.checkout-ref || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -21,7 +25,9 @@ jobs:
     name: rustfmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.checkout-ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -31,7 +37,9 @@ jobs:
     name: test (linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.checkout-ref }}
       - name: Install GTK 4
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
@@ -101,7 +109,9 @@ jobs:
             args: -p widgets-demo
             runner: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.checkout-ref }}
       - name: Install GTK 4
         if: matrix.gtk
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
@@ -120,12 +130,14 @@ jobs:
     name: android gradle
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.checkout-ref }}
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           # The ABIs a debug `cargo kale build` produces without a device.
@@ -145,7 +157,9 @@ jobs:
     name: test & check (windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.checkout-ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace

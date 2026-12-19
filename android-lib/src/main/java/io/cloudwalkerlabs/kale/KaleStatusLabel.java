@@ -1,6 +1,7 @@
 package io.cloudwalkerlabs.kale;
 
 import android.content.Context;
+import android.os.Build;
 import android.text.TextUtils;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
@@ -55,9 +56,18 @@ public final class KaleStatusLabel extends TextView {
         pendingText = null;
         if (!TextUtils.isEmpty(text)
                 && getContext().getSystemService(AccessibilityManager.class).isEnabled()) {
-            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            AccessibilityEvent event = newContentChangedEvent();
             event.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT);
             sendAccessibilityEventUnchecked(event);
         }
+    }
+
+    @SuppressWarnings("deprecation") // The constructor requires API 30.
+    private static AccessibilityEvent newContentChangedEvent() {
+        int type = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return new AccessibilityEvent(type);
+        }
+        return AccessibilityEvent.obtain(type);
     }
 }

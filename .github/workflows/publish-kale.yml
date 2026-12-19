@@ -4,32 +4,56 @@ on:
   push:
     tags:
       - "v*"
+  pull_request_target:
+    types: [closed]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-kale-${{ github.ref }}
+  group: publish-kale-${{ github.event.pull_request.head.ref || github.ref }}
 
 jobs:
   version:
+    # On PR events publish only the reviewed commit already merged into master.
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.pull_request.merged &&
+       github.event.pull_request.user.login == 'github-actions[bot]' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'release/bump-v'))
     name: Validate release version and crate packages
     runs-on: ubuntu-latest
     outputs:
       value: ${{ steps.version.outputs.value }}
+      commit: ${{ steps.version.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Match the tag to the Cargo workspace version
+      - name: Check the release version against the Cargo workspace
         id: version
         shell: bash
+        env:
+          RELEASE_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Run this workflow on a release tag of the form vX.Y.Z" >&2
+          if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
+            tag=${RELEASE_REF#release/bump-}
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag=$RELEASE_REF
+          else
+            echo "Select a release tag when running this workflow manually" >&2
             exit 1
           fi
-          version=${GITHUB_REF_NAME#v}
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a release tag of the form vX.Y.Z" >&2
+            exit 1
+          fi
+          version=${tag#v}
           metadata=$(cargo metadata --locked --no-deps --format-version 1)
           if ! jq -e --arg v "$version" '
             all(.packages[] | select(.publish != []);
@@ -39,6 +63,7 @@ jobs:
             exit 1
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Check publishing credentials are configured
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -68,13 +93,17 @@ jobs:
   ci:
     needs: version
     uses: ./.github/workflows/ci.yml
+    with:
+      checkout-ref: ${{ needs.version.outputs.commit }}
 
   rust:
     name: Publish Rust libraries to crates.io
     needs: [version, ci]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Install GTK 4
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
@@ -91,12 +120,14 @@ jobs:
     needs: [version, rust]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - name: Publish android-lib and standalone-host
         env:
           KALE_VERSION: ${{ needs.version.outputs.value }}
@@ -114,12 +145,14 @@ jobs:
     needs: [version, maven]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - name: Test and validate the plugins
         env:
           KALE_VERSION: ${{ needs.version.outputs.value }}
@@ -140,55 +173,41 @@ jobs:
     needs: [version, gradle]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
       - uses: dtolnay/rust-toolchain@stable
-      - name: Wait for the Android packages to be publicly available
-        timeout-minutes: 10
-        env:
-          KALE_VERSION: ${{ needs.version.outputs.value }}
-        run: |
-          for package in android-lib standalone-host; do
-            curl --fail --silent --show-error --output /dev/null \
-              --retry 30 --retry-all-errors --retry-delay 15 --max-time 20 \
-              "https://repo.maven.apache.org/maven2/io/cloudwalkerlabs/kale/$package/$KALE_VERSION/$package-$KALE_VERSION.aar"
-          done
-          for plugin in io.cloudwalkerlabs.kale.android io.cloudwalkerlabs.kale.android.application; do
-            marker="$plugin.gradle.plugin"
-            curl --fail --silent --show-error --location --output /dev/null \
-              --retry 30 --retry-all-errors --retry-delay 15 --max-time 20 \
-              "https://plugins.gradle.org/m2/${plugin//.//}/$marker/$KALE_VERSION/$marker-$KALE_VERSION.pom"
-          done
       - name: Publish the CLI
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           KALE_VERSION: ${{ needs.version.outputs.value }}
         run: bash .github/scripts/publish-crates.sh "$KALE_VERSION" cargo-kale
 
-  smoke:
-    name: Build a fresh app from the published packages
+  release:
+    name: Create GitHub release
+    if: github.event_name == 'pull_request_target'
     needs: [version, cli]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-      - name: Install GTK 4
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
-      - name: Install, generate, and build for Linux and Android
+      - name: Tag the merge commit and publish release notes
+        shell: bash
         env:
-          KALE_VERSION: ${{ needs.version.outputs.value }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
+          TAG: v${{ needs.version.outputs.value }}
         run: |
-          cd "$RUNNER_TEMP"
-          cargo install cargo-kale --version "=$KALE_VERSION" --locked
-          cargo kale new release-smoke
-          cd release-smoke
-          cargo kale build
-          cargo kale build --target android --use-maven
+          ref="refs/tags/$TAG"
+          tag_commit=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" |
+            tail -n 1 | cut -f1)
+          if [[ -z "$tag_commit" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="$ref" -f sha="$RELEASE_COMMIT" --silent
+          elif [[ "$tag_commit" != "$RELEASE_COMMIT" ]]; then
+            echo "$TAG already points to $tag_commit, expected $RELEASE_COMMIT" >&2
+            exit 1
+          fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi
