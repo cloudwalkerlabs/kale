@@ -2,7 +2,7 @@ use crate::Prop;
 use crate::widgets;
 use crate::widgets::{Modifier, NativeView, WithModifier};
 use glib::object::Cast;
-use speck_core::{Component, SetupContext, Signal, SignalExt};
+use kale_core::{Component, SetupContext, Signal, SignalExt};
 
 pub enum ProgressIndicator {
     Bar(NativeView<gtk4::Widget, gtk4::ProgressBar>),

@@ -15,14 +15,14 @@ use gtk4::{
     ListView as GtkListView, NoSelection, Orientation as GtkOrientation, PolicyType,
     ScrolledWindow, Widget, gio,
 };
-use speck_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
+use kale_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const ROW_KEY: &str = "speck-list-row";
-const LIST_ITEM_KEY: &str = "speck-list-item";
+const ROW_KEY: &str = "kale-list-row";
+const LIST_ITEM_KEY: &str = "kale-list-item";
 
 type SetupFn = Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, &mut SetupContext)>;
 

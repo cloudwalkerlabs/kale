@@ -1,7 +1,7 @@
 use crate::widgets::{Accessibility, AccessibilityRole, NativeAccessibility};
+use kale_core::{SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
 use naui_winui3::Microsoft::UI::Xaml::UIElement;
-use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 impl NativeAccessibility for UIElement {
@@ -105,7 +105,7 @@ pub(super) fn announce(view: &UIElement, text: &str) -> windows_core::Result<()>
         factory::<FrameworkElementAutomationPeer, FrameworkElementAutomationPeerStatics>()?;
     let mut peer = std::ptr::null_mut();
     let message = super::hstring(text);
-    let activity = super::hstring("Speck.Status");
+    let activity = super::hstring("Kale.Status");
     // CreatePeerForElement returns an owned IAutomationPeer pointer when the
     // element supports automation. Both strings live through the synchronous call.
     unsafe {

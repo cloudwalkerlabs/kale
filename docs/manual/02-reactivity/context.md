@@ -23,11 +23,11 @@ Context lookup walks up the component ownership tree from the current `SetupCont
 
 ## Defining and Providing a Context
 
-Define a static `ContextKey<T>` (imported from `speck_ui::core::ContextKey`). Its memory address is its unique identity:
+Define a static `ContextKey<T>` (imported from `kale::core::ContextKey`). Its memory address is its unique identity:
 
 ```rust
-use speck_ui::core::ContextKey;
-use speck_ui::prelude::*;
+use kale::core::ContextKey;
+use kale::prelude::*;
 
 #[derive(Clone, PartialEq)]
 struct AppSettings {
@@ -81,7 +81,7 @@ Because `use_context` returns `Option<Rc<dyn Signal<Value = T>>>`, you can `.clo
 
 ## Built-In Framework Contexts
 
-Speck UI automatically provides several system contexts at the app/window root (all re-exported in `speck_ui::prelude`):
+Kale automatically provides several system contexts at the app/window root (all re-exported in `kale::prelude`):
 
 | Context Key | Type | What it provides |
 |---|---|---|

@@ -4,7 +4,7 @@ Start with selectable, read-only styled text on the existing `Label` family. Pro
 
 ## 1. Ship inline formatting on labels
 
-Add a platform-independent `RichText` value in `ui-core/src/widgets/rich_text.rs` and expose it through the `speck-ui` prelude. The proposed call is `Label::rich(text_signal).selectable(true)`. Put the constructor on an opt-in `RichLabel: Label` trait implemented by the five stock backends and `MockLabel`. Re-export the trait anonymously in the prelude, following the existing `Label` convention. Generic callers that need rich labels can bound `P::Label: RichLabel`; existing `Label` and `Platform` implementations can keep their current contracts. The constructor returns the existing label type, so width, alignment, line limits, and selection use the usual builders.
+Add a platform-independent `RichText` value in `ui-core/src/widgets/rich_text.rs` and expose it through the `kale` prelude. The proposed call is `Label::rich(text_signal).selectable(true)`. Put the constructor on an opt-in `RichLabel: Label` trait implemented by the five stock backends and `MockLabel`. Re-export the trait anonymously in the prelude, following the existing `Label` convention. Generic callers that need rich labels can bound `P::Label: RichLabel`; existing `Label` and `Platform` implementations can keep their current contracts. The constructor returns the existing label type, so width, alignment, line limits, and selection use the usual builders.
 
 ### Content and styling
 
@@ -54,7 +54,7 @@ Follow-up validation covers real IME commit and cancellation over mixed runs, cl
 
 | Backend | First integration question |
 | --- | --- |
-| AppKit | Inline prototype implemented with `SpeckTextView` and `NSTextStorage`. Verify which native commands and services can mutate text or attributes outside the existing edit and selection hooks. |
+| AppKit | Inline prototype implemented with `KaleTextView` and `NSTextStorage`. Verify which native commands and services can mutate text or attributes outside the existing edit and selection hooks. |
 | WinUI | Spike `RichEditBox` and its `ITextDocument` alongside AppKit. The current plain `TextBox` reconciles in `TextChanged`. `RichEditBox.TextChanging` fires before rendering with an already mutated document. Verify synchronous correction, range replacements, native newline and terminal-paragraph representation, formatting-only changes, and whether undo can be routed through the model. [RichEditBox](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.richeditbox?view=windows-app-sdk-1.8), [TextChanging](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.richeditbox.textchanging?view=windows-app-sdk-2.0) |
 | UIKit | Extend the `UITextView` adapter with attributed storage patches. Verify marked text, typing attributes, input-delegate notifications, and stable selection during a formatting-only update. [TextKit storage](https://developer.apple.com/documentation/UIKit/textkit) |
 | Android | Keep the Java-side `Editable` and reuse its synchronous replacement hook. Apply only framework-owned spans in batches. Preserve composing and selection spans, and verify the effects of paste and IME batch edits. |

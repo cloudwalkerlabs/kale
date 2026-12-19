@@ -1,7 +1,7 @@
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView, ScrollDirection};
 use gtk4::prelude::*;
-use speck_core::{Component, SetupContext};
+use kale_core::{Component, SetupContext};
 
 pub type ScrollView = NativeView<gtk4::Widget, gtk4::ScrolledWindow>;
 

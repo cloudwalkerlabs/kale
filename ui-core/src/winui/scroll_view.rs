@@ -1,10 +1,10 @@
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView, ScrollDirection};
+use kale_core::{Component, SetupContext};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{ScrollBarVisibility, ScrollMode, ScrollViewer};
 use naui_winui3::Microsoft::UI::Xaml::{
     FrameworkElement, HorizontalAlignment, SizeChangedEventHandler, VerticalAlignment,
 };
-use speck_core::{Component, SetupContext};
 use windows_core::Interface;
 
 pub type ScrollView = NativeView<super::NativeViewHandle, ScrollViewer>;

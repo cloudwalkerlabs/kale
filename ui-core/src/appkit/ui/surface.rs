@@ -2,10 +2,10 @@ use super::label::native_color;
 use crate::appkit::appearance::APPEARANCE;
 use crate::widgets::surface::SurfaceSignal;
 use block2::StackBlock;
+use kale_core::{SetupContext, Signal};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAppearanceCustomization, NSView};
-use speck_core::{SetupContext, Signal};
 
 pub(super) fn bind(ctx: &SetupContext, view: Retained<NSView>, style: SurfaceSignal) {
     view.setWantsLayer(true);

@@ -8,8 +8,8 @@ export function page({ title, root = "./", content, github, manual = false }) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Speck UI is a Rust framework for building cross-platform apps with native widgets and fine-grained reactivity.">
-  <title>${title ? `${escape(title)} · Speck UI` : "Speck UI — Native apps in Rust"}</title>
+  <meta name="description" content="Kale is a Rust framework for building cross-platform apps with native widgets and fine-grained reactivity.">
+  <title>${title ? `${escape(title)} · Kale` : "Kale — Native apps in Rust"}</title>
   <link rel="icon" href="${root}assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="${root}assets/pico.min.css">
   <link rel="stylesheet" href="${root}assets/style.css">
@@ -18,7 +18,7 @@ export function page({ title, root = "./", content, github, manual = false }) {
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <nav class="container" aria-label="Main navigation">
-      <a class="brand" href="${root}index.html"><img src="${root}assets/lockup-horizontal.svg" alt="Speck UI" width="132" height="33"></a>
+      <a class="brand" href="${root}index.html"><img src="${root}assets/lockup-horizontal.svg" alt="Kale" width="84" height="33"></a>
       <ul>
         <li><a href="${root}manual/index.html"${manual ? ' aria-current="true"' : ""}>Manual</a></li>
         <li><a href="${root}index.html#faq">FAQ</a></li>
@@ -30,7 +30,7 @@ export function page({ title, root = "./", content, github, manual = false }) {
     ${content}
   </main>
   <footer class="container site-footer">
-    <span>Speck UI</span>
+    <span>Kale</span>
     <a href="${github}/blob/master/LICENSE">MIT license</a>
   </footer>
 </body>
@@ -39,18 +39,18 @@ export function page({ title, root = "./", content, github, manual = false }) {
 }
 
 export const screenshots = [
-  { file: "macos", label: "macOS", backend: "AppKit", width: 640, height: 905 },
-  { file: "linux", label: "Linux", backend: "GTK 4", width: 460, height: 780 },
-  { file: "windows", label: "Windows", backend: "WinUI 3", width: 460, height: 780 },
-  { file: "ios", label: "iOS", backend: "UIKit", width: 640, height: 1392 },
-  { file: "android", label: "Android", backend: "Android Views", width: 640, height: 1423 },
+  { file: "kale-macos", label: "macOS", backend: "AppKit", width: 640, height: 905 },
+  { file: "kale-linux", label: "Linux", backend: "GTK 4", width: 460, height: 780 },
+  { file: "kale-windows", label: "Windows", backend: "WinUI 3", width: 460, height: 780 },
+  { file: "kale-ios", label: "iOS", backend: "UIKit", width: 640, height: 1392 },
+  { file: "kale-android", label: "Android", backend: "Android Views", width: 640, height: 1423 },
 ];
 
 export function home(github) {
   return `<section class="hero" aria-labelledby="hero-title">
     <div>
       <h1 id="hero-title">Build native apps in Rust.</h1>
-      <p>Share UI, state, and app logic across five platforms. Speck UI connects fine-grained signals directly to native widgets.</p>
+      <p>Share UI, state, and app logic across five platforms. Kale connects fine-grained signals directly to native widgets.</p>
       <div class="actions">
         <a href="./manual/01-welcome/getting-started.html" role="button">Quick start</a>
         <a href="${github}/tree/master/examples">Explore examples <span aria-hidden="true">↗</span></a>
@@ -64,7 +64,7 @@ export function home(github) {
 ctx.child(<span class="control">Label</span>::new(<span class="keyword">move</span> || {
     format!(<span class="literal">"Count: {}"</span>, count_for_label.read())
 }));</code></pre>
-      <p class="code-note">When <code>count</code> changes, Speck UI updates the native label.</p>
+      <p class="code-note">When <code>count</code> changes, Kale updates the native label.</p>
     </div>
   </section>
   <section class="showcase" aria-labelledby="showcase-title">
@@ -92,7 +92,7 @@ ctx.child(<span class="control">Label</span>::new(<span class="keyword">move</sp
   <section id="faq" aria-labelledby="faq-title">
     <h2 id="faq-title">FAQ</h2>
     <details>
-      <summary>Which platforms does Speck UI support?</summary>
+      <summary>Which platforms does Kale support?</summary>
       <p>macOS (AppKit), iOS (UIKit), Android (Views), Linux (GTK 4), and Windows (WinUI 3). See the <a href="./manual/06-native/ejecting-and-packaging.html">platform setup guide</a> for toolchain requirements.</p>
     </details>
     <details>
@@ -101,7 +101,7 @@ ctx.child(<span class="control">Label</span>::new(<span class="keyword">move</sp
     </details>
     <details>
       <summary>Can I use a platform-specific view?</summary>
-      <p>Yes. Wrap a native control with <code>NativeView</code> or mount a Speck UI subtree in an existing native app. See <a href="./manual/06-native/native-views.html">native escape hatches</a>.</p>
+      <p>Yes. Wrap a native control with <code>NativeView</code> or mount a Kale subtree in an existing native app. See <a href="./manual/06-native/native-views.html">native escape hatches</a>.</p>
     </details>
     <details>
       <summary>How do I test my UI?</summary>

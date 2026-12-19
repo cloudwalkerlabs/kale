@@ -32,18 +32,18 @@ core/                     — Core reactive framework (primary logic)
 ui-core/                  — Cross-platform widget traits plus platform backends
 resources/                — Runtime resource loading infrastructure
 resources-build/          — Build-time resource utilities
-speck-ui/                — App-facing facade: re-exports, DefaultPlatform, prelude, `app!` entry macro
-cargo-speck/           — `cargo speck` CLI: new/run/build/eject; Gradle and Xcode project templates
-examples/flex-demo/       — Shared flex demo app (desktop, Android, iOS) built with `cargo speck`
+kale/                — App-facing facade: re-exports, DefaultPlatform, prelude, `app!` entry macro
+cargo-kale/           — `cargo kale` CLI: new/run/build/eject; Gradle and Xcode project templates
+examples/flex-demo/       — Shared flex demo app (desktop, Android, iOS) built with `cargo kale`
 examples/list-demo/       — Shared list demo app: vertical and horizontal lists with inserts, removes, moves and content changes
 examples/text-demo/       — Shared text input demo: a TextEditor with an edit filter, app-side edits and the model shown beside the view
 examples/widgets-demo/    — Shared demo of the smaller widgets: a slider driving a progress bar, a spinner, and a Stack stepping through every alignment
 android-lib/              — Java support classes for the Android backend
-speck-gradle-plugin/   — `io.cloudwalkerlabs.speck.android` Gradle plugin: cargo-ndk per variant, adds android-lib
+kale-gradle-plugin/   — `io.cloudwalkerlabs.kale.android` Gradle plugin: cargo-ndk per variant, adds android-lib
 branding/                 — Brand mark (icon, favicon, wordmark lockups) and its spec
 ```
 
-`speck-ui-core` owns the platform-specific UI modules behind feature gates:
+`kale-ui-core` owns the platform-specific UI modules behind feature gates:
 
 ```
 ui-core/src/widgets/      — Shared widget traits, modifiers, list diffing, Taffy bridge
@@ -151,7 +151,7 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 
 ## UI Core (`ui-core/`)
 
-`speck-ui-core` provides the shared widget API and all current platform backends. Platform modules are feature- and target-gated in `ui-core/src/lib.rs`.
+`kale-ui-core` provides the shared widget API and all current platform backends. Platform modules are feature- and target-gated in `ui-core/src/lib.rs`.
 
 ### Shared Widgets (`ui-core/src/widgets/`)
 
@@ -183,40 +183,40 @@ Effects are physically moved out of `ComponentScope.active_effects` via `extract
 ### AppKit Backend (`ui-core/src/appkit/`)
 
 - **`apple/app_loop.rs`** — GCD `dispatch_async_f()` integration. `AppState` holds `ReactiveScope` + `AtomicBool tick_scheduled`; custom `Waker` routes signals to the macOS main queue.
-- **`SpeckFlexView`** (`appkit/ui/flex.rs`) — Owns a Taffy view tree and performs layout by setting native child frames directly. Implements `intrinsicContentSize` and `sizeThatFits:` by running Taffy measurements.
+- **`KaleFlexView`** (`appkit/ui/flex.rs`) — Owns a Taffy view tree and performs layout by setting native child frames directly. Implements `intrinsicContentSize` and `sizeThatFits:` by running Taffy measurements.
 - **Leaf measurement** — AppKit controls use `sizeThatFits(NSSize)`, other views use `fittingSize()`.
 - **Size changes** — a prop that changes a view's natural size (label text, font, button title) calls `flex::invalidate_layout`, which dirties every enclosing Flex up to and including the first non-Flex view (a list item, say).
-- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, `Slider`, and `ListView` (`list_view.rs`: an `NSCollectionView` with a one-item-wide compositional layout, vertical or horizontal, in an `NSScrollView`; it follows the UIKit list). Each `SpeckListItemView` owns a `ListRow` and sizes itself in `preferredLayoutAttributesFittingAttributes:` by measuring the row Flex at the layout's cross-axis extent. Updates are the shared `diff` ops in `performBatchUpdates:` on the collection view's animator. AppKit doesn't re-size items itself after an animated batch or a content change, so the list feeds mis-sized visible items back through the layout's `invalidationContextForPreferredLayoutAttributes:`. `TextInput` (`text_view.rs`) is a `SpeckTextView` (`NSTextView` subclass, its own delegate) that vetoes edits in `shouldChangeTextInRange:` and transforms selections in `willChangeSelection…`. `Stack` (`stack.rs`) is a `SpeckStackView` (`NSControl` subclass, like Flex) running the shared `StackLayout`; `invalidate_layout` walks up through stacks as well as Flexes.
+- **Widgets** — `Window`, `Button`, `Label`, `TextView`, `Flex`, `ImageView`, `ProgressIndicator`, `Slider`, and `ListView` (`list_view.rs`: an `NSCollectionView` with a one-item-wide compositional layout, vertical or horizontal, in an `NSScrollView`; it follows the UIKit list). Each `KaleListItemView` owns a `ListRow` and sizes itself in `preferredLayoutAttributesFittingAttributes:` by measuring the row Flex at the layout's cross-axis extent. Updates are the shared `diff` ops in `performBatchUpdates:` on the collection view's animator. AppKit doesn't re-size items itself after an animated batch or a content change, so the list feeds mis-sized visible items back through the layout's `invalidationContextForPreferredLayoutAttributes:`. `TextInput` (`text_view.rs`) is a `KaleTextView` (`NSTextView` subclass, its own delegate) that vetoes edits in `shouldChangeTextInRange:` and transforms selections in `willChangeSelection…`. `Stack` (`stack.rs`) is a `KaleStackView` (`NSControl` subclass, like Flex) running the shared `StackLayout`; `invalidate_layout` walks up through stacks as well as Flexes.
 - **View registry** — AppKit `Flex` provides a `NativeViewRegistry<Retained<NSView>>` context so child `NativeView`s can insert/remove themselves from the flex tree.
 
 ### UIKit Backend (`ui-core/src/uikit/`)
 
-- `speck_ui_core::uikit::platform::UIKit` implements `Platform`: Label, Button, Image, Slider, ProgressIndicator, Flex (Taffy in a `UIView` subclass), List, TextInput, Stack (`SpeckStackView` running the shared `StackLayout`) and Window are real; there are no placeholders.
-- **TextInput** (`uikit/ui/text_view.rs`) — a `SpeckTextView` (`UITextView` subclass, its own delegate) that vetoes edits in `textView:shouldChangeTextInRange:replacementText:` and corrects the selection in `textViewDidChangeSelection:`. `setMarkedText:selectedRange:` is overridden so marked text the delegate never saw is still proposed (`Edit::between`); app edits are wrapped in `inputDelegate` will/did-change calls. No undo manager.
-- **List** (`uikit/ui/list.rs`) — `UICollectionView` with a one-item-wide compositional layout (vertical or horizontal). Each `SpeckListCell` owns a `ListRow` and sizes itself in `preferredLayoutAttributesFittingAttributes:` by measuring the row Flex at the layout's cross-axis extent. Updates are the shared `diff` ops applied in `performBatchUpdates:`; visible rows then get their items through `set_item`, and cells prepared offscreen get theirs in `willDisplayCell:`. A reused cell whose item changed calls `tick_now` so it is current before it is measured; while such a callback ticks, the list's own update waits for the next tick rather than reenter UIKit.
-- Scene lifecycle: `run_app`/`run_app_reconnectable` call `UIApplicationMain` with Rust-defined `SpeckAppDelegate` and `SpeckSceneDelegate`; setup runs per connected scene, which is provided via the `WINDOW_SCENE` context key. The Info.plist needs the `UIApplicationSceneManifest` that `cargo speck` generates.
+- `kale_ui_core::uikit::platform::UIKit` implements `Platform`: Label, Button, Image, Slider, ProgressIndicator, Flex (Taffy in a `UIView` subclass), List, TextInput, Stack (`KaleStackView` running the shared `StackLayout`) and Window are real; there are no placeholders.
+- **TextInput** (`uikit/ui/text_view.rs`) — a `KaleTextView` (`UITextView` subclass, its own delegate) that vetoes edits in `textView:shouldChangeTextInRange:replacementText:` and corrects the selection in `textViewDidChangeSelection:`. `setMarkedText:selectedRange:` is overridden so marked text the delegate never saw is still proposed (`Edit::between`); app edits are wrapped in `inputDelegate` will/did-change calls. No undo manager.
+- **List** (`uikit/ui/list.rs`) — `UICollectionView` with a one-item-wide compositional layout (vertical or horizontal). Each `KaleListCell` owns a `ListRow` and sizes itself in `preferredLayoutAttributesFittingAttributes:` by measuring the row Flex at the layout's cross-axis extent. Updates are the shared `diff` ops applied in `performBatchUpdates:`; visible rows then get their items through `set_item`, and cells prepared offscreen get theirs in `willDisplayCell:`. A reused cell whose item changed calls `tick_now` so it is current before it is measured; while such a callback ticks, the list's own update waits for the next tick rather than reenter UIKit.
+- Scene lifecycle: `run_app`/`run_app_reconnectable` call `UIApplicationMain` with Rust-defined `KaleAppDelegate` and `KaleSceneDelegate`; setup runs per connected scene, which is provided via the `WINDOW_SCENE` context key. The Info.plist needs the `UIApplicationSceneManifest` that `cargo kale` generates.
 - The GCD tick loop in `ui-core/src/apple/app_loop.rs` is shared with AppKit. Its waker is provided at the root as `TICK_WAKER`, and `tick_now(scope, waker)` ticks synchronously (a no-op when already inside a tick).
-- Run on the iOS simulator (`cargo speck run --target ios -p list-demo`, needs `brew install xcodegen`); not yet on a device.
+- Run on the iOS simulator (`cargo kale run --target ios -p list-demo`, needs `brew install xcodegen`); not yet on a device.
 - Uses the same shared widget traits and `NativeView`/registry pattern as other backends.
 
 ### Android Backend (`ui-core/src/android/`, `android-lib/`)
 
 Classic `android.view.View` backend. Rust owns real views via the `jni` crate and uses checked-in `jbindgen` bindings for cached layout and RecyclerView adapter calls. Regeneration instructions and backend design are in [docs/android.md](docs/android.md).
 
-- **Entry point** — `speck_ui_core::android_main!(setup_fn)` expands to `JNI_OnLoad`, which registers native methods and stores the setup fn. `io.cloudwalkerlabs.speck.SpeckActivity` (named by `io.cloudwalkerlabs.speck.lib_name` manifest meta-data) calls `nativeCreate`/`nativeDestroy`; the activity is provided via the `ACTIVITY` context key.
+- **Entry point** — `kale_ui_core::android_main!(setup_fn)` expands to `JNI_OnLoad`, which registers native methods and stores the setup fn. `io.cloudwalkerlabs.kale.KaleActivity` (named by `io.cloudwalkerlabs.kale.lib_name` manifest meta-data) calls `nativeCreate`/`nativeDestroy`; the activity is provided via the `ACTIVITY` context key.
 - **Tick loop** (`app.rs`) — a pipe registered on the main thread's `ALooper`; wakers (any thread) write one byte, the looper callback ticks the scope inside a JNI local frame.
-- **`java.rs`** — `JavaObject` (`GlobalRef` wrapper) and call helpers; Java exceptions are described and cleared before panicking. Panics are logged to logcat (tag `speck`).
-- **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `List` (see below), `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title), `TextInput` (see below), `Slider` (`SeekBar`), `ProgressIndicator` (`ProgressBar`) and `Stack` (a `SpeckLayout` running the shared `StackLayout`). No placeholders are left.
-- **TextInput** (`ui/text_input.rs`) — `io.cloudwalkerlabs.speck.SpeckEditText`. Its `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) calls `nativeReplace` before each `replace()` and lands it only if Rust accepts it unchanged; Rust writes rejections' replacements back through `applyEdit`. Selection is proposed from `onSelectionChanged` and corrected at once; compositions end in `onEndBatchEdit` once no `SPAN_COMPOSING` span is left.
-- **List** (`ui/list.rs`) — a `RecyclerView` whose `io.cloudwalkerlabs.speck.SpeckListAdapter` hosts one shared `ListRow` per view holder. List changes become `notifyItem*` calls via `sequential_updates`. A recycled row ticks at once through `app::tick_now`, and the adapter's pool reports dropped holders so their rows are disposed.
-- **Custom layouts** — `io.cloudwalkerlabs.speck.SpeckLayout` (ViewGroup) forwards `onMeasure`/`onLayout` to any Rust `ViewGroupLayout` installed with `layout::attach` (`ui-core/src/android/ui/layout.rs`).
+- **`java.rs`** — `JavaObject` (`GlobalRef` wrapper) and call helpers; Java exceptions are described and cleared before panicking. Panics are logged to logcat (tag `kale`).
+- **Widgets** (`ui/`) — `Label` (TextView), `Image` (ImageView, `BitmapCodec` via `BitmapFactory`), `Button` (click via `NativeCallback`), `Flex`, `List` (see below), `Window` (activity content `FrameLayout` with `fitsSystemWindows`, title), `TextInput` (see below), `Slider` (`SeekBar`), `ProgressIndicator` (`ProgressBar`) and `Stack` (a `KaleLayout` running the shared `StackLayout`). No placeholders are left.
+- **TextInput** (`ui/text_input.rs`) — `io.cloudwalkerlabs.kale.KaleEditText`. Its `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) calls `nativeReplace` before each `replace()` and lands it only if Rust accepts it unchanged; Rust writes rejections' replacements back through `applyEdit`. Selection is proposed from `onSelectionChanged` and corrected at once; compositions end in `onEndBatchEdit` once no `SPAN_COMPOSING` span is left.
+- **List** (`ui/list.rs`) — a `RecyclerView` whose `io.cloudwalkerlabs.kale.KaleListAdapter` hosts one shared `ListRow` per view holder. List changes become `notifyItem*` calls via `sequential_updates`. A recycled row ticks at once through `app::tick_now`, and the adapter's pool reports dropped holders so their rows are disposed.
+- **Custom layouts** — `io.cloudwalkerlabs.kale.KaleLayout` (ViewGroup) forwards `onMeasure`/`onLayout` to any Rust `ViewGroupLayout` installed with `layout::attach` (`ui-core/src/android/ui/layout.rs`).
 - **Flex** — a `ViewGroupLayout` that runs `FlexTaffyContainer` in dp and measures children with `View.measure` (min-content approximated as `AT_MOST 0`).
-- **`android-lib/`** — Java only (`SpeckActivity`, `SpeckLayout`, `SpeckListAdapter`, `SpeckEditText`, `NativeCallback`); no Kotlin plugin needed. Its one dependency, `androidx.recyclerview`, is `api`, so apps get it too.
-- **Demo** — `cargo speck run --target android -p flex-demo`; requires `cargo-ndk`. See docs/getting-started.md.
+- **`android-lib/`** — Java only (`KaleActivity`, `KaleLayout`, `KaleListAdapter`, `KaleEditText`, `NativeCallback`); no Kotlin plugin needed. Its one dependency, `androidx.recyclerview`, is `api`, so apps get it too.
+- **Demo** — `cargo kale run --target android -p flex-demo`; requires `cargo-ndk`. See docs/getting-started.md.
 
 ### GTK Backend (`ui-core/src/gtk/`)
 
-- GTK backend for macOS/Linux with widgets for button, flex, image view/codec, label, list view, progress indicator, slider, stack (a `SpeckStackView` widget subclass running the shared `StackLayout`), text input, and window.
+- GTK backend for macOS/Linux with widgets for button, flex, image view/codec, label, list view, progress indicator, slider, stack (a `KaleStackView` widget subclass running the shared `StackLayout`), text input, and window.
 - **List** (`ui/list_view.rs`) — `gtk4::ListView` over a `gio::ListStore` of `BoxedAnyObject`s in a `ScrolledWindow`. Each `ListItem` owns a `ListRow`. An item keeps its store object while it stays in the list (moved or changed), and only the differing range is spliced, so GTK keeps those rows; a content change is pushed to the bound row directly.
 - **TextInput** (`ui/text_input.rs`) — `gtk4::TextView` whose buffer's `insert-text` / `delete-range` are proposed to the `TextEditor` before the default handlers (emission stopped to reject or replace); selection reconciled after `mark-set` and `changed`.
 - Uses `NativeViewRegistry<gtk4::Widget>` and the shared widget traits.
@@ -230,5 +230,5 @@ Classic `android.view.View` backend. Rust owns real views via the `jni` crate an
 
 ## Android Build Support
 
-- **`speck-gradle-plugin/`** — `io.cloudwalkerlabs.speck.android` plugin (`reactive { crateDir; packageName }`); `gradlew -p speck-gradle-plugin test publishToMavenLocal`.
+- **`kale-gradle-plugin/`** — `io.cloudwalkerlabs.kale.android` plugin (`kale { crateDir; packageName }`); `gradlew -p kale-gradle-plugin test publishToMavenLocal`.
 - The unused `dexer`, `dexer-macros` and `android-macros` crates were removed; they are preserved at the `archive/dexer` tag.

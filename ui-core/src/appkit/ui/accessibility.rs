@@ -1,11 +1,11 @@
 use crate::widgets::{Accessibility, AccessibilityRole, NativeAccessibility};
+use kale_core::{SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityGroupRole, NSAccessibilityImageRole,
     NSAccessibilityLinkRole, NSAccessibilityStaticTextRole, NSAccessibilityTextFieldRole, NSView,
 };
 use objc2_foundation::NSString;
-use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 impl NativeAccessibility for Retained<NSView> {

@@ -1,4 +1,5 @@
 use crate::widgets::{Accessibility, AccessibilityRole, NativeAccessibility};
+use kale_core::{SetupContext, Signal};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_foundation::NSString;
@@ -7,7 +8,6 @@ use objc2_ui_kit::{
     UIAccessibilityTraitImage, UIAccessibilityTraitLink, UIAccessibilityTraitSearchField,
     UIAccessibilityTraitStaticText, UIAccessibilityTraitSummaryElement, UIView,
 };
-use speck_core::{SetupContext, Signal};
 use std::rc::Rc;
 
 impl NativeAccessibility for Retained<UIView> {

@@ -552,13 +552,13 @@ fn bulk_status(mail: Mail) -> impl Component {
                     .surface_style(paint(Color::SecondaryBackground, 0.).into_signal())
                     .with_child(move |layout| {
                         Label::status(move || {
-                            text.read().map_or_else(
-                                speck_ui::widgets::StatusText::default,
-                                |status| speck_ui::widgets::StatusText {
-                                    revision: status.revision,
-                                    text: status.text,
-                                },
-                            )
+                            text.read()
+                                .map_or_else(kale::widgets::StatusText::default, |status| {
+                                    kale::widgets::StatusText {
+                                        revision: status.revision,
+                                        text: status.text,
+                                    }
+                                })
                         })
                         .max_lines(None.into_signal())
                         .modifier(summary_fill(&layout))
@@ -885,7 +885,7 @@ fn summary_label(item: ReadStoredSignal<Summary>, text: fn(Summary) -> String, s
 }
 
 // Let single-line text shrink before it pushes the date and status icons offscreen.
-fn summary_fill(layout: &speck_ui::widgets::FlexScope) -> Modifier {
+fn summary_fill(layout: &kale::widgets::FlexScope) -> Modifier {
     fill(layout).min_width(0_usize)
 }
 
@@ -992,7 +992,7 @@ fn message_row(
     mail: Mail,
     open: Rc<impl Fn(MessageId) + 'static>,
 ) -> impl Component {
-    use speck_ui::widgets::{SwipeAction, register_trailing_swipe_action};
+    use kale::widgets::{SwipeAction, register_trailing_swipe_action};
 
     let archive_item = item.clone();
     let archive_mail = mail.clone();

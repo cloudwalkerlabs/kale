@@ -1,5 +1,5 @@
 use super::Platform;
-use speck_core::{BoxedComponent, Component, SetupContext, StoredSignal};
+use kale_core::{BoxedComponent, Component, SetupContext, StoredSignal};
 use std::marker::PhantomData;
 
 /// Configuration for a [`Sheet`] presentation.
@@ -148,7 +148,7 @@ pub(crate) fn bind_sheet<P: Platform, H: 'static>(
 ) {
     use super::HostedView;
     use super::hosted_view::sheet_content;
-    use speck_core::Signal;
+    use kale_core::Signal;
     use std::cell::RefCell;
     use std::rc::Rc;
 

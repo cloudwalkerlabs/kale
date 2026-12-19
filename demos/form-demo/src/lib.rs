@@ -2,10 +2,10 @@
 //! `Picker`, `Toggle`, `ScrollView`, `Alert`, `ContextKey`, `COLOR_SCHEME`,
 //! reactive validation with `create_memo`, and `Accessibility`.
 
-use speck_ui::core::ContextKey;
-use speck_ui::prelude::*;
+use kale::core::ContextKey;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 #[derive(Clone, PartialEq)]
 struct FormTheme {

@@ -4,11 +4,11 @@ use crate::Prop;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets;
 use crate::widgets::NativeView;
+use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{ClassType, sel};
 use objc2_app_kit::{NSSlider, NSView};
 use objc2_foundation::MainThreadMarker;
-use speck_core::Signal;
 
 pub type Slider = NativeView<Retained<NSView>, Retained<NSSlider>>;
 

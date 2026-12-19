@@ -6,11 +6,11 @@ use super::panel::{PanelLayout, create_styled_panel};
 use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
-use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
-use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
-use speck_core::{
+use kale_core::{
     BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
+use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
+use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

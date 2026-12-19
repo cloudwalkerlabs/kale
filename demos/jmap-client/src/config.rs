@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use speck_ui::prelude::SetupContext;
+use kale::prelude::SetupContext;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 use crate::jmap::Error;
@@ -78,7 +78,7 @@ pub fn directory(ctx: &SetupContext) -> Result<PathBuf, Error> {
 
 #[cfg(target_os = "android")]
 fn platform_directory(ctx: &SetupContext) -> Option<PathBuf> {
-    use speck_ui::platform::android::ACTIVITY;
+    use kale::platform::android::ACTIVITY;
 
     let activity = ctx.use_context(&ACTIVITY)?.read();
     let directory = activity.call_object("getNoBackupFilesDir", "()Ljava/io/File;", &[])?;

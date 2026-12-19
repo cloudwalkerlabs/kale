@@ -1,6 +1,6 @@
 # Layout: Flex, Stack & ScrollView
 
-Speck UI handles cross-platform layout using three container widgets that live directly in the native view hierarchy:
+Kale handles cross-platform layout using three container widgets that live directly in the native view hierarchy:
 
 - **`Flex`** — Flexbox layout powered by [Taffy](https://github.com/DioxusLabs/taffy).
 - **`Stack`** — Layered overlay layout with 9-point `Alignment`.
@@ -10,7 +10,7 @@ Speck UI handles cross-platform layout using three container widgets that live d
 
 ## How Layout Works
 
-Speck UI containers **are** native container views (`SpeckFlexView` on AppKit/UIKit, `SpeckLayout` on Android, custom `gtk4::Widget` on GTK, custom `Panel` on WinUI).
+Kale containers **are** native container views (`KaleFlexView` on AppKit/UIKit, `KaleLayout` on Android, custom `gtk4::Widget` on GTK, custom `Panel` on WinUI).
 
 ```mermaid
 flowchart TD
@@ -20,7 +20,7 @@ flowchart TD
     Flex -->|"Reads modifiers under FunctionTracker"| Mod["Signal change →\ninvalidate native layout"]
 ```
 
-Leaves measure themselves using the platform's own layout engine (AppKit `sizeThatFits`, UIKit `sizeThatFits`, Android `View.measure`, GTK `measure`, WinUI `Measure`), while modifiers are read lazily during layout under a `FunctionTracker`. When a modifier signal changes, Speck UI invalidates the container's layout so the platform re-measures it on the next frame.
+Leaves measure themselves using the platform's own layout engine (AppKit `sizeThatFits`, UIKit `sizeThatFits`, Android `View.measure`, GTK `measure`, WinUI `Measure`), while modifiers are read lazily during layout under a `FunctionTracker`. When a modifier signal changes, Kale invalidates the container's layout so the platform re-measures it on the next frame.
 
 > **Note:** `ScrollView` mounts all of its children at once. For large dynamic collections (more than ~30–50 items), use [`List` or `LazyList`](./lists.md), which recycle native rows.
 

@@ -1,14 +1,14 @@
 [package]
-name = "speck-resources"
+name = "kale-resources"
 version.workspace = true
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/cloudwalkerlabs/reactive"
-description = "Runtime assets and localization for Speck UI."
+description = "Runtime assets and localization for Kale."
 
 [features]
-reactive = ["dep:speck_core"]
+reactive = ["dep:kale_core"]
 
 [dependencies]
 unic-langid = "0.9"
-speck_core = { workspace = true, optional = true }
+kale_core = { workspace = true, optional = true }

@@ -3,6 +3,7 @@ use crate::widgets::{
     MenuItemRole, NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
 };
 use block2::RcBlock;
+use kale_core::{SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -15,7 +16,6 @@ use objc2_ui_kit::{
     UIMenuElementAttributes, UIModalPresentationStyle, UIPresentationController, UIViewController,
     UIWindowScene,
 };
-use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -105,7 +105,7 @@ struct SheetDismissState {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckUIKitSheetDelegate"]
+    #[name = "KaleUIKitSheetDelegate"]
     #[ivars = SheetDismissState]
     struct SheetDelegate;
 
@@ -172,7 +172,7 @@ impl SheetPlatform for super::platform::UIKit {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckUIKitContextMenuDelegate"]
+    #[name = "KaleUIKitContextMenuDelegate"]
     #[ivars = Rc<Vec<MenuItem>>]
     struct ContextMenuDelegate;
 

@@ -16,7 +16,7 @@ Can the Rust model be the true source of truth for both the **text** and the **s
 
 _Updated 2026-12-05._ The contract from the recommendation below is in place (`ui-core/src/widgets/text_editor.rs`):
 
-- `TextEditor` holds `EditorState { text, selection, composition, revision }`. Offsets are UTF-8 byte offsets on character boundaries; backends convert with `speck_ui_core::encoding`.
+- `TextEditor` holds `EditorState { text, selection, composition, revision }`. Offsets are UTF-8 byte offsets on character boundaries; backends convert with `kale_ui_core::encoding`.
 - Backends call `propose_edit(Edit, EditOrigin) -> Option<Edit>` and `propose_selection(Selection) -> Selection` synchronously from native callbacks. The answer is already applied to the model; the backend lets the native change through when the answer equals the proposal and otherwise applies the answer itself.
 - `EditOrigin::Composition` edits are always accepted. `end_composition()` hands the composition's net edit to the filter and returns a correction if it is rejected or replaced (constraint 2 without breaking the IME).
 - App changes (`edit`, `set_text`, `set_selection`) bump the revision and land in a bounded log. Each view remembers the revision it shows and replays `changes_since(revision)` as range edits (constraint 3), or replaces its text if it fell off the log.
@@ -24,7 +24,7 @@ _Updated 2026-12-05._ The contract from the recommendation below is in place (`u
 
 Per backend:
 
-- **AppKit** uses approach 2, not 3: the `SpeckTextView` (`NSTextView` subclass, its own delegate) vetoes in `textView:shouldChangeTextInRange:replacementString:` and transforms the selection in `textView:willChangeSelectionFromCharacterRange:toCharacterRange:`. Its `setMarkedText:` override marks edits as compositions, and `unmarkText` / `textDidChange:` end them. An `NSTextStorage` subclass would also catch edits that bypass the delegate, if one turns up.
+- **AppKit** uses approach 2, not 3: the `KaleTextView` (`NSTextView` subclass, its own delegate) vetoes in `textView:shouldChangeTextInRange:replacementString:` and transforms the selection in `textView:willChangeSelectionFromCharacterRange:toCharacterRange:`. Its `setMarkedText:` override marks edits as compositions, and `unmarkText` / `textDidChange:` end them. An `NSTextStorage` subclass would also catch edits that bypass the delegate, if one turns up.
 - **GTK** handles `insert-text` and `delete-range` before their default handlers and stops emission to reject or replace. Typing over a selection is a deletion and then an insertion, so the filter sees two edits. Selection is reconciled after `mark-set` and after each change. Preedit never enters the buffer, so `composition` stays `None`.
 - **UIKit and Android** still use placeholders.
 

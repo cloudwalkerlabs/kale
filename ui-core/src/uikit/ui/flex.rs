@@ -5,12 +5,12 @@ use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
+use kale_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObjectProtocol;
 use objc2_ui_kit::UIView;
-use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::prelude::TaffyMaxContent;
@@ -29,9 +29,9 @@ pub(crate) fn invalidate_layout(view: &UIView) {
     while let Some(parent) = current {
         parent.invalidateIntrinsicContentSize();
         parent.setNeedsLayout();
-        if parent.downcast_ref::<SpeckFlexView>().is_none()
+        if parent.downcast_ref::<KaleFlexView>().is_none()
             && parent
-                .downcast_ref::<super::stack::SpeckStackView>()
+                .downcast_ref::<super::stack::KaleStackView>()
                 .is_none()
             && parent
                 .downcast_ref::<super::pressable::PressableButton>()
@@ -55,13 +55,13 @@ define_class!(
     // implement Drop.
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckFlexView"]
+    #[name = "KaleFlexView"]
     #[ivars = FlexViewIvars]
-    struct SpeckFlexView;
+    struct KaleFlexView;
 
-    unsafe impl NSObjectProtocol for SpeckFlexView {}
+    unsafe impl NSObjectProtocol for KaleFlexView {}
 
-    impl SpeckFlexView {
+    impl KaleFlexView {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe {
@@ -115,7 +115,7 @@ fn fixed_size(modifier: &Modifier) -> Size<Option<f32>> {
     }
 }
 
-impl SpeckFlexView {
+impl KaleFlexView {
     fn new(tree: &Rc<RefCell<ViewTree>>, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(FlexViewIvars {
             tree: Rc::downgrade(tree),
@@ -246,7 +246,7 @@ pub(crate) fn measure_view(
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,
 ) -> Size<f32> {
-    match view.downcast_ref::<SpeckFlexView>() {
+    match view.downcast_ref::<KaleFlexView>() {
         Some(flex) => flex.measure(known, available).size,
         None => measure_child(view, known, available),
     }
@@ -260,7 +260,7 @@ fn measure_child(
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,
 ) -> Size<f32> {
-    if let Some(flex) = view.downcast_ref::<SpeckFlexView>() {
+    if let Some(flex) = view.downcast_ref::<KaleFlexView>() {
         return flex.measure_as_leaf(known, available);
     }
 
@@ -286,7 +286,7 @@ fn measure_child(
 
 struct ViewRegistry {
     tree: Rc<RefCell<ViewTree>>,
-    view: Retained<SpeckFlexView>,
+    view: Retained<KaleFlexView>,
 }
 
 impl ViewRegistry {
@@ -336,7 +336,7 @@ impl Component for Flex {
             measure_child,
         )));
 
-        let view = SpeckFlexView::new(&tree, mtm);
+        let view = KaleFlexView::new(&tree, mtm);
         tree.borrow_mut().set_root(
             view.clone().into_super(),
             modifier.clone(),
@@ -348,7 +348,7 @@ impl Component for Flex {
                 let view = view.clone();
                 move |_| view
             },
-            |view: Retained<SpeckFlexView>| view.into_super(),
+            |view: Retained<KaleFlexView>| view.into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

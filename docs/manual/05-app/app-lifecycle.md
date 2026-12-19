@@ -11,10 +11,10 @@ If your signals and async resources were created inside the view tree, they woul
 
 ## Splitting `state` and `view`
 
-Speck UI's `app!` macro supports an explicit two-tier root:
+Kale's `app!` macro supports an explicit two-tier root:
 
 ```rust
-speck_ui::app!(state = setup_state, view = setup_view);
+kale::app!(state = setup_state, view = setup_view);
 ```
 
 ```mermaid
@@ -34,8 +34,8 @@ Anything provided via `provide_context` or `set_static_context` in `setup_state`
 ## Example: State-Preserving App
 
 ```rust
-use speck_ui::core::ContextKey;
-use speck_ui::prelude::*;
+use kale::core::ContextKey;
+use kale::prelude::*;
 
 #[derive(Clone)]
 struct AppState {
@@ -44,7 +44,7 @@ struct AppState {
 
 static APP_STATE: ContextKey<AppState> = ContextKey::new();
 
-speck_ui::app!(state = setup_state, view = setup_view);
+kale::app!(state = setup_state, view = setup_view);
 
 fn setup_state(ctx: &mut SetupContext) {
     let counter = ctx.create_signal(0_i32);
@@ -95,7 +95,7 @@ Rotate your Android emulator or reconnect an iOS scene: `setup_view` rebuilds th
 
 ## Observing `APP_LIFECYCLE`
 
-Speck UI provides `APP_LIFECYCLE: ContextKey<AppLifecycle>` automatically:
+Kale provides `APP_LIFECYCLE: ContextKey<AppLifecycle>` automatically:
 
 ```rust
 pub enum AppLifecycle {

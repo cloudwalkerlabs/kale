@@ -7,6 +7,9 @@ use crate::widgets::{
     ContentBounds, EdgeInsets, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY,
     ShortcutRegistry, WINDOW_INSETS, WindowInsets,
 };
+use kale_core::{
+    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
+};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -19,9 +22,6 @@ use objc2_ui_kit::{
     UIApplication, UIColor, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
     UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment,
     UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
-};
-use speck_core::{
-    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
@@ -47,7 +47,7 @@ define_class!(
     // implement Drop.
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckRootView"]
+    #[name = "KaleRootView"]
     #[ivars = RootState]
     struct RootView;
 

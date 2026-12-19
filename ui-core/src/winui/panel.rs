@@ -7,6 +7,7 @@
 //! [`PanelLayout`].
 
 use crate::widgets::surface::SurfaceSignal;
+use kale_core::SetupContext;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     Border, IPanelFactory, IPanelFactory_Vtbl, Panel,
 };
@@ -14,7 +15,6 @@ use naui_winui3::Microsoft::UI::Xaml::{
     IFrameworkElementOverrides, IFrameworkElementOverrides_Impl, UIElement,
 };
 use naui_winui3::{ChildClass, Compose, CreateInstanceFn};
-use speck_core::SetupContext;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -43,7 +43,7 @@ pub(crate) fn in_arrange() -> bool {
 }
 
 #[implement(IFrameworkElementOverrides)]
-struct SpeckPanelImpl {
+struct KalePanelImpl {
     /// Weak reference back to the layout state owned by `ATTACHED_LAYOUTS` for
     /// the lifetime of the component. Keeping this weak breaks the reference
     /// cycle between the native `Panel` and layout states that retain the
@@ -52,7 +52,7 @@ struct SpeckPanelImpl {
     decoration: Option<Border>,
 }
 
-impl ChildClass for SpeckPanelImpl {
+impl ChildClass for KalePanelImpl {
     type BaseType = Panel;
     type FactoryInterface = IPanelFactory;
 
@@ -73,7 +73,7 @@ impl ChildClass for SpeckPanelImpl {
     }
 }
 
-impl IFrameworkElementOverrides_Impl for SpeckPanelImpl_Impl {
+impl IFrameworkElementOverrides_Impl for KalePanelImpl_Impl {
     fn MeasureOverride(&self, available_size: &WinSize) -> Result<WinSize> {
         if let Some(decoration) = &self.decoration {
             super::ignore_error(decoration.Measure(*available_size));
@@ -127,7 +127,7 @@ pub(crate) fn create_styled_panel(
         super::ignore_error(border.SetIsHitTestVisible(false));
         border
     });
-    let panel = Compose::compose(SpeckPanelImpl {
+    let panel = Compose::compose(KalePanelImpl {
         layout: Rc::downgrade(&layout),
         decoration: decoration.clone(),
     })
@@ -159,7 +159,7 @@ pub(crate) fn create_styled_panel(
 /// to a `SetupContext`. The caller must call [`unregister_panel`] with the
 /// returned key when the panel is no longer needed.
 pub(crate) fn create_owned_panel(layout: Rc<dyn PanelLayout>) -> (Panel, usize) {
-    let panel = Compose::compose(SpeckPanelImpl {
+    let panel = Compose::compose(KalePanelImpl {
         layout: Rc::downgrade(&layout),
         decoration: None,
     })

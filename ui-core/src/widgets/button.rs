@@ -1,5 +1,5 @@
 use crate::widgets::{Color, WithModifier};
-use speck_core::{Component, Signal};
+use kale_core::{Component, Signal};
 
 /// Visual emphasis for a native button.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

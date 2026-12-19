@@ -1,5 +1,5 @@
 //! `List` on Android: a `RecyclerView` with a linear layout, driven by
-//! `io.cloudwalkerlabs.speck.SpeckListAdapter`.
+//! `io.cloudwalkerlabs.kale.KaleListAdapter`.
 //!
 //! Each view holder owns a [`ListRow`], kept here under a key the holder
 //! stores. A holder's first bind sets the row up; a later bind (a recycle, or a
@@ -16,7 +16,7 @@ use super::{RecyclerView, TICK_WAKER, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::android::app::{register, tick_now};
 use crate::android::bindings::androidx::recyclerview::widget::RecyclerViewAdapter;
-use crate::android::bindings::io::cloudwalkerlabs::speck::{SpeckListAdapter, SpeckListAdapterAPI};
+use crate::android::bindings::io::cloudwalkerlabs::kale::{KaleListAdapter, KaleListAdapterAPI};
 use crate::android::java::{app_class, check, with_env};
 use crate::widgets::list_state::{ListScroll, ScrollRequest};
 use crate::widgets::{
@@ -28,7 +28,7 @@ use jni::objects::{JClass, JObject, JValue};
 use jni::refs::{IntoAuto, LoaderContext};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::{Env, EnvUnowned};
-use speck_core::{
+use kale_core::{
     Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
 };
 use std::cell::{Cell, RefCell};
@@ -37,7 +37,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::task::Waker;
 
-const ADAPTER_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckListAdapter";
+const ADAPTER_CLASS: &str = "io/cloudwalkerlabs/kale/KaleListAdapter";
 
 type SetupFn =
     Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, bool, &mut SetupContext)>;
@@ -276,11 +276,11 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
         with_env(|env| {
             let adapter = check(
                 env,
-                env.as_cast::<SpeckListAdapter>(self.adapter.as_obj()),
-                "cast to SpeckListAdapter",
+                env.as_cast::<KaleListAdapter>(self.adapter.as_obj()),
+                "cast to KaleListAdapter",
             );
             let result = adapter.set_item_count(env, count as jint);
-            check(env, result, "SpeckListAdapter.itemCount");
+            check(env, result, "KaleListAdapter.itemCount");
             let recycler_adapter = AsRef::<RecyclerViewAdapter>::as_ref(&*adapter);
             for update in updates {
                 let result = match update {
@@ -336,7 +336,7 @@ fn setup_list<I, L, Comp>(
     );
     let waker = ctx
         .use_context(&TICK_WAKER)
-        .expect("component must be set up under a SpeckActivity")
+        .expect("component must be set up under a KaleActivity")
         .read();
 
     let scroll = state.and_then(|state| state.bind(ctx));
@@ -436,11 +436,11 @@ pub(crate) fn register_natives(env: &mut Env) {
     );
     // Both adapter bindings must resolve with the app loader, including when
     // the list updates from the native looper.
-    let class = app_class(ADAPTER_CLASS).expect("SpeckListAdapter registered");
+    let class = app_class(ADAPTER_CLASS).expect("KaleListAdapter registered");
     let loader = class.get_class_loader(env);
-    let loader = check(env, loader, "SpeckListAdapter class loader").auto();
-    let result = SpeckListAdapterAPI::get(env, &LoaderContext::Loader(&loader));
-    check(env, result, "initialize SpeckListAdapter binding");
+    let loader = check(env, loader, "KaleListAdapter class loader").auto();
+    let result = KaleListAdapterAPI::get(env, &LoaderContext::Loader(&loader));
+    check(env, result, "initialize KaleListAdapter binding");
 }
 
 /// The `handle` must come from [`setup_list`] and not yet be cleaned up; the

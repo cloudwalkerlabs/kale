@@ -1,5 +1,5 @@
 use crate::widgets::WithModifier;
-use speck_core::{Component, SetupContext};
+use kale_core::{Component, SetupContext};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ScrollDirection {

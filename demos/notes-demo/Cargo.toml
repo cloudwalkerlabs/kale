@@ -8,17 +8,17 @@ publish.workspace = true
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["speck-ui/gtk"]
+gtk = ["kale/gtk"]
 
 [dependencies]
-speck-ui.workspace = true
+kale.workspace = true
 
 [dev-dependencies]
-speck-ui = { workspace = true, features = ["test-utils"] }
+kale = { workspace = true, features = ["test-utils"] }
 
-[package.metadata.speck]
+[package.metadata.kale]
 name = "Notes Demo"
 identifier = "io.cloudwalkerlabs.reactive.notesdemo"
 
-[package.metadata.speck.android]
+[package.metadata.kale.android]
 min_sdk = 26

@@ -1,10 +1,10 @@
-# Speck UI brand mark
+# Kale brand mark
 
 <p>
-  <img src="./lockup-horizontal.svg" alt="Speck UI" height="64">
+  <img src="./lockup-horizontal.svg" alt="Kale" height="64">
 </p>
 
-The mark is called **Settle**: three discs resting on one shared base point, getting smaller and stronger in colour until they end in a solid speck. It doesn't try to picture how the framework works. It is a small, calm shape built around a single speck, which is where the name comes from.
+The mark is called **Settle**. Three discs of increasing colour intensity share a base point.
 
 ## Files
 
@@ -28,7 +28,7 @@ On a 100-unit grid:
 | --- | --- | --- |
 | Outer | (50, 50) | 34 |
 | Middle | (50, 63) | 21 |
-| Speck | (50, 74) | 10 |
+| Inner | (50, 74) | 10 |
 
 - Every disc touches the same base point, (50, 84). That shared base is the idea of the mark, so keep it exact when redrawing.
 - Each radius is roughly 1.6 times the next, so the steps look even.
@@ -38,11 +38,10 @@ On a 100-unit grid:
 
 | Role | Hex |
 | --- | --- |
-| Speck (brand blue) | `#2F6BFF` |
+| Inner disc (brand blue) | `#2F6BFF` |
 | Middle disc | `#9BB8FF` |
 | Outer disc | `#DEE7FF` |
-| Wordmark "Speck" | `#111318` |
-| Wordmark "UI" | `#6B7280` |
+| Wordmark "Kale" | `#111318` |
 
 The discs are solid colours, not transparent layers, so the mark looks the same on any background. They match the brand blue at 16% over white for the outer disc, and a further 38% layered on top for the middle one.
 
@@ -52,10 +51,7 @@ Keep the tile, and anything behind the mark, light. The mark was designed for wh
 
 ## Wordmark
 
-"Speck UI" is set in [Space Grotesk](https://github.com/floriankarsten/space-grotesk) (SIL Open Font License), with letter spacing of −0.02 em:
-
-- "Speck" in SemiBold (600), ink `#111318`.
-- "UI" in Medium (500), grey `#6B7280`.
+"Kale" is set in [Space Grotesk](https://github.com/floriankarsten/space-grotesk) (SIL Open Font License), in SemiBold (600) with letter spacing of −0.02 em.
 
 In the horizontal lockup, the wordmark's capital letters are centred on the mark's height.
 

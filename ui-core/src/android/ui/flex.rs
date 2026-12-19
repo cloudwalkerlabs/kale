@@ -1,5 +1,5 @@
 //! `Flex` as a [`ViewGroupLayout`] that runs Taffy over the children of a
-//! `SpeckLayout`.
+//! `KaleLayout`.
 //!
 //! Taffy works in dp so modifier values mean the same on every platform; the
 //! conversion to and from pixels happens only at this boundary.
@@ -15,7 +15,7 @@ use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
 use jni::objects::JValue;
-use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use kale_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -33,7 +33,7 @@ struct FlexState {
     /// modifier, say) changes.
     tracker: FunctionTracker,
     /// Tracks cache validity across nested measure/layout passes and
-    /// `SpeckLayout.requestLayout()` invalidations.
+    /// `KaleLayout.requestLayout()` invalidations.
     cache: LayoutPassCache,
     /// Set by the child measurer whenever a child view is probed via
     /// `measure_child` (a Taffy cache miss).
@@ -170,7 +170,7 @@ impl FlexState {
         // Probing children through `View.measure` (e.g. `AT_MOST 0` for
         // `MinContent`) mutates their internal measure state (such as
         // `TextView.mLayout`) while bypassing `View.measure` on this
-        // `SpeckLayout` itself. If this query misses Taffy's cache and
+        // `KaleLayout` itself. If this query misses Taffy's cache and
         // probes any child, force layout on this view so the parent's
         // subsequent `measure(EXACTLY)` + `layout()` cannot cache-skip our
         // `onLayout`, which must re-measure children at their final sizes.

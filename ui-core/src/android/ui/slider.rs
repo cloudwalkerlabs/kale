@@ -6,7 +6,7 @@ use crate::Prop;
 use crate::android::callback::new_callback;
 use crate::widgets::{self, NativeView};
 use jni::objects::{JObject, JValue};
-use speck_core::Signal;
+use kale_core::Signal;
 use std::ops::Range;
 
 pub type Slider = NativeView<crate::android::JavaObject, SeekBarView>;

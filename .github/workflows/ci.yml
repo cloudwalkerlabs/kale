@@ -39,7 +39,7 @@ jobs:
       - run: cargo test --workspace
 
   # ui-core can type-check its Apple backends from Linux. The Apple demos
-  # enable native logging through speck-ui, whose C shim needs the Apple SDK.
+  # enable native logging through kale, whose C shim needs the Apple SDK.
   check:
     name: check ${{ matrix.name }}
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
@@ -47,19 +47,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: speck-ui-core gtk
+          - name: kale-ui-core gtk
             target: x86_64-unknown-linux-gnu
-            args: -p speck-ui-core --features gtk
+            args: -p kale-ui-core --features gtk
             gtk: true
-          - name: speck-ui-core appkit
+          - name: kale-ui-core appkit
             target: aarch64-apple-darwin
-            args: -p speck-ui-core --features appkit
-          - name: speck-ui-core uikit
+            args: -p kale-ui-core --features appkit
+          - name: kale-ui-core uikit
             target: aarch64-apple-ios
-            args: -p speck-ui-core --features uikit
-          - name: speck-ui-core android
+            args: -p kale-ui-core --features uikit
+          - name: kale-ui-core android
             target: aarch64-linux-android
-            args: -p speck-ui-core --features android
+            args: -p kale-ui-core --features android
           - name: flex-demo macos
             target: aarch64-apple-darwin
             args: -p flex-demo
@@ -114,7 +114,7 @@ jobs:
       - run: cargo check --target ${{ matrix.target }} ${{ matrix.args }}
 
   # The Gradle side of Android: the plugin's unit tests, then a real APK build
-  # of the demo through `cargo speck`, which exercises the generated project,
+  # of the demo through `cargo kale`, which exercises the generated project,
   # the plugin and android-lib (both via includeBuild) and cargo-ndk together.
   android:
     name: android gradle
@@ -128,7 +128,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          # The ABIs a debug `cargo speck build` produces without a device.
+          # The ABIs a debug `cargo kale build` produces without a device.
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
@@ -137,9 +137,9 @@ jobs:
         with:
           tool: cargo-ndk
       - name: Gradle plugin tests
-        run: cargo-speck/templates/android/gradlew -p speck-gradle-plugin test
+        run: cargo-kale/templates/android/gradlew -p kale-gradle-plugin test
       - name: Build flex-demo APK
-        run: cargo run -p cargo-speck -- speck build --target android -p flex-demo
+        run: cargo run -p cargo-kale -- kale build --target android -p flex-demo
 
   windows:
     name: test & check (windows)
@@ -149,5 +149,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - run: cargo check -p speck-ui-core --features winui
+      - run: cargo check -p kale-ui-core --features winui
       - run: cargo check -p flex-demo -p widgets-demo -p text-demo -p list-demo

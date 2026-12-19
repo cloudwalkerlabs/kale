@@ -1,5 +1,5 @@
 use crate::widgets::WithModifier;
-use speck_core::{Component, Signal};
+use kale_core::{Component, Signal};
 
 /// Selects one of a reactive set of choices using the platform's native UI.
 /// An out-of-range selection is shown as empty. Only user actions invoke

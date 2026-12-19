@@ -1,5 +1,5 @@
-use speck_ui::core::ContextKey;
-use speck_ui::prelude::*;
+use kale::core::ContextKey;
+use kale::prelude::*;
 
 mod account;
 mod actions;
@@ -35,7 +35,7 @@ fn setup_view(ctx: &mut SetupContext) {
     let app = ctx.use_context(&APP).expect("app state").read();
     app.start(ctx);
     let (width, height) =
-        if cfg!(debug_assertions) && std::env::var_os("SPECK_JMAP_COMPACT").is_some() {
+        if cfg!(debug_assertions) && std::env::var_os("KALE_JMAP_COMPACT").is_some() {
             (780.0, 680.0)
         } else {
             (1180.0, 720.0)
@@ -172,7 +172,7 @@ fn narrow_mail(ctx: &mut SetupContext, app: App, modifier: Modifier) {
     });
 
     let initial_drawer =
-        cfg!(debug_assertions) && std::env::var_os("SPECK_JMAP_OPEN_DRAWER").is_some();
+        cfg!(debug_assertions) && std::env::var_os("KALE_JMAP_OPEN_DRAWER").is_some();
     let drawer = ctx.create_signal(initial_drawer);
     let drawer_for_pane = drawer.clone();
     let app_for_pane = app.clone();
@@ -303,7 +303,7 @@ fn column(gap: usize) -> Flex {
     )
 }
 
-fn fill(layout: &speck_ui::widgets::FlexScope) -> Modifier {
+fn fill(layout: &kale::widgets::FlexScope) -> Modifier {
     Modifier::new()
         .with(layout.flex_grow(), 1.0_f32)
         .with(layout.flex_shrink(), 1.0_f32)
@@ -320,4 +320,4 @@ fn muted(text: impl Signal<Value = String> + 'static) -> Label {
     Label::new(text).color(Color::SecondaryLabel.into_signal())
 }
 
-speck_ui::app!(state = setup_state, view = setup_view);
+kale::app!(state = setup_state, view = setup_view);

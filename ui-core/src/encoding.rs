@@ -7,7 +7,7 @@
 ///
 /// # Examples
 /// ```
-/// use speck_ui_core::encoding::utf16_offset_to_codepoint;
+/// use kale_ui_core::encoding::utf16_offset_to_codepoint;
 /// let s = "A🦀B"; // 🦀 is U+1F980, a surrogate pair in UTF-16
 /// assert_eq!(utf16_offset_to_codepoint(s, 0), 0); // before 'A'
 /// assert_eq!(utf16_offset_to_codepoint(s, 1), 1); // before 🦀
@@ -32,7 +32,7 @@ pub fn utf16_offset_to_codepoint(s: &str, utf16_offset: usize) -> usize {
 ///
 /// # Examples
 /// ```
-/// use speck_ui_core::encoding::codepoint_to_utf16_offset;
+/// use kale_ui_core::encoding::codepoint_to_utf16_offset;
 /// let s = "A🦀B";
 /// assert_eq!(codepoint_to_utf16_offset(s, 0), 0); // before 'A'
 /// assert_eq!(codepoint_to_utf16_offset(s, 1), 1); // before 🦀
@@ -52,7 +52,7 @@ pub fn codepoint_to_utf16_offset(s: &str, codepoint_index: usize) -> usize {
 ///
 /// # Examples
 /// ```
-/// use speck_ui_core::encoding::byte_to_utf16_offset;
+/// use kale_ui_core::encoding::byte_to_utf16_offset;
 /// let s = "aé🦀";
 /// assert_eq!(byte_to_utf16_offset(s, 1), 1); // after 'a'
 /// assert_eq!(byte_to_utf16_offset(s, 3), 2); // after 'é' (2 bytes, 1 unit)
@@ -73,7 +73,7 @@ pub fn byte_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
 ///
 /// # Examples
 /// ```
-/// use speck_ui_core::encoding::utf16_to_byte_offset;
+/// use kale_ui_core::encoding::utf16_to_byte_offset;
 /// let s = "aé🦀";
 /// assert_eq!(utf16_to_byte_offset(s, 2), 3);
 /// assert_eq!(utf16_to_byte_offset(s, 3), 7); // mid-surrogate rounds up
@@ -94,7 +94,7 @@ pub fn utf16_to_byte_offset(s: &str, utf16_offset: usize) -> usize {
 ///
 /// # Examples
 /// ```
-/// use speck_ui_core::encoding::byte_to_codepoint;
+/// use kale_ui_core::encoding::byte_to_codepoint;
 /// assert_eq!(byte_to_codepoint("aé🦀", 7), 3);
 /// ```
 pub fn byte_to_codepoint(s: &str, byte_offset: usize) -> usize {
@@ -108,7 +108,7 @@ pub fn byte_to_codepoint(s: &str, byte_offset: usize) -> usize {
 ///
 /// # Examples
 /// ```
-/// use speck_ui_core::encoding::codepoint_to_byte;
+/// use kale_ui_core::encoding::codepoint_to_byte;
 /// assert_eq!(codepoint_to_byte("aé🦀", 2), 3);
 /// assert_eq!(codepoint_to_byte("aé🦀", 9), 7);
 /// ```

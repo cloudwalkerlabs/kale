@@ -6,13 +6,13 @@ use crate::widgets::{
     self, COLOR_SCHEME, CanvasSize, Color, ColorScheme, DrawContext, LineCap, LineJoin, Modifier,
     NativeView, Path, PathSegment, Point, Rect, StrokeStyle, WithModifier,
 };
+use kale_core::{Component, FunctionTracker, SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, Image as XamlImage};
 use naui_winui3::Microsoft::UI::Xaml::Media::{ImageSource, SolidColorBrush, Stretch};
 use naui_winui3::Microsoft::UI::Xaml::{
     RoutedEventHandler, SizeChangedEventHandler, XamlRoot, XamlRootChangedEventArgs,
 };
-use speck_core::{Component, FunctionTracker, SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;

@@ -1,6 +1,6 @@
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     ctx.child(Window::new("ui-core flex demo", flex_demo, 560.0, 360.0));

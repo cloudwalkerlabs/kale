@@ -7,7 +7,7 @@ use glib::object::Cast;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
 use gtk4::prelude::{ButtonExt, WidgetExt};
-use speck_core::{Component, SetupContext, Signal};
+use kale_core::{Component, SetupContext, Signal};
 
 pub struct Button {
     view: NativeView<gtk4::Widget, gtk4::Button>,

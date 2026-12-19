@@ -2,11 +2,11 @@ use super::flex::invalidate_layout;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::{ButtonRole, Color, Modifier, NativeView, WithModifier, use_theme};
 use crate::{Prop, apple_view_props, widgets};
+use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::{ClassType, sel};
 use objc2_app_kit::{NSButton, NSColor, NSView};
 use objc2_foundation::{MainThreadMarker, NSString};
-use speck_core::{Component, SetupContext, Signal};
 
 pub struct Button {
     view: NativeView<Retained<NSView>, Retained<NSButton>>,

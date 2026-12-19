@@ -1,6 +1,6 @@
 //! Debug-only in-process screenshot capture using WinUI's `RenderTargetBitmap`.
 //!
-//! Triggered only when `SPECK_WINUI_SCREENSHOT=<output.png>` is set in the
+//! Triggered only when `KALE_WINUI_SCREENSHOT=<output.png>` is set in the
 //! environment. Captures the rendered XAML visual tree directly from WinUI's
 //! compositor (working reliably even in headless / disconnected Windows
 //! sessions where GDI `BitBlt` and `PrintWindow` cannot read DirectComposition).
@@ -46,7 +46,7 @@ fn find_render_target_bitmap_iface(obj: &IInspectable) -> windows_core::Result<*
 }
 
 pub(crate) fn maybe_schedule(window: &XamlWindow, root: &UIElement) {
-    let Ok(path) = std::env::var("SPECK_WINUI_SCREENSHOT") else {
+    let Ok(path) = std::env::var("KALE_WINUI_SCREENSHOT") else {
         return;
     };
     let path = PathBuf::from(path);
@@ -54,7 +54,7 @@ pub(crate) fn maybe_schedule(window: &XamlWindow, root: &UIElement) {
         return;
     };
 
-    let delay_ms: u64 = std::env::var("SPECK_WINUI_SCREENSHOT_DELAY_MS")
+    let delay_ms: u64 = std::env::var("KALE_WINUI_SCREENSHOT_DELAY_MS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(800);

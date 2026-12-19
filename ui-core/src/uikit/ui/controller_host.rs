@@ -6,7 +6,7 @@ use objc2_ui_kit::{UIView, UIViewAutoresizing, UIViewController};
 define_class!(
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckControllerHost"]
+    #[name = "KaleControllerHost"]
     #[ivars = Retained<UIViewController>]
     pub(super) struct ControllerHost;
 

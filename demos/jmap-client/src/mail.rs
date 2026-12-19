@@ -1,6 +1,6 @@
 use std::{collections::HashSet, rc::Rc};
 
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
 use crate::{
     fixtures::{self, SampleFolder, SampleId},
@@ -239,7 +239,7 @@ impl Mail {
             |request: Option<Request>| async move {
                 let request = request?;
                 let id = request.id;
-                let work = speck_ui::run_in_background(async move {
+                let work = kale::run_in_background(async move {
                     request
                         .reader
                         .page(&request.folder, request.cursor.as_ref())
@@ -280,7 +280,7 @@ impl Mail {
             |request: Option<DetailRequest>| async move {
                 let request = request?;
                 let sequence = request.sequence;
-                let result = speck_ui::run_in_background(async move {
+                let result = kale::run_in_background(async move {
                     request.reader.detail(&request.message).await
                 })
                 .await
@@ -302,10 +302,11 @@ impl Mail {
             |request: Option<ChangeRequest>| async move {
                 let request = request?;
                 let id = request.id;
-                let result = speck_ui::run_in_background(async move {
-                    request.reader.apply(&request.changes).await
-                })
-                .await;
+                let result =
+                    kale::run_in_background(
+                        async move { request.reader.apply(&request.changes).await },
+                    )
+                    .await;
                 Some((id, result.unwrap_or(Err(Error::Network))))
             },
         );
@@ -1044,7 +1045,7 @@ fn online_ids(ids: &[MessageId]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use speck_ui::core::ReactiveScope;
+    use kale::core::ReactiveScope;
 
     #[test]
     fn sample_refresh_keeps_loaded_pages_and_selection_until_folder_changes() {
@@ -1573,8 +1574,8 @@ mod tests {
     #[test]
     fn search_chrome_retains_query_and_scroll_across_selection_and_clears_on_escape() {
         use crate::filter::Filter;
-        use speck_ui::testing::{MockLabel, MockList, MockPlatform, TestHarness};
-        use speck_ui::widgets::NavigationStack as GenericNavStack;
+        use kale::testing::{MockLabel, MockList, MockPlatform, TestHarness};
+        use kale::widgets::NavigationStack as GenericNavStack;
         use std::cell::RefCell;
 
         #[derive(Clone, Copy)]
