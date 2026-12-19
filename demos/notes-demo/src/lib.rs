@@ -5,10 +5,10 @@
 //! - `APP_LIFECYCLE`, `LOCALE`, and `LAYOUT_DIRECTION` system contexts
 //! - Headless component tests in `cargo test` using `TestHarness`
 
-use speck_ui::core::{
+use kale::core::{
     Component, ContextKey, IntoSignal, ReadStoredSignal, SetupContext, Show, Signal, StoredSignal,
 };
-use speck_ui::widgets::{
+use kale::widgets::{
     APP_LIFECYCLE, Accessibility, AccessibilityRole, AlignItems, AppLifecycle, Button, ButtonRole,
     Color, CommonModifiers, Divider, DividerOrientation, EdgeInsets, Flex, FlexDirection,
     FlexProps, FlexUnit, FontWeight, JustifyContent, LAYOUT_DIRECTION, LOCALE, Label,
@@ -17,7 +17,7 @@ use speck_ui::widgets::{
 };
 use std::rc::Rc;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
@@ -38,7 +38,7 @@ impl NotesStore {
         let seed: Rc<[Note]> = Rc::from([
             Note {
                 id: 1,
-                text: "Read Speck UI manual".to_string(),
+                text: "Read Kale manual".to_string(),
                 pinned: true,
             },
             Note {
@@ -96,9 +96,9 @@ impl NotesStore {
 static NOTES_STORE: ContextKey<NotesStore> = ContextKey::new();
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(<speck_ui::DefaultPlatform as Platform>::Window::new(
+    ctx.child(<kale::DefaultPlatform as Platform>::Window::new(
         "Notes Demo",
-        notes_screen::<speck_ui::DefaultPlatform>,
+        notes_screen::<kale::DefaultPlatform>,
         540.0,
         560.0,
     ));
@@ -370,14 +370,14 @@ fn note_row<P: Platform>(item: ReadStoredSignal<Note>) -> impl Component + 'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use speck_ui::testing::{MockPlatform, TestHarness};
+    use kale::testing::{MockPlatform, TestHarness};
 
     #[test]
     fn renders_seed_notes_and_adds_new_note() {
         let harness = TestHarness::new(notes_screen::<MockPlatform>);
 
         assert!(harness.has_label("Showing 2 of 2 notes"));
-        assert!(harness.has_label("★ Read Speck UI manual"));
+        assert!(harness.has_label("★ Read Kale manual"));
         assert!(harness.has_label("Write headless MockPlatform tests"));
 
         assert!(harness.type_text("Ship v0.1 crates"));
@@ -397,7 +397,7 @@ mod tests {
         assert!(harness.set_toggle(true));
         harness.tick();
         assert!(harness.has_label("Showing 1 of 2 notes"));
-        assert!(harness.has_label("★ Read Speck UI manual"));
+        assert!(harness.has_label("★ Read Kale manual"));
         assert!(!harness.has_label("Write headless MockPlatform tests"));
 
         assert!(harness.set_toggle(false));

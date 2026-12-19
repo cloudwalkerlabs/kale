@@ -1,20 +1,20 @@
 use super::flex::invalidate_layout;
 use crate::widgets::{self, NativeView};
 use block2::RcBlock;
+use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, define_class, msg_send};
 use objc2_foundation::{NSArray, NSString};
 use objc2_ui_kit::{
     UIAction, UIButton, UIControlState, UIMenu, UIMenuElement, UIMenuElementState, UIView,
 };
-use speck_core::Signal;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 define_class!(
     #[unsafe(super(UIButton))]
     #[thread_kind = objc2::MainThreadOnly]
-    #[name = "SpeckPicker"]
+    #[name = "KalePicker"]
     pub struct PickerButton;
 );
 

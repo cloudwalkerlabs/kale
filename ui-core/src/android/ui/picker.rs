@@ -3,15 +3,15 @@ use crate::android::{JavaObject, callback::new_callback};
 use crate::widgets::{self, NativeView};
 use jni::Env;
 use jni::objects::{JObject, JValue};
-use speck_core::Signal;
+use kale_core::Signal;
 
 #[derive(Clone)]
 pub struct PickerButton(JavaObject);
 
 pub type Picker = NativeView<JavaObject, PickerButton>;
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckPicker";
-const SET_CALLBACK: &str = "(Lio/cloudwalkerlabs/speck/NativeCallback;)V";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KalePicker";
+const SET_CALLBACK: &str = "(Lio/cloudwalkerlabs/kale/NativeCallback;)V";
 
 pub(crate) fn register_class(env: &mut Env) {
     let class = env.find_class(jni::strings::JNIString::new(CLASS));

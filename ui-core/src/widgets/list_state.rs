@@ -1,4 +1,4 @@
-use speck_core::{ReadStoredSignal, SetupContext, Signal, StoredSignal};
+use kale_core::{ReadStoredSignal, SetupContext, Signal, StoredSignal};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -301,7 +301,7 @@ impl VisibleRows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use speck_core::ReactiveScope;
+    use kale_core::ReactiveScope;
     use std::cell::RefCell;
     use std::task::{Context, Waker};
 

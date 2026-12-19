@@ -2,7 +2,7 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 /// Formats a JMAP `receivedAt` timestamp the way mail clients display it:
 /// the time for messages received today, the weekday for the past week, and
-/// the day and month before that. Speck UI has no locale-aware date
+/// the day and month before that. Kale has no locale-aware date
 /// formatting, so this demo formats in English; see the gap log.
 pub fn received(received_at: &str) -> String {
     let Ok(timestamp) = received_at.parse::<Timestamp>() else {

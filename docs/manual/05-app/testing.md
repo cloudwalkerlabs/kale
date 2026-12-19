@@ -1,6 +1,6 @@
 # Testing Components
 
-You don't need an iOS Simulator, Android Emulator, or display server to test your Speck UI components. Speck UI includes a headless **`MockPlatform`** and **`TestHarness`** that run your real reactive graph, effects, navigation, modals, and layout metadata in-memory inside standard `cargo test`.
+You don't need an iOS Simulator, Android Emulator, or display server to test your Kale UI components. Kale UI includes a headless **`MockPlatform`** and **`TestHarness`** that run your real reactive graph, effects, navigation, modals, and layout metadata in-memory inside standard `cargo test`.
 
 ---
 
@@ -24,18 +24,18 @@ In your crate's `Cargo.toml`, enable `test-utils` under `[dev-dependencies]`:
 
 ```toml
 [dev-dependencies]
-speck-ui = { version = "...", features = ["test-utils"] }
+kale = { version = "...", features = ["test-utils"] }
 ```
 
-This unlocks `speck_ui::testing::{MockPlatform, TestHarness, ...}`.
+This unlocks `kale::testing::{MockPlatform, TestHarness, ...}`.
 
 ---
 
 ## 2. Writing a Component Test
 
 ```rust
-use speck_ui::core::{Component, IntoSignal, SetupContext, Signal};
-use speck_ui::widgets::{Button, Flex, FlexProps, Label, Platform};
+use kale::core::{Component, IntoSignal, SetupContext, Signal};
+use kale::widgets::{Button, Flex, FlexProps, Label, Platform};
 
 pub fn counter_view<P: Platform>(ctx: &mut SetupContext) {
     let count = ctx.create_signal(0_i32);
@@ -55,7 +55,7 @@ pub fn counter_view<P: Platform>(ctx: &mut SetupContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use speck_ui::testing::{MockPlatform, TestHarness};
+    use kale::testing::{MockPlatform, TestHarness};
 
     #[test]
     fn clicking_increment_updates_label() {

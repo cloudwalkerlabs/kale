@@ -1,4 +1,4 @@
-# Speck UI theme provider
+# Kale UI theme provider
 
 **Status** — Milestones 1–3 (provider, tokens, reference screen, stock-control theme defaults, manual documentation, all-five-backend visual verification, and follow-up prioritization) implemented and verified on this branch.
 
@@ -6,7 +6,7 @@ An app should be able to define its visual identity once and use it across AppKi
 
 ## Starting point
 
-Speck UI already has platform semantic and explicit sRGB colors, the host's reactive `COLOR_SCHEME`, text styling on `Label`, and `SurfaceStyle` on `Flex` and `Stack`. Buttons expose native emphasis through `ButtonRole`. `Pressable` hosts custom content with native button behavior. These are sufficient for app-defined headings and cards. The gaps are a shared way to supply theme values and portable styling for stock controls.
+Kale UI already has platform semantic and explicit sRGB colors, the host's reactive `COLOR_SCHEME`, text styling on `Label`, and `SurfaceStyle` on `Flex` and `Stack`. Buttons expose native emphasis through `ButtonRole`. `Pressable` hosts custom content with native button behavior. These are sufficient for app-defined headings and cards. The gaps are a shared way to supply theme values and portable styling for stock controls.
 
 See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [architecture principles](architecture-principles.md).
 
@@ -23,7 +23,7 @@ See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [arc
 
 ### 1. Provider, tokens, and reference screen — **Done**
 
-1. [x] Add the theme types (`Theme`, `ThemeColors`, `ThemeTypography`, `TextStyle`, `ThemeSpacing`, `THEME`, `use_theme`, `ThemeProvider`) under [`ui-core/src/widgets/theme.rs`](../ui-core/src/widgets/theme.rs) and export them from the [facade](../speck-ui/src/lib.rs). Uses the same context path for real backends and `MockPlatform`.
+1. [x] Add the theme types (`Theme`, `ThemeColors`, `ThemeTypography`, `TextStyle`, `ThemeSpacing`, `THEME`, `use_theme`, `ThemeProvider`) under [`ui-core/src/widgets/theme.rs`](../ui-core/src/widgets/theme.rs) and export them from the [facade](../kale/src/lib.rs). Uses the same context path for real backends and `MockPlatform`.
 2. [x] Extend [widgets-demo](../examples/widgets-demo/src/lib.rs) with one shared settings screen (`TabView` with the existing providerless `Widgets` tab preserved alongside the themed `Settings` tab). Includes a heading, cards, primary action (`Pressable`), editable field (`TextInput`), System/Light/Dark palette selector, and a nested accent override card.
 3. [x] Add a manual example in [modifiers-and-styling.md](manual/03-ui/modifiers-and-styling.md) showing the window-content provider, reusable components that project theme values into widget props, a nested override, and how to add an app-specific role through a custom `ContextKey`.
 
@@ -41,7 +41,7 @@ See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [arc
 | --- | --- | --- | --- | --- |
 | AppKit (`macOS`) | `NSTextField` `setTextColor`, `setFont` (`invalidate_layout`) | `NSButton::setBezelColor` | `NSTextView` `setTextColor`, `setInsertionPointColor`, `setDrawsBackground(false)`, custom `placeholder_color` in `drawRect:` | Native bezel pressed/hover/focus/disabled states; paint-only text updates preserve first responder, selection, and marked text |
 | UIKit (`iOS`) | `UILabel` `setTextColor`, `setFont` (`invalidate_layout`) | `UIButton` `setBackgroundColor`, contrasting `setTitleColor_forState` (`Normal`/`Highlighted`/`Disabled`), disabled alpha | `UITextView` `setTextColor`, `setBackgroundColor(clearColor)`, placeholder `UILabel::setTextColor` | Highlighted/disabled title and alpha dimming; paint-only updates preserve first responder, selection, and marked text |
-| Android (`View`) | `TextView` `setTextColor`, `setTextSize`, `setTypeface` | `Button` 2-state `ColorStateList` (`-state_enabled`, default) on `setBackgroundTintList` and contrasting `setTextColor` | `SpeckEditText` 2-state `ColorStateList` on `setTextColor`, `setHintTextColor` | Native ripple on press/focus, dimmed disabled state, and paint-only updates preserving focus, selection, and `SPAN_COMPOSING` |
+| Android (`View`) | `TextView` `setTextColor`, `setTextSize`, `setTypeface` | `Button` 2-state `ColorStateList` (`-state_enabled`, default) on `setBackgroundTintList` and contrasting `setTextColor` | `KaleEditText` 2-state `ColorStateList` on `setTextColor`, `setHintTextColor` | Native ripple on press/focus, dimmed disabled state, and paint-only updates preserving focus, selection, and `SPAN_COMPOSING` |
 | GTK 4 | `gtk4::Label` scoped `CssProvider` + Pango `AttrList` | `button.suggested-action` scoped `CssProvider` (hover/active shaded, disabled opacity; `Color::Accent` keeps native CSS) | `gtk4::TextView` scoped `CssProvider` (`background-color: transparent`, `color`, `caret-color`, `:disabled` opacity) + placeholder `gtk4::Label` `CssProvider` | Native `:focus-visible` outline, hover/active/disabled states; CSS updates preserve buffer, focus, and IME preedit |
 | WinUI 3 (`Windows`) | `TextBlock` `SetForeground`, `SetFontSize`, `SetFontWeight` (`InvalidateMeasure`) | `AccentButtonStyle` + per-control `Resources` (`AccentButtonBackground*` / `AccentButtonForeground*` for rest/hover/pressed) + `SetBackground`/`SetForeground`; `Color::Accent` keeps native style | `TextBox` `SetForeground`/`SetPlaceholderForeground` + per-control `Resources` (`TextControlForeground*`, `TextControlPlaceholderForeground*`, transparent `TextControlBackground*`) | Native Fluent focus visual, hover/pressed transitions, and native `AccentButtonBackgroundDisabled` / `TextControlForegroundDisabled`; resource updates preserve focus, selection, and IME composition |
 
@@ -49,18 +49,18 @@ See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [arc
 
 **Milestone 2 verification recorded:**
 - **Widget binding (headless `MockPlatform` / `TestHarness`)**: Added 3 unit tests in `ui-core/src/widgets/theme.rs` (8 total) covering `Label` defaults, heading opt-in, single-property overrides, widget identity preservation on color updates, layout invalidation on font-size updates, `ButtonRole::Primary` accent precedence (both `.role().accent()` and `.accent().role()` orderings) with destructive/default untouched, and `TextInput` color/placeholder precedence preserving selection and active IME composition across theme updates. All 8 pass on macOS (`aarch64-apple-darwin`) and Windows (`x86_64-pc-windows-msvc`).
-- **Builds**: `cargo fmt --all --check`, `cargo test --workspace` (macOS 27.2 — 107 `speck-ui-core`, 39 `core`, 9 `cargo-speck`, all doc-tests pass), `cargo check -p widgets-demo` across `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-linux-android`, and macOS `gtk`, plus full `cargo test -p speck-ui-core theme` and `cargo build -p widgets-demo` on Windows 11 (`10.0.26300`, WinUI 3).
-- **Native visuals (all five backends)**: Captured and attached Light and Dark Settings screenshots to PR #51 for **iOS 26.4 Simulator (UIKit)**, **Android 17 / API 37 Emulator (`emulator-5554`)**, **Windows 11 (`10.0.26300`, WinUI 3 via `SPECK_WINUI_SCREENSHOT`)**, **GTK 4 (macOS 27.2 via `SPECK_GTK_SCREENSHOT`)**, and **AppKit (macOS 27.2 via `SPECK_APPKIT_SCREENSHOT`)**, plus live Windows 11 UIAutomation verification (`Disabled` button `IsEnabled=False`, `TextInput` focus/edit/save, `Clear` destructive action, `Trigger nested action` tap, and live palette switch to Dark).
+- **Builds**: `cargo fmt --all --check`, `cargo test --workspace` (macOS 27.2 — 107 `kale-ui-core`, 39 `core`, 9 `cargo-kale`, all doc-tests pass), `cargo check -p widgets-demo` across `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-linux-android`, and macOS `gtk`, plus full `cargo test -p kale-ui-core theme` and `cargo build -p widgets-demo` on Windows 11 (`10.0.26300`, WinUI 3).
+- **Native visuals (all five backends)**: Captured and attached Light and Dark Settings screenshots to PR #51 for **iOS 26.4 Simulator (UIKit)**, **Android 17 / API 37 Emulator (`emulator-5554`)**, **Windows 11 (`10.0.26300`, WinUI 3 via `KALE_WINUI_SCREENSHOT`)**, **GTK 4 (macOS 27.2 via `KALE_GTK_SCREENSHOT`)**, and **AppKit (macOS 27.2 via `KALE_APPKIT_SCREENSHOT`)**, plus live Windows 11 UIAutomation verification (`Disabled` button `IsEnabled=False`, `TextInput` focus/edit/save, `Clear` destructive action, `Trigger nested action` tap, and live palette switch to Dark).
 
 ### 3. Document the supported surface — **Done**
 
 1. [x] Documented the complete supported theme surface in [modifiers-and-styling.md](manual/03-ui/modifiers-and-styling.md) (all `Theme` token types and defaults, stock-control theme mappings, explicit-prop precedence, paint-only vs. layout-invalidating update paths, per-backend native behavior and preserved interaction states, and boundaries for explicit layout/surface tokens and host chrome). Cross-linked theme defaults and new builder methods (`Button::accent`, `TextInput::color`, `TextInput::placeholder_color`) in [widgets-overview.md](manual/03-ui/widgets-overview.md), [text-input.md](manual/03-ui/text-input.md), [docs/manual/README.md](manual/README.md), and [docs/README.md](README.md).
 2. [x] Recorded Light and Dark screenshots of the shared Settings reference screen across all five backends on PR #51 (not committed to git):
-   - **AppKit (macOS 27.2)** via `SPECK_APPKIT_SCREENSHOT`
+   - **AppKit (macOS 27.2)** via `KALE_APPKIT_SCREENSHOT`
    - **UIKit (iOS 26.4 Simulator, iPhone 17)** via `xcrun simctl io booted screenshot`
    - **Android (Android 17 / API 37 Emulator, `emulator-5554`)** via `adb screencap`
-   - **GTK 4 (macOS 27.2)** via `SPECK_GTK_SCREENSHOT`
-   - **WinUI 3 (Windows 11 10.0.26300 on `fanchao-win11`)** via `SPECK_WINUI_SCREENSHOT` (`RenderTargetBitmap`) + live UIAutomation checks
+   - **GTK 4 (macOS 27.2)** via `KALE_GTK_SCREENSHOT`
+   - **WinUI 3 (Windows 11 10.0.26300 on `fanchao-win11`)** via `KALE_WINUI_SCREENSHOT` (`RenderTargetBitmap`) + live UIAutomation checks
 3. [x] **Follow-up prioritization based on the demo:**
    - **Next (recommended): `Toggle` and `Slider` accent.** Settings and form screens rely heavily on switches and sliders alongside buttons and text inputs. Adding `.accent(...)` with a `theme.colors.accent` default follows the exact keyed-binder + per-property-precedence pattern established in Milestone 2 with low architectural risk across all five backends.
    - **Second (separate host-level PR): Native navigation & tab chrome appearance.** The Dark-on-Light captures show the Settings body switching cleanly while host chrome (e.g., the WinUI `TabView` strip and mobile status/tab bars) remains in the OS appearance. Supporting per-window/host appearance overrides (`NSWindow.appearance`, `overrideUserInterfaceStyle`, `RequestedTheme`, etc.) is valuable for apps offering an explicit Light/Dark toggle, but touches host lifecycle and should be designed independently.

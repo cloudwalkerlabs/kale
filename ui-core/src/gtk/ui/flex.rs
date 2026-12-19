@@ -5,7 +5,7 @@ use crate::widgets::{
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, SizeRequestMode, Widget, glib, graphene, gsk};
-use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
+use kale_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, RequestedAxis, RunMode, Size};
@@ -17,14 +17,14 @@ mod layout_imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct SpeckFlexLayout {
+    pub struct KaleFlexLayout {
         pub tree: RefCell<Option<Rc<RefCell<ViewTree>>>>,
         /// Queues a resize when a signal read while laying out (a child's
         /// modifier, say) changes.
         pub tracker: RefCell<Option<FunctionTracker>>,
     }
 
-    impl SpeckFlexLayout {
+    impl KaleFlexLayout {
         pub fn run_tracking<T>(&self, f: impl FnOnce() -> T) -> T {
             match self.tracker.borrow().as_ref() {
                 Some(tracker) => tracker.run_tracking(f),
@@ -34,15 +34,15 @@ mod layout_imp {
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for SpeckFlexLayout {
-        const NAME: &'static str = "SpeckFlexLayout";
-        type Type = super::SpeckFlexLayout;
+    impl ObjectSubclass for KaleFlexLayout {
+        const NAME: &'static str = "KaleFlexLayout";
+        type Type = super::KaleFlexLayout;
         type ParentType = gtk4::LayoutManager;
     }
 
-    impl ObjectImpl for SpeckFlexLayout {}
+    impl ObjectImpl for KaleFlexLayout {}
 
-    impl LayoutManagerImpl for SpeckFlexLayout {
+    impl LayoutManagerImpl for KaleFlexLayout {
         fn allocate(&self, _widget: &Widget, width: i32, height: i32, _baseline: i32) {
             let Some(tree) = self.tree.borrow().clone() else {
                 return;
@@ -108,13 +108,13 @@ mod layout_imp {
 }
 
 glib::wrapper! {
-    pub struct SpeckFlexLayout(ObjectSubclass<layout_imp::SpeckFlexLayout>)
+    pub struct KaleFlexLayout(ObjectSubclass<layout_imp::KaleFlexLayout>)
         @extends gtk4::LayoutManager;
 }
 
-impl SpeckFlexLayout {
+impl KaleFlexLayout {
     fn new(
-        scope: speck_core::ReactiveScope,
+        scope: kale_core::ReactiveScope,
         props: FlexProps,
         modifier: Modifier,
         component_id: ComponentId,
@@ -200,16 +200,16 @@ mod view_imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct SpeckFlexView;
+    pub struct KaleFlexView;
 
     #[glib::object_subclass]
-    impl ObjectSubclass for SpeckFlexView {
-        const NAME: &'static str = "SpeckFlexView";
-        type Type = super::SpeckFlexView;
+    impl ObjectSubclass for KaleFlexView {
+        const NAME: &'static str = "KaleFlexView";
+        type Type = super::KaleFlexView;
         type ParentType = Widget;
     }
 
-    impl ObjectImpl for SpeckFlexView {
+    impl ObjectImpl for KaleFlexView {
         fn dispose(&self) {
             while let Some(child) = self.obj().first_child() {
                 child.unparent();
@@ -217,23 +217,23 @@ mod view_imp {
         }
     }
 
-    impl WidgetImpl for SpeckFlexView {}
+    impl WidgetImpl for KaleFlexView {}
 }
 
 glib::wrapper! {
-    pub struct SpeckFlexView(ObjectSubclass<view_imp::SpeckFlexView>)
+    pub struct KaleFlexView(ObjectSubclass<view_imp::KaleFlexView>)
         @extends Widget;
 }
 
-impl SpeckFlexView {
+impl KaleFlexView {
     fn new() -> Self {
         glib::Object::new()
     }
 }
 
 struct ViewRegistry {
-    layout: SpeckFlexLayout,
-    parent: SpeckFlexView,
+    layout: KaleFlexLayout,
+    parent: KaleFlexView,
 }
 
 impl NativeViewRegistry<Widget> for ViewRegistry {
@@ -382,9 +382,9 @@ fn measure_native_view(
     available_space: Size<AvailableSpace>,
 ) -> Size<f32> {
     if let Some(layout) = view
-        .downcast_ref::<SpeckFlexView>()
+        .downcast_ref::<KaleFlexView>()
         .and_then(|flex| flex.layout_manager())
-        .and_then(|layout| layout.downcast::<SpeckFlexLayout>().ok())
+        .and_then(|layout| layout.downcast::<KaleFlexLayout>().ok())
     {
         return layout.measure_as_leaf(known_dimensions, available_space, view.size_request());
     }
@@ -436,8 +436,8 @@ impl Component for Flex {
             ..
         } = *self;
 
-        let flex_view = SpeckFlexView::new();
-        let layout = SpeckFlexLayout::new(
+        let flex_view = KaleFlexView::new();
+        let layout = KaleFlexLayout::new(
             ctx.scope(),
             props.read(),
             modifier.clone(),

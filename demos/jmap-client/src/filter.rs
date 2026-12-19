@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
 use crate::{Summary, assets::icons, design::*};
 

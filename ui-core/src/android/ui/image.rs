@@ -3,7 +3,7 @@ use crate::Prop;
 use crate::android::{ACTIVITY, JavaObject, java};
 use crate::widgets::{self, COLOR_SCHEME, Color, ContentFit, ImageCodec, NativeView, VectorAsset};
 use jni::objects::{JObject, JValue};
-use speck_core::{Signal, SignalExt};
+use kale_core::{Signal, SignalExt};
 use std::error::Error;
 
 pub type Image = NativeView<JavaObject, ImageView>;

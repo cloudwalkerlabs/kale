@@ -1,4 +1,4 @@
-//! `Stack` as a `SpeckLayout` running the shared [`StackLayout`]: children
+//! `Stack` as a `KaleLayout` running the shared [`StackLayout`]: children
 //! overlap in component order, each placed by the stack's alignment.
 //! Sizes are in dp, like Flex, so modifier values mean the same everywhere.
 
@@ -13,7 +13,7 @@ use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
 use jni::objects::JValue;
-use speck_core::{
+use kale_core::{
     BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;

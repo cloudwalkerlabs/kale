@@ -1,4 +1,4 @@
-use speck_core::ContextKey;
+use kale_core::ContextKey;
 
 /// Writing and horizontal layout direction for the UI.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

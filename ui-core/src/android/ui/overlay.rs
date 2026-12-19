@@ -6,11 +6,11 @@ use crate::widgets::{
 };
 use jni::Env;
 use jni::objects::{JObject, JValue};
-use speck_core::{SetupContext, Signal};
+use kale_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckDialogs";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
 
 pub(crate) fn register_class(env: &mut Env) {
     crate::android::app::register(env, CLASS, &[]);
@@ -128,7 +128,7 @@ impl AlertPlatform for super::platform::Android {
                     let dialog = java::call_static_object(
                         CLASS,
                         "showAlert",
-                        "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[I[Lio/cloudwalkerlabs/speck/NativeCallback;Lio/cloudwalkerlabs/speck/NativeCallback;)Landroid/app/AlertDialog;",
+                        "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[I[Lio/cloudwalkerlabs/kale/NativeCallback;Lio/cloudwalkerlabs/kale/NativeCallback;)Landroid/app/AlertDialog;",
                         &[
                             JValue::Object(activity.as_obj()),
                             JValue::Object(&j_title),
@@ -191,7 +191,7 @@ impl SheetPlatform for super::platform::Android {
                 let dialog = java::call_static_object(
                     CLASS,
                     "showSheet",
-                    "(Landroid/app/Activity;Landroid/view/View;FZZLio/cloudwalkerlabs/speck/NativeCallback;)Landroid/app/Dialog;",
+                    "(Landroid/app/Activity;Landroid/view/View;FZZLio/cloudwalkerlabs/kale/NativeCallback;)Landroid/app/Dialog;",
                     &[
                         JValue::Object(activity.as_obj()),
                         JValue::Object(view.as_obj()),
@@ -250,7 +250,7 @@ impl ContextMenuPlatform for super::platform::Android {
                     java::call_static_void(
                         CLASS,
                         "attachContextMenu",
-                        "(Landroid/view/View;[Ljava/lang/String;[Lio/cloudwalkerlabs/speck/NativeCallback;)V",
+                        "(Landroid/view/View;[Ljava/lang/String;[Lio/cloudwalkerlabs/kale/NativeCallback;)V",
                         &[
                             JValue::Object(view.as_obj()),
                             JValue::Object(&j_labels),

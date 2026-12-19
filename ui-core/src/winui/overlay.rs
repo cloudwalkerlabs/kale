@@ -3,6 +3,7 @@ use crate::widgets::{
     HostedView, NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet,
     row_content,
 };
+use kale_core::{SetupContext, Signal, StoredSignal};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueTimer};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     Border, Button as XamlButton, ContentControl, ContentDialog, ContentDialogResult, MenuFlyout,
@@ -13,7 +14,6 @@ use naui_winui3::Microsoft::UI::Xaml::{
     CornerRadius, FrameworkElement, HorizontalAlignment, RoutedEventHandler, TextWrapping,
     Thickness, UIElement, VerticalAlignment, Visibility, XamlRoot,
 };
-use speck_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -313,7 +313,7 @@ impl Drop for WinUISheetHandle {
 
 /// Hosts a sheet's root view inside a WinUI `ContentDialog`.
 ///
-/// Mirrors Android's `SpeckSheetContainer`: if the sheet contains a
+/// Mirrors Android's `KaleSheetContainer`: if the sheet contains a
 /// flex-growing `ScrollViewer` (`flex_basis: 0`) that collapsed to 0 height
 /// under `ContentDialog`'s auto-height measure pass, measures the scroll
 /// content's natural height, clamps to the available dialog height, and

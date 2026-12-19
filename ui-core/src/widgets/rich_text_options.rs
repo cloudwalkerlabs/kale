@@ -2,7 +2,7 @@ use super::{
     COLOR_SCHEME, Color, ColorScheme, FontWeight, HorizontalAlignment, LAYOUT_DIRECTION,
     LayoutDirection, RichText, TextAlignment, use_theme,
 };
-use speck_core::{SetupContext, Signal};
+use kale_core::{SetupContext, Signal};
 
 pub(crate) struct RichLabelOptions {
     text: Box<dyn Signal<Value = RichText>>,

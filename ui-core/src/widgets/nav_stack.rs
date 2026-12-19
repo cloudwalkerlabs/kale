@@ -1,4 +1,4 @@
-use speck_core::{ReadStoredSignal, SetupContext, Signal, SignalExt, StoredSignal};
+use kale_core::{ReadStoredSignal, SetupContext, Signal, SignalExt, StoredSignal};
 use std::rc::Rc;
 
 /// App-owned routes for a stack of screens. A stack always has a root route.
@@ -95,7 +95,7 @@ impl<R: 'static> NavStack<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use speck_core::ReactiveScope;
+    use kale_core::ReactiveScope;
 
     #[test]
     fn route_entries_preserve_identity_and_the_root_cannot_be_popped() {

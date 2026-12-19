@@ -2,7 +2,7 @@
 //!
 //! Rust owns real `UIView`s and signals call their setters directly. The app
 //! uses the scene-based lifecycle with two Rust-defined Objective-C classes,
-//! `SpeckAppDelegate` and `SpeckSceneDelegate`; see [`run_app`].
+//! `KaleAppDelegate` and `KaleSceneDelegate`; see [`run_app`].
 
 mod app;
 mod ui;

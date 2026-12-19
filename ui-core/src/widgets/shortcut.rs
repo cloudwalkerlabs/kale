@@ -1,4 +1,4 @@
-use speck_core::{ContextKey, SetupContext};
+use kale_core::{ContextKey, SetupContext};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

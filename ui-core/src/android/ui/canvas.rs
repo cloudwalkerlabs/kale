@@ -1,5 +1,5 @@
 //! Android [`Canvas`](crate::widgets::Canvas) backed by
-//! `io.cloudwalkerlabs.speck.SpeckCanvasView` (`android.graphics.Canvas`).
+//! `io.cloudwalkerlabs.kale.KaleCanvasView` (`android.graphics.Canvas`).
 
 use crate::android::JavaObject;
 use crate::android::java::{app_class, check, keep_app_class, with_env};
@@ -11,11 +11,11 @@ use jni::objects::{JClass, JObject, JValue};
 use jni::strings::JNIString;
 use jni::sys::{jfloat, jlong};
 use jni::{Env, EnvUnowned, NativeMethod};
-use speck_core::{Component, FunctionTracker, SetupContext};
+use kale_core::{Component, FunctionTracker, SetupContext};
 use std::ffi::c_void;
 use std::rc::Rc;
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckCanvasView";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleCanvasView";
 
 const OP_SAVE: i32 = 1;
 const OP_RESTORE: i32 = 2;
@@ -236,7 +236,7 @@ impl DrawContext for EncodedCanvas<'_> {
     }
 }
 
-/// Registers `SpeckCanvasView` native methods if the class is present in the
+/// Registers `KaleCanvasView` native methods if the class is present in the
 /// app's Android AAR. Missing classes are ignored during `JNI_OnLoad` so apps
 /// pinned to an older AAR that never mount a [`Canvas`] continue to start up.
 pub(crate) fn try_register_natives(env: &mut Env) {
@@ -295,7 +295,7 @@ extern "system" fn native_draw(
                 JValue::Object(&float_arr),
             ],
         );
-        check(env, result, "SpeckCanvasView.replay");
+        check(env, result, "KaleCanvasView.replay");
         env.delete_local_ref(int_arr);
         env.delete_local_ref(float_arr);
     });
@@ -324,8 +324,8 @@ impl widgets::Canvas for Canvas {
                     if app_class(CLASS).is_none() {
                         panic!(
                             "Canvas requires Java class `{CLASS}`, which was not found in the \
-                             Android AAR at startup; update `io.cloudwalkerlabs.speck:android-lib` \
-                             to a version that includes SpeckCanvasView"
+                             Android AAR at startup; update `io.cloudwalkerlabs.kale:android-lib` \
+                             to a version that includes KaleCanvasView"
                         );
                     }
                     super::CanvasView(super::new_view(ctx, CLASS))

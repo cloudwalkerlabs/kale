@@ -1,7 +1,7 @@
 use crate::widgets::NativeViewRegistry;
+use kale_core::{ContextKey, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2_ui_kit::{UIView, UIWindowScene};
-use speck_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
 mod accessibility;

@@ -1,5 +1,5 @@
 use crate::widgets::WithModifier;
-use speck_core::{Component, Signal};
+use kale_core::{Component, Signal};
 
 /// A native switch backed by application state.
 pub trait Toggle: Component + WithModifier + Sized + 'static {

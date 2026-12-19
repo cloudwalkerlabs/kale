@@ -1,6 +1,6 @@
 # Architecture Principles
 
-This document captures the intended architectural direction for the Speck UI framework. It is aimed at contributors and agents making API or runtime decisions.
+This document captures the intended architectural direction for the Kale UI framework. It is aimed at contributors and agents making API or runtime decisions.
 
 ## Goals
 

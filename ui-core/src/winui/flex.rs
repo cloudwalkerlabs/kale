@@ -5,8 +5,8 @@ use crate::widgets::taffy::FlexTaffyContainer;
 use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
+use kale_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Panel;
-use speck_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;

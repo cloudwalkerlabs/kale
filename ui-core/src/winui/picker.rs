@@ -1,6 +1,6 @@
 use crate::widgets::{self, NativeView};
+use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{ComboBox, SelectionChangedEventHandler};
-use speck_core::Signal;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;

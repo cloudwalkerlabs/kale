@@ -1,12 +1,12 @@
 # Sheets, Alerts & Context Menus
 
-Modal overlays and contextual actions in Speck UI are declarative components driven by `StoredSignal<bool>` (or attached directly to a child widget for `ContextMenu`).
+Modal overlays and contextual actions in Kale UI are declarative components driven by `StoredSignal<bool>` (or attached directly to a child widget for `ContextMenu`).
 
 ---
 
 ## `Sheet`
 
-A `Sheet` presents modal content when its `open: StoredSignal<bool>` becomes `true`. When the user dismisses the sheet natively (e.g., swiping down on iOS or pressing Back on Android), Speck UI sets `open` back to `false` automatically.
+A `Sheet` presents modal content when its `open: StoredSignal<bool>` becomes `true`. When the user dismisses the sheet natively (e.g., swiping down on iOS or pressing Back on Android), Kale UI sets `open` back to `false` automatically.
 
 ```rust
 fn settings_trigger(ctx: &mut SetupContext) {
@@ -54,7 +54,7 @@ fn settings_trigger(ctx: &mut SetupContext) {
 
 Scrollable sheet bodies (such as a `ScrollView` using flex grow inside a column `Flex`) measure naturally against the available viewport height and scroll when content exceeds the viewport or when the soft keyboard (IME) is open—no hardcoded sheet height is required.
 
-On Android, `Sheet` presents inside a Material `BottomSheetDialog` whenever `com.google.android.material:material` is on the classpath (included automatically by `io.cloudwalkerlabs.speck.android.application` / `standalone-host`) and falls back to a platform `Dialog` with the same viewport-sizing, IME-avoidance, and focus-restoration behavior in minimal embedding hosts. Dismissal via Back, scrim tap, drag, or setting `open` to `false` updates `open` once and restores focus to the previously focused view. See [Upgrading an ejected native project](../../native-project-upgrades.md#material-components-and-bottom-sheets) for adding Material to a custom host.
+On Android, `Sheet` presents inside a Material `BottomSheetDialog` whenever `com.google.android.material:material` is on the classpath (included automatically by `io.cloudwalkerlabs.kale.android.application` / `standalone-host`) and falls back to a platform `Dialog` with the same viewport-sizing, IME-avoidance, and focus-restoration behavior in minimal embedding hosts. Dismissal via Back, scrim tap, drag, or setting `open` to `false` updates `open` once and restores focus to the previously focused view. See [Upgrading an ejected native project](../../native-project-upgrades.md#material-components-and-bottom-sheets) for adding Material to a custom host.
 
 ---
 

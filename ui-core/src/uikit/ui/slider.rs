@@ -1,10 +1,10 @@
 use crate::Prop;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::{self, NativeView};
+use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, sel};
 use objc2_ui_kit::{UIControlEvents, UISlider, UIView};
-use speck_core::Signal;
 use std::ops::Range;
 
 pub type Slider = NativeView<Retained<UIView>, Retained<UISlider>>;

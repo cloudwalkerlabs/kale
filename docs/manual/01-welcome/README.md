@@ -1,6 +1,6 @@
-# What is Speck UI?
+# What is Kale UI?
 
-**Speck UI** is a cross-platform native UI framework written in Rust. You write your app once in a single Rust crate, and it compiles to real native platform widgets on every target:
+**Kale UI** is a cross-platform native UI framework written in Rust. You write your app once in a single Rust crate, and it compiles to real native platform widgets on every target:
 
 | Target | Native Backend |
 |---|---|
@@ -12,18 +12,18 @@
 
 ## Design Philosophy
 
-Speck UI is built on three core ideas (see [Architecture Principles](../../architecture-principles.md) for the full design rationale):
+Kale UI is built on three core ideas (see [Architecture Principles](../../architecture-principles.md) for the full design rationale):
 
 1. **Fine-grained reactivity, no Virtual DOM.** Inspired by [SolidJS](https://www.solidjs.com/), a component's setup function runs **once**. Signals wire directly to individual native view properties, so updating a counter updates only that label's text — never diffing a tree of widget descriptions.
 2. **A shared cross-platform vocabulary for the common 80%.** Layout (`Flex`, `Stack`, `ScrollView`), controls (`Label`, `Button`, `TextInput`, `Toggle`, `Slider`, `Picker`), virtualized `List`/`LazyList`, navigation (`NavigationStack`, `TabView`), and modals (`Sheet`, `Alert`, `ContextMenu`) work across every backend through one API.
-3. **First-class native escape hatches.** Because every widget is a real native view participating in the platform's own layout pass, you can embed a native `MKMapView`, `SurfaceView`, or custom `NSView` inside a Speck UI `Flex` — or mount a Speck UI subtree inside an existing iOS, Android, or macOS app.
+3. **First-class native escape hatches.** Because every widget is a real native view participating in the platform's own layout pass, you can embed a native `MKMapView`, `SurfaceView`, or custom `NSView` inside a Kale UI `Flex` — or mount a Kale UI subtree inside an existing iOS, Android, or macOS app.
 
-## What Makes a Speck UI App Look Like?
+## What Makes a Kale UI App Look Like?
 
 ```rust
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     let count = ctx.create_signal(0_i32);
@@ -67,11 +67,11 @@ Notice what happens when you click **Increment**:
 
 ## How to Read This Manual
 
-- **Start with the mental model:** [Thinking in Fine-Grained Reactivity](./thinking-in-speck.md) explains *why* Speck UI works this way, what it gives you, and what trade-offs it makes.
-- **Get hands-on:** [Quick Start](./getting-started.md) walks through `cargo speck` and running your first app.
+- **Start with the mental model:** [Thinking in Fine-Grained Reactivity](./thinking-in-kale.md) explains *why* Kale UI works this way, what it gives you, and what trade-offs it makes.
+- **Get hands-on:** [Quick Start](./getting-started.md) walks through `cargo kale` and running your first app.
 - **Learn the runtime:** [Part 2: Core Reactivity](../02-reactivity/signals.md) covers signals, memos, effects, control flow, context, and async resources.
 - **Build real interfaces:** [Part 3: Building UI](../03-ui/widgets-overview.md) and [Part 4: Navigation & Overlays](../04-navigation/navigation-and-tabs.md) cover widgets, layout, forms, lists, and multi-screen flows.
 
 ---
 
-**Next:** [Thinking in Fine-Grained Reactivity →](./thinking-in-speck.md)
+**Next:** [Thinking in Fine-Grained Reactivity →](./thinking-in-kale.md)

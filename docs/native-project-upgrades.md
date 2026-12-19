@@ -1,6 +1,6 @@
 # Upgrading an ejected native project
 
-Ejecting gives an app ownership of its native project. A compatible framework upgrade should still deliver fixes to the build and runtime integration through a dependency update. For example, an Android app with a custom product flavor should receive a fix to the standard activity declaration by upgrading its Speck UI plugin and rebuilding that flavor.
+Ejecting gives an app ownership of its native project. A compatible framework upgrade should still deliver fixes to the build and runtime integration through a dependency update. For example, an Android app with a custom product flavor should receive a fix to the standard activity declaration by upgrading its Kale UI plugin and rebuilding that flavor.
 
 ## Ownership after ejection
 
@@ -16,13 +16,13 @@ Gradle wrappers, Android Gradle Plugin (AGP) versions and Xcode project formats 
 
 ## Android
 
-Generated and ejected apps use `io.cloudwalkerlabs.speck.android.application`. The convention composes the base Gradle plugin and adds a matching standalone-host AAR. Android merges the AAR's activity declaration into the app manifest. The Rust library name comes from the Cargo library target, so a flavor can change the application ID independently. Applications and libraries with a custom host can continue to apply `io.cloudwalkerlabs.speck.android`. See the [migration and manifest example](./getting-started.md#android-standalone-host-migration).
+Generated and ejected apps use `io.cloudwalkerlabs.kale.android.application`. The convention composes the base Gradle plugin and adds a matching standalone-host AAR. Android merges the AAR's activity declaration into the app manifest. The Rust library name comes from the Cargo library target, so a flavor can change the application ID independently. Applications and libraries with a custom host can continue to apply `io.cloudwalkerlabs.kale.android`. See the [migration and manifest example](./getting-started.md#android-standalone-host-migration).
 
 ### Material Components and bottom sheets
 
-Standalone apps (`io.cloudwalkerlabs.speck.android.application`) inherit `com.google.android.material:material` and `Theme.Material3.DayNight.NoActionBar` (`@style/SpeckStandaloneTheme`) from `standalone-host`, so `Sheet` automatically presents in a Material `BottomSheetDialog` with drag-to-dismiss, scrim, peek/expand detents, IME inset avoidance, and focus restoration.
+Standalone apps (`io.cloudwalkerlabs.kale.android.application`) inherit `com.google.android.material:material` and `Theme.Material3.DayNight.NoActionBar` (`@style/KaleStandaloneTheme`) from `standalone-host`, so `Sheet` automatically presents in a Material `BottomSheetDialog` with drag-to-dismiss, scrim, peek/expand detents, IME inset avoidance, and focus restoration.
 
-In an ejected or custom-host project that applies only `io.cloudwalkerlabs.speck.android` (without `standalone-host`), `android-lib` loads Material lazily via reflection (with conditional `-if` R8 consumer keep rules) and falls back to a platform `Dialog` with the same viewport sizing and IME contract if Material is absent. To opt into `BottomSheetDialog` in a custom or ejected host:
+In an ejected or custom-host project that applies only `io.cloudwalkerlabs.kale.android` (without `standalone-host`), `android-lib` loads Material lazily via reflection (with conditional `-if` R8 consumer keep rules) and falls back to a platform `Dialog` with the same viewport sizing and IME contract if Material is absent. To opt into `BottomSheetDialog` in a custom or ejected host:
 
 1. Add Material Components to the app module's `build.gradle.kts`:
    ```kotlin
@@ -30,22 +30,22 @@ In an ejected or custom-host project that applies only `io.cloudwalkerlabs.speck
        implementation("com.google.android.material:material:1.12.0")
    }
    ```
-2. Ensure the hosting Activity uses a Material (or `Theme.Material3.DayNight.*`) theme in `AndroidManifest.xml` / `res/values/themes.xml` so `BottomSheetDialog` resolves its Material surface, shape, and scrim attributes. Because these live in your own app module, they survive future upgrades of `io.cloudwalkerlabs.speck.android` and `android-lib`.
+2. Ensure the hosting Activity uses a Material (or `Theme.Material3.DayNight.*`) theme in `AndroidManifest.xml` / `res/values/themes.xml` so `BottomSheetDialog` resolves its Material surface, shape, and scrim attributes. Because these live in your own app module, they survive future upgrades of `io.cloudwalkerlabs.kale.android` and `android-lib`.
 
 ## iOS
 
-Generated and ejected apps invoke the versioned `cargo-speck speck ios-build` helper from a thin `Build Rust` Xcode phase rather than copying a shell script with absolute paths. The target sets `SPECK_IOS_HELPER_VERSION`, a project-relative `SPECK_CRATE_DIR` (`$(PROJECT_DIR)/..` when ejected), and an explicit `SPECK_PACKAGE`. In Xcode and CI builds started without the Speck UI CLI, the phase resolves `cargo-speck` from `${CARGO_HOME:-$HOME/.cargo}/bin` on `PATH` (or `SPECK_IOS_HELPER` when set) and fails with a clear diagnostic if the helper is missing or mismatched. The helper reads the Xcode build environment, discovers the Cargo workspace target directory, unsets `SDKROOT` for host build scripts, and writes the merged archive to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a`.
+Generated and ejected apps invoke the versioned `cargo-kale kale ios-build` helper from a thin `Build Rust` Xcode phase rather than copying a shell script with absolute paths. The target sets `KALE_IOS_HELPER_VERSION`, a project-relative `KALE_CRATE_DIR` (`$(PROJECT_DIR)/..` when ejected), and an explicit `KALE_PACKAGE`. In Xcode and CI builds started without the Kale UI CLI, the phase resolves `cargo-kale` from `${CARGO_HOME:-$HOME/.cargo}/bin` on `PATH` (or `KALE_IOS_HELPER` when set) and fails with a clear diagnostic if the helper is missing or mismatched. The helper reads the Xcode build environment, discovers the Cargo workspace target directory, unsets `SDKROOT` for host build scripts, and writes the merged archive to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a`.
 
-The app owns its targets, signing, entitlements, capabilities and additional phases. Projects that keep `ios/project.yml` edit the spec; projects that delete `ios/project.yml` maintain `<Name>.xcodeproj` directly and `cargo speck` leaves it untouched. See [iOS build helper migration](./getting-started.md#ios-build-helper-migration).
+The app owns its targets, signing, entitlements, capabilities and additional phases. Projects that keep `ios/project.yml` edit the spec; projects that delete `ios/project.yml` maintain `<Name>.xcodeproj` directly and `cargo kale` leaves it untouched. See [iOS build helper migration](./getting-started.md#ios-build-helper-migration).
 
 ## GTK and Windows
 
-Both keep the [Cargo desktop build path](../cargo-speck/src/desktop.rs) for ordinary Rust applications. For a native host already driven by CMake, `speck_ui::app!` exports `extern "C" fn speck_main() -> c_int` on desktop targets as well as iOS, and a versioned CMake config package (`find_package(Speck <ver> CONFIG REQUIRED)`) can expose a shared-library (`cdylib`) imported target plus `speck.h`.
+Both keep the [Cargo desktop build path](../cargo-kale/src/desktop.rs) for ordinary Rust applications. For a native host already driven by CMake, `kale::app!` exports `extern "C" fn kale_main() -> c_int` on desktop targets as well as iOS, and a versioned CMake config package (`find_package(Kale <ver> CONFIG REQUIRED)`) can expose a shared-library (`cdylib`) imported target plus `kale.h`.
 
 Validating a native C + GTK4 CMake host across a package version bump (`0.1.0` -> `0.2.0`) established the contract needed before publishing a shared CMake API:
 
 - **Artifact type:** consume the crate's `cdylib` (`IMPORTED SHARED`), not `staticlib`, so `rustc` encapsulates transitive GTK/OS/Rust-`std` link dependencies.
 - **Relocatable linkage:** rewrite the macOS `cdylib` install name from Cargo's absolute build path to `@rpath/lib<stem>.dylib`, set `SONAME` on Linux, populate both `IMPORTED_IMPLIB` and `IMPORTED_LOCATION` on Windows, and configure `INSTALL_RPATH` (`@loader_path/../lib` on macOS, `$ORIGIN/../lib` on Linux) or co-locate `<stem>.dll` next to the `.exe` on Windows.
-- **Shared surface:** GTK and Windows can share the top-level CMake package interface (`speck_add_crate`, `speck_install_crate`, `speck.h`, and `SPECK_APP_ID`), keeping RPATH/DLL-placement and Windows App SDK runtime deployment details behind platform branches in the CMake package.
+- **Shared surface:** GTK and Windows can share the top-level CMake package interface (`kale_add_crate`, `kale_install_crate`, `kale.h`, and `KALE_APP_ID`), keeping RPATH/DLL-placement and Windows App SDK runtime deployment details behind platform branches in the CMake package.
 
-Validation results for Android, iOS, and the CMake GTK4 consumer are recorded in PRs #37, #38, and #39. Publishing the shared `Speck UI` CMake package is tracked in [roadmap.md](./roadmap.md#phase-5-distribution).
+Validation results for Android, iOS, and the CMake GTK4 consumer are recorded in PRs #37, #38, and #39. Publishing the shared `Kale` CMake package is tracked in [roadmap.md](./roadmap.md#phase-5-distribution).

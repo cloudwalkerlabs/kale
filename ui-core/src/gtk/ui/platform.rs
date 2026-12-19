@@ -18,7 +18,7 @@ use super::toggle::Toggle;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
 use gtk4::Widget;
-use speck_core::{ContextKey, SetupContext};
+use kale_core::{ContextKey, SetupContext};
 use std::rc::Rc;
 
 pub struct Gtk;

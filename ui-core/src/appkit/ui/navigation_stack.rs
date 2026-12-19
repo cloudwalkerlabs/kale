@@ -3,6 +3,7 @@ use crate::widgets::{
     COLOR_SCHEME, ColorScheme, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavBarAction,
     NavBarLayoutInput, NavigationPlatform, NavigationStack, bind_routes, layout_nav_bar,
 };
+use kale_core::{SetupContext, Signal};
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
@@ -11,7 +12,6 @@ use objc2_app_kit::{
     NSTextField, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -37,7 +37,7 @@ struct NavPageIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckAppKitNavPageView"]
+    #[name = "KaleAppKitNavPageView"]
     #[ivars = NavPageIvars]
     struct NavPageView;
 

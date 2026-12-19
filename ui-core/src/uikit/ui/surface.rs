@@ -1,9 +1,9 @@
 use super::label::native_color;
 use crate::widgets::{COLOR_SCHEME, surface::SurfaceSignal};
+use kale_core::{SetupContext, Signal};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_ui_kit::UIView;
-use speck_core::{SetupContext, Signal};
 
 pub(super) fn bind(ctx: &SetupContext, view: Retained<UIView>, style: SurfaceSignal) {
     let scheme = ctx.use_context(&COLOR_SCHEME);

@@ -1,5 +1,5 @@
 use super::Color;
-use speck_core::Signal;
+use kale_core::Signal;
 
 /// Paint applied to the native container without changing its layout.
 #[derive(Clone, Copy, Debug, PartialEq)]

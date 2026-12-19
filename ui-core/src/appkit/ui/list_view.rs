@@ -25,6 +25,9 @@ use crate::widgets::{
     Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
 };
 use block2::RcBlock;
+use kale_core::{
+    Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
+};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -42,9 +45,6 @@ use objc2_foundation::{
     NSArray, NSIndexPath, NSInteger, NSNotification, NSNotificationCenter, NSObject,
     NSObjectProtocol, NSPoint, NSRect, NSSet, NSSize, NSString, NSTimer,
 };
-use speck_core::{
-    Component, ComponentId, ReadStoredSignal, SetupContext, Signal, WeakReactiveScope,
-};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -52,18 +52,18 @@ use std::task::Waker;
 use std::time::Instant;
 use taffy::{AvailableSpace, Size};
 
-const ITEM_IDENTIFIER: &str = "SpeckListItem";
+const ITEM_IDENTIFIER: &str = "KaleListItem";
 
 /// A first guess at a row's extent along the scroll axis, before it measures.
 const ESTIMATED_EXTENT: f64 = 44.0;
 
 // ---------------------------------------------------------------------------
-// SpeckListItemView: the item's view, which owns its row
+// KaleListItemView: the item's view, which owns its row
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct ItemViewIvars {
-    item: Weak<SpeckListItem>,
+    item: Weak<KaleListItem>,
     /// A `ListRow<Retained<NSView>, I>`; dropped, and so disposed, with the view.
     row: RefCell<Option<Box<dyn Any>>>,
     /// The row's view, the only subview.
@@ -76,13 +76,13 @@ define_class!(
     // implement Drop.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckListItemView"]
+    #[name = "KaleListItemView"]
     #[ivars = ItemViewIvars]
-    struct SpeckListItemView;
+    struct KaleListItemView;
 
-    unsafe impl NSObjectProtocol for SpeckListItemView {}
+    unsafe impl NSObjectProtocol for KaleListItemView {}
 
-    impl SpeckListItemView {
+    impl KaleListItemView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -122,8 +122,8 @@ define_class!(
     }
 );
 
-impl SpeckListItemView {
-    fn new(item: &SpeckListItem) -> Retained<Self> {
+impl KaleListItemView {
+    fn new(item: &KaleListItem) -> Retained<Self> {
         let this = Self::alloc(item.mtm()).set_ivars(ItemViewIvars {
             item: Weak::new(item),
             ..Default::default()
@@ -210,7 +210,7 @@ impl SpeckListItemView {
 }
 
 // ---------------------------------------------------------------------------
-// SpeckListItem: the collection view item, a thin view controller
+// KaleListItem: the collection view item, a thin view controller
 // ---------------------------------------------------------------------------
 
 define_class!(
@@ -218,15 +218,15 @@ define_class!(
     // class does not implement Drop.
     #[unsafe(super(NSCollectionViewItem))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckListItem"]
-    struct SpeckListItem;
+    #[name = "KaleListItem"]
+    struct KaleListItem;
 
-    unsafe impl NSObjectProtocol for SpeckListItem {}
+    unsafe impl NSObjectProtocol for KaleListItem {}
 
-    impl SpeckListItem {
+    impl KaleListItem {
         #[unsafe(method(loadView))]
         fn load_view(&self) {
-            self.setView(&SpeckListItemView::new(self));
+            self.setView(&KaleListItemView::new(self));
         }
 
         /// Overrides `NSCollectionViewElement`'s method, which
@@ -249,24 +249,24 @@ define_class!(
     }
 );
 
-impl SpeckListItem {
-    fn item_view(&self) -> Option<Retained<SpeckListItemView>> {
-        self.view().downcast::<SpeckListItemView>().ok()
+impl KaleListItem {
+    fn item_view(&self) -> Option<Retained<KaleListItemView>> {
+        self.view().downcast::<KaleListItemView>().ok()
     }
 }
 
 // ---------------------------------------------------------------------------
-// SpeckCollectionView: keyboard arrow-key navigation + Enter/Space activation
+// KaleCollectionView: keyboard arrow-key navigation + Enter/Space activation
 // ---------------------------------------------------------------------------
 
 define_class!(
     #[unsafe(super(NSCollectionView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckCollectionView"]
+    #[name = "KaleCollectionView"]
     #[ivars = Cell<bool>]
-    struct SpeckCollectionView;
+    struct KaleCollectionView;
 
-    impl SpeckCollectionView {
+    impl KaleCollectionView {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
             true
@@ -314,7 +314,7 @@ fn find_button_descendant(view: &NSView) -> Option<Retained<NSButton>> {
     None
 }
 
-impl SpeckCollectionView {
+impl KaleCollectionView {
     fn new_with_orientation(mtm: MainThreadMarker, horizontal: bool) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Cell::new(horizontal));
         unsafe { msg_send![super(this), init] }
@@ -325,7 +325,7 @@ impl SpeckCollectionView {
         let responder = window.firstResponder()?;
         let mut cursor = responder.downcast::<NSView>().ok()?;
         loop {
-            if let Some(item_view) = cursor.downcast_ref::<SpeckListItemView>() {
+            if let Some(item_view) = cursor.downcast_ref::<KaleListItemView>() {
                 let item = item_view.ivars().item.load()?;
                 let path = self.indexPathForItem(&item)?;
                 return Some(path.item() as usize);
@@ -369,7 +369,7 @@ impl SpeckCollectionView {
             return false;
         };
         // Focus the row's primary interactive control when present, or the
-        // focusable SpeckListItemView itself for label-only rows so
+        // focusable KaleListItemView itself for label-only rows so
         // traversal stays O(1) and never scans offscreen rows.
         let target = find_focusable_descendant(&item.view()).unwrap_or_else(|| item.view());
         if let Some(window) = self.window() {
@@ -428,7 +428,7 @@ enum FocusNav {
 }
 
 /// Computes the single O(1) target row index for a keyboard navigation step.
-/// Because every `SpeckListItemView` accepts first responder, traversal
+/// Because every `KaleListItemView` accepts first responder, traversal
 /// never scans offscreen rows even in large non-interactive lists.
 fn next_focus_index(count: usize, current: Option<usize>, direction: FocusNav) -> Option<usize> {
     if count == 0 {
@@ -451,24 +451,24 @@ fn next_focus_index(count: usize, current: Option<usize>, direction: FocusNav) -
 }
 
 // ---------------------------------------------------------------------------
-// SpeckListDataSource
+// KaleListDataSource
 // ---------------------------------------------------------------------------
 
 struct DataSourceIvars {
     item_count: Box<dyn Fn() -> usize>,
-    configure_item: Box<dyn Fn(&SpeckListItemView, usize)>,
+    configure_item: Box<dyn Fn(&KaleListItemView, usize)>,
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckListDataSource"]
+    #[name = "KaleListDataSource"]
     #[ivars = DataSourceIvars]
-    struct SpeckListDataSource;
+    struct KaleListDataSource;
 
-    unsafe impl NSObjectProtocol for SpeckListDataSource {}
+    unsafe impl NSObjectProtocol for KaleListDataSource {}
 
-    unsafe impl NSCollectionViewDataSource for SpeckListDataSource {
+    unsafe impl NSCollectionViewDataSource for KaleListDataSource {
         #[unsafe(method(collectionView:numberOfItemsInSection:))]
         fn number_of_items(&self, _view: &NSCollectionView, _section: NSInteger) -> NSInteger {
             (self.ivars().item_count)() as NSInteger
@@ -485,7 +485,7 @@ define_class!(
                 index_path,
             );
             if let Some(view) = item
-                .downcast_ref::<SpeckListItem>()
+                .downcast_ref::<KaleListItem>()
                 .and_then(|item| item.item_view())
             {
                 (self.ivars().configure_item)(&view, index_path.item() as usize);
@@ -495,7 +495,7 @@ define_class!(
     }
 );
 
-impl SpeckListDataSource {
+impl KaleListDataSource {
     fn new(mtm: MainThreadMarker, ivars: DataSourceIvars) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
@@ -616,7 +616,7 @@ fn new_layout(
 fn resize_visible_items(collection_view: &NSCollectionView) {
     for item in collection_view.visibleItems() {
         let (Some(list_item), Some(path)) = (
-            item.downcast_ref::<SpeckListItem>(),
+            item.downcast_ref::<KaleListItem>(),
             collection_view.indexPathForItem(&item),
         ) else {
             continue;
@@ -672,11 +672,11 @@ fn index_paths(indices: impl IntoIterator<Item = usize>) -> Retained<NSSet<NSInd
 define_class!(
     #[unsafe(super(NSScrollView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckListScrollView"]
+    #[name = "KaleListScrollView"]
     #[ivars = RefCell<Option<Rc<dyn Fn()>>>]
-    struct SpeckListScrollView;
+    struct KaleListScrollView;
 
-    impl SpeckListScrollView {
+    impl KaleListScrollView {
         #[unsafe(method(layout))]
         fn layout(&self) {
             unsafe { msg_send![super(self), layout] }
@@ -691,7 +691,7 @@ define_class!(
     }
 );
 
-impl SpeckListScrollView {
+impl KaleListScrollView {
     fn schedule_scroll(&self) {
         if let Some(schedule) = &*self.ivars().borrow() {
             schedule();
@@ -701,7 +701,7 @@ impl SpeckListScrollView {
 
 fn attach_scroll(
     ctx: &SetupContext,
-    scroll: &SpeckListScrollView,
+    scroll: &KaleListScrollView,
     view: &NSCollectionView,
     state: Rc<ListScroll>,
     horizontal: bool,
@@ -784,7 +784,7 @@ struct ScrollCorrection {
 }
 
 fn animate_clip(
-    scroll: &SpeckListScrollView,
+    scroll: &KaleListScrollView,
     correction: &Rc<ScrollCorrection>,
     from: NSPoint,
     to: NSPoint,
@@ -817,7 +817,7 @@ fn animate_clip(
 }
 
 fn update_scroll(
-    scroll: &SpeckListScrollView,
+    scroll: &KaleListScrollView,
     view: &NSCollectionView,
     state: &ListScroll,
     horizontal: bool,
@@ -990,15 +990,15 @@ fn setup_list<I, L, Comp>(
         .read();
 
     let collection_view: Retained<NSCollectionView> =
-        SpeckCollectionView::new_with_orientation(mtm, horizontal).into_super();
+        KaleCollectionView::new_with_orientation(mtm, horizontal).into_super();
     collection_view.setCollectionViewLayout(Some(&new_layout(mtm, horizontal)));
     collection_view.setBackgroundColors(Some(&NSArray::from_retained_slice(&[
         NSColor::clearColor(),
     ])));
-    // SAFETY: SpeckListItem is an NSCollectionViewItem subclass.
+    // SAFETY: KaleListItem is an NSCollectionViewItem subclass.
     unsafe {
         collection_view.registerClass_forItemWithIdentifier(
-            Some(SpeckListItem::class()),
+            Some(KaleListItem::class()),
             &NSString::from_str(ITEM_IDENTIFIER),
         );
     }
@@ -1009,7 +1009,7 @@ fn setup_list<I, L, Comp>(
     // Set while the data source ticks, so the list's update waits.
     let in_callback = Rc::new(Cell::new(false));
 
-    let data_source = SpeckListDataSource::new(
+    let data_source = KaleListDataSource::new(
         mtm,
         DataSourceIvars {
             item_count: {
@@ -1062,8 +1062,8 @@ fn setup_list<I, L, Comp>(
         }
     });
 
-    let scroll = SpeckListScrollView::alloc(mtm).set_ivars(RefCell::new(None));
-    let scroll: Retained<SpeckListScrollView> = unsafe { msg_send![super(scroll), init] };
+    let scroll = KaleListScrollView::alloc(mtm).set_ivars(RefCell::new(None));
+    let scroll: Retained<KaleListScrollView> = unsafe { msg_send![super(scroll), init] };
     scroll.setDocumentView(Some(&collection_view));
     scroll.setDrawsBackground(false);
     scroll.setHasVerticalScroller(!horizontal);
@@ -1157,7 +1157,7 @@ fn update<I: Clone + 'static, Comp: ListComparator<I>>(
     let items = items.borrow();
     for item in collection_view.visibleItems() {
         let (Some(view), Some(path)) = (
-            item.downcast_ref::<SpeckListItem>()
+            item.downcast_ref::<KaleListItem>()
                 .and_then(|item| item.item_view()),
             collection_view.indexPathForItem(&item),
         ) else {
@@ -1180,7 +1180,7 @@ fn configure_item<I, Comp>(
     factory: RowFactory<I>,
     comparator: Rc<Comp>,
     in_callback: Rc<Cell<bool>>,
-) -> impl Fn(&SpeckListItemView, usize)
+) -> impl Fn(&KaleListItemView, usize)
 where
     I: Clone + 'static,
     Comp: ListComparator<I> + 'static,
@@ -1220,7 +1220,7 @@ mod tests {
 
     #[test]
     fn consecutive_down_and_up_step_through_mixed_and_label_only_rows() {
-        // [button, label-only, button] — every SpeckListItemView accepts first responder,
+        // [button, label-only, button] — every KaleListItemView accepts first responder,
         // so consecutive Down presses move 0 -> 1 -> 2 without losing focus or scanning.
         let mut current = Some(0usize);
         current = next_focus_index(3, current, FocusNav::Forward);

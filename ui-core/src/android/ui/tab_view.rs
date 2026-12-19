@@ -3,9 +3,9 @@ use crate::android::{JavaObject, java};
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
 use jni::Env;
 use jni::objects::JValue;
-use speck_core::SetupContext;
+use kale_core::SetupContext;
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckTabView";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleTabView";
 
 pub(crate) fn register_class(env: &mut Env) {
     crate::android::app::register(env, CLASS, &[]);
@@ -35,7 +35,7 @@ impl TabPlatform for super::platform::Android {
                         let java_title = env.new_string(title);                        let java_title = java::check(env, java_title, "tab title");
                         native.call_void(
                             "addTab",
-                            "(Ljava/lang/String;Landroid/view/View;Lio/cloudwalkerlabs/speck/NativeCallback;)V",
+                            "(Ljava/lang/String;Landroid/view/View;Lio/cloudwalkerlabs/kale/NativeCallback;)V",
                             &[
                                 JValue::Object(&java_title),
                                 JValue::Object(page.as_obj()),

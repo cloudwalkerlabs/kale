@@ -1,8 +1,8 @@
 use crate::Prop;
 use crate::widgets::secure_input::SecureModel;
 use crate::widgets::{self, NativeView, TextEditor};
+use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::{Controls::PasswordBox, RoutedEventHandler};
-use speck_core::Signal;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

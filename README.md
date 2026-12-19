@@ -1,9 +1,9 @@
 <p align="center">
   <img src="branding/icon.svg" alt="" width="88" height="88">
 </p>
-<h1 align="center">Speck UI</h1>
+<h1 align="center">Kale UI</h1>
 
-Speck UI is a Rust framework for building native apps on macOS, Windows,
+Kale UI is a Rust framework for building native apps on macOS, Windows,
 Linux, iOS, and Android. You write the UI and app logic in Rust. Each
 platform supplies its own widgets.
 
@@ -17,21 +17,21 @@ The Settings screen from [`widgets-demo`](examples/widgets-demo).
 Select a screenshot to see it at full size.
 
 <p align="center">
-  <a href="website/screenshots/macos.webp"><img src="website/screenshots/macos.webp" alt="Settings on macOS" width="23%"></a>
-  <a href="website/screenshots/windows.webp"><img src="website/screenshots/windows.webp" alt="Settings on Windows" width="19%"></a>
-  <a href="website/screenshots/linux.webp"><img src="website/screenshots/linux.webp" alt="Settings on Linux" width="19%"></a>
-  <a href="website/screenshots/ios.webp"><img src="website/screenshots/ios.webp" alt="Settings on iOS" width="15%"></a>
-  <a href="website/screenshots/android.webp"><img src="website/screenshots/android.webp" alt="Settings on Android" width="15%"></a>
+  <a href="website/screenshots/kale-macos.webp"><img src="website/screenshots/kale-macos.webp" alt="Settings on macOS" width="23%"></a>
+  <a href="website/screenshots/kale-windows.webp"><img src="website/screenshots/kale-windows.webp" alt="Settings on Windows" width="19%"></a>
+  <a href="website/screenshots/kale-linux.webp"><img src="website/screenshots/kale-linux.webp" alt="Settings on Linux" width="19%"></a>
+  <a href="website/screenshots/kale-ios.webp"><img src="website/screenshots/kale-ios.webp" alt="Settings on iOS" width="15%"></a>
+  <a href="website/screenshots/kale-android.webp"><img src="website/screenshots/kale-android.webp" alt="Settings on Android" width="15%"></a>
 </p>
 
 ## A counter
 
-The button updates a signal. Speck UI updates the label that reads it.
+The button updates a signal. Kale UI updates the label that reads it.
 
 ```rust
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     ctx.child(Window::new("Counter", counter, 320.0, 180.0));
@@ -60,9 +60,9 @@ fn counter(ctx: &mut SetupContext) {
 From a checkout of this repository, run the demo on your desktop.
 
 ```sh
-cargo install --path cargo-speck
-cargo speck doctor
-cargo speck run -p widgets-demo
+cargo install --path cargo-kale
+cargo kale doctor
+cargo kale run -p widgets-demo
 ```
 
 To run the counter, follow the [quick start](docs/manual/01-welcome/getting-started.md)

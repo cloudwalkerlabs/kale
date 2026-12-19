@@ -3,7 +3,7 @@ use crate::widgets::{
     NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet, row_content,
 };
 use gtk4::{gdk, gio, prelude::*};
-use speck_core::{SetupContext, Signal};
+use kale_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

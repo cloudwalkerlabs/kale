@@ -1,5 +1,5 @@
 use crate::widgets::{Color, FocusHandle, TextEditor, WithModifier};
-use speck_core::{Component, Signal};
+use kale_core::{Component, Signal};
 
 /// Hint for the input method's keyboard layout. The `TextEditor` still owns
 /// validation and may accept any text.

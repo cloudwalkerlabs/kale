@@ -9,15 +9,15 @@ publish = false
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["speck-ui/gtk"]
+gtk = ["kale/gtk"]
 
 [dependencies]
-speck-ui = { path = "../../speck-ui" }
+kale = { path = "../../kale" }
 tracing-subscriber = "0.3.23"
 
-[package.metadata.speck]
+[package.metadata.kale]
 name = "Text Demo"
 identifier = "io.cloudwalkerlabs.reactive.textdemo"
 
-[package.metadata.speck.android]
+[package.metadata.kale.android]
 min_sdk = 26

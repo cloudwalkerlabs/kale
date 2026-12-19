@@ -3,6 +3,7 @@ use crate::apple::action_target::ActionTarget;
 use crate::widgets::pressable::available_space;
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
+use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::NSSize;
@@ -10,7 +11,6 @@ use objc2_ui_kit::{
     UIAccessibilityTraitButton, UIAccessibilityTraitNotEnabled, UIAccessibilityTraitSelected,
     UIAccessibilityTraits, UIButton, UIControlEvents, UIView,
 };
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use taffy::Size;
 
@@ -20,7 +20,7 @@ define_class!(
     #[unsafe(super(UIButton))]
     #[thread_kind = MainThreadOnly]
     #[ivars = OnceCell<Retained<UIView>>]
-    #[name = "SpeckPressable"]
+    #[name = "KalePressable"]
     pub struct PressableButton;
 
     impl PressableButton {

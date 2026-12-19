@@ -1,6 +1,6 @@
 use crate::widgets::NativeViewRegistry;
 use gtk4::Widget;
-use speck_core::ContextKey;
+use kale_core::ContextKey;
 use std::rc::Rc;
 
 mod accessibility;

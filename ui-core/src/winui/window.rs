@@ -4,6 +4,9 @@ use crate::widgets::{
     KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY,
     ShortcutRegistry,
 };
+use kale_core::{
+    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
+};
 use naui_winui3::IWindowNative;
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
@@ -14,9 +17,6 @@ use naui_winui3::Microsoft::UI::Xaml::{
     Application, ApplicationTheme, ElementTheme, FrameworkElement, HorizontalAlignment,
     SizeChangedEventHandler, Thickness, UIElement, VerticalAlignment, Visibility,
     Window as XamlWindow,
-};
-use speck_core::{
-    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};

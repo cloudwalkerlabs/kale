@@ -15,14 +15,14 @@ Status: implemented in `ui-core/src/winui/` (2026-12-06); see the [roadmap](./ro
 
 ### Implementation notes & findings
 
-- **Pure Rust WinUI 3 subclassing via `naui-winui3::Compose`:** No C++/WinRT shim was needed. Both `Application` (`IApplicationOverrides` + `IXamlMetadataProvider`) and our shared `SpeckPanel` (`Panel` + `IFrameworkElementOverrides`) compose directly in Rust.
-- **Fluent 2 styles:** Implementing `IXamlMetadataProvider` on `SpeckApp` (forwarding to `XamlControlsXamlMetaDataProvider`) and merging `XamlControlsResources` into `Application.Resources().MergedDictionaries()` enables full Windows 11 Fluent 2 control templates.
+- **Pure Rust WinUI 3 subclassing via `naui-winui3::Compose`:** No C++/WinRT shim was needed. Both `Application` (`IApplicationOverrides` + `IXamlMetadataProvider`) and our shared `KalePanel` (`Panel` + `IFrameworkElementOverrides`) compose directly in Rust.
+- **Fluent 2 styles:** Implementing `IXamlMetadataProvider` on `KaleApp` (forwarding to `XamlControlsXamlMetaDataProvider`) and merging `XamlControlsResources` into `Application.Resources().MergedDictionaries()` enables full Windows 11 Fluent 2 control templates.
 - **XAML `ArrangeOverride` rule:** XAML forbids calling `UIElement::Measure` inside `ArrangeOverride` (doing so re-dirties layout and triggers a layout cycle crash `0xC000027B`). `panel.rs` maintains a thread-local `IN_ARRANGE` guard shared across nested `Flex` and `Stack` containers, and `Flex` caches its `MeasureOverride` placements (with recursive `prepare_arrange` for nested `Flex`es) so `ArrangeOverride` only calls `Arrange`.
-- **Follow-ups:** Row virtualization via `ItemsRepeater` (or viewport-windowed recycling in `ListPanel`), `DesktopWindowXamlSource` (XAML Islands) embedding support, and `cargo speck build --target windows` self-contained/MSIX packaging.
+- **Follow-ups:** Row virtualization via `ItemsRepeater` (or viewport-windowed recycling in `ListPanel`), `DesktopWindowXamlSource` (XAML Islands) embedding support, and `cargo kale build --target windows` self-contained/MSIX packaging.
 
 ## Problem
 
-`speck-ui` currently targets macOS (AppKit), Linux (GTK4), iOS (UIKit), and Android (View system). Windows is the remaining major desktop platform.
+`kale` currently targets macOS (AppKit), Linux (GTK4), iOS (UIKit), and Android (View system). Windows is the remaining major desktop platform.
 
 While `ui-core/src/gtk/` can technically run on Windows via MSYS2/vcpkg as an interim stopgap, GTK4 does not look or feel native on Windows (non-native fonts, scrollbars, menus, IME behavior, and accessibility integration). A production desktop framework needs a native Windows backend that respects [architecture-principles.md](./architecture-principles.md): direct native view ownership, parent-driven Taffy/Stack layout, no shadow tree, no custom canvas renderer, and no .NET/CLR runtime dependency.
 
@@ -45,9 +45,9 @@ Hosting WinUI 3 inside a plain Win32 `HWND` using **`DesktopWindowXamlSource` (X
 | **WPF / WinUI via .NET (MAUI)** | Requires hosting the .NET CLR inside Rust — heavy, awkward FFI, poor fit for a native Rust framework. |
 | **Qt / Slint / Skia-based** | Either duplicates a full C++ framework (Qt) or replaces native views with a custom renderer, breaking direct native view ownership and native escape hatches. |
 
-## Mapping `speck-ui` onto WinUI 3
+## Mapping `kale` onto WinUI 3
 
-| `speck-ui` concept | WinUI 3 counterpart | Notes |
+| `kale` concept | WinUI 3 counterpart | Notes |
 |---|---|---|
 | **Base native handle** | `Microsoft.UI.Xaml.UIElement` (or `FrameworkElement`) | Reference-counted COM/WinRT pointer (`Clone` is `AddRef`). |
 | **Tick loop** | `DispatcherQueue::TryEnqueue` | Direct equivalent of Apple's GCD main queue (`apple/app_loop.rs`) and Android's `ALooper` pipe (`android/app.rs`). Safe to wake from any thread. |
@@ -67,19 +67,19 @@ Hosting WinUI 3 inside a plain Win32 `HWND` using **`DesktopWindowXamlSource` (X
 ## Integration into this repo
 
 1. **Crate & feature layout:**
-   - Add `ui-core/src/winui/` behind a `winui` feature (default on `target_os = "windows"` in `speck-ui/src/lib.rs`, with `gtk` remaining an optional feature override, mirroring macOS's `appkit` vs. `gtk`).
-   - Add `pub type DefaultPlatform = speck_ui_core::winui::platform::WinUI;` under `#[cfg(all(target_os = "windows", not(feature = "gtk")))]`.
+   - Add `ui-core/src/winui/` behind a `winui` feature (default on `target_os = "windows"` in `kale/src/lib.rs`, with `gtk` remaining an optional feature override, mirroring macOS's `appkit` vs. `gtk`).
+   - Add `pub type DefaultPlatform = kale_ui_core::winui::platform::WinUI;` under `#[cfg(all(target_os = "windows", not(feature = "gtk")))]`.
 2. **WinRT subclassing: pure Rust vs. tiny C++/WinRT shim (`windows-lib`):**
    - WinUI `Panel` (`MeasureOverride`/`ArrangeOverride`) and `IElementFactory` (`GetElement`/`RecycleElement`) require implementing WinRT composable overrides / interfaces.
    - `windows-rs` (`#[implement(...)]`) can implement WinRT interfaces directly in Rust, while composable class derivation (`Panel` subclassing) in Rust has historically been verbose or fragile across `windows-rs` versions.
-   - **Recommended fallback:** mirror `android-lib/` with a tiny C++/WinRT helper (`windows-lib/`) exposing two thin classes (`SpeckPanel` forwarding `MeasureOverride`/`ArrangeOverride` to Rust function pointers, and `SpeckElementFactory` forwarding `GetElement`/`RecycleElement`), built via `build.rs` or prebuilt. Start by prototyping pure `windows-rs` first and drop to the tiny shim only if composable overrides fight the compiler.
+   - **Recommended fallback:** mirror `android-lib/` with a tiny C++/WinRT helper (`windows-lib/`) exposing two thin classes (`KalePanel` forwarding `MeasureOverride`/`ArrangeOverride` to Rust function pointers, and `KaleElementFactory` forwarding `GetElement`/`RecycleElement`), built via `build.rs` or prebuilt. Start by prototyping pure `windows-rs` first and drop to the tiny shim only if composable overrides fight the compiler.
 3. **Tooling & CI:**
    - Add a `windows-latest` job to `.github/workflows/` running `cargo check` (and unit tests) for `ui-core --features winui`.
-   - Extend `cargo-speck` (`cargo-speck/src/desktop.rs` or a new `windows.rs`) to handle Windows App SDK bootstrapper initialization, self-contained DLL copying or MSIX packaging, and `.ico` embedding.
+   - Extend `cargo-kale` (`cargo-kale/src/desktop.rs` or a new `windows.rs`) to handle Windows App SDK bootstrapper initialization, self-contained DLL copying or MSIX packaging, and `.ico` embedding.
 
 ## Constraints and open questions
 
 - **TextInput & IME composition on `TextBox`:** `TextBox.BeforeTextChanging` fires synchronously and supports cancellation (`args.SetCancel(true)`), which fits `TextEditor::propose_edit` well, but its interaction with CJK IME composition (`TextCompositionStarted`/`Changed`/`Completed`) and programmatic `SelectionStart`/`SelectionLength` updates needs hands-on testing on Windows (same discipline as `text-editing-research.md`). UTF-16 offset conversion already exists in `ui-core/src/encoding.rs`.
-- **Deployment footprint:** Unpackaged self-contained WinUI 3 apps ship ~40–60 MB of Windows App SDK DLLs alongside the `.exe`. Framework-dependent apps are tiny but require the Windows App Runtime to be installed (or MSIX distribution, which installs it automatically). `cargo speck build --target windows` should support both modes.
+- **Deployment footprint:** Unpackaged self-contained WinUI 3 apps ship ~40–60 MB of Windows App SDK DLLs alongside the `.exe`. Framework-dependent apps are tiny but require the Windows App Runtime to be installed (or MSIX distribution, which installs it automatically). `cargo kale build --target windows` should support both modes.
 - **WinUI 3 initialization order:** `DesktopWindowXamlSource` requires calling `WindowsXamlManager::InitializeForCurrentThread()` on an STA thread with a `DispatcherQueueController` before creating any `UIElement`s, and tearing it down cleanly on exit.
 - **Minimum OS version:** Windows App SDK 1.5+ targets Windows 10 1809+ and Windows 11, which covers essentially all supported Windows installations today.

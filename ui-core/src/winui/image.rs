@@ -3,11 +3,11 @@ use crate::widgets::{
     self, COLOR_SCHEME, Color, ColorScheme, ContentFit, ImageCodec, NativeView, VectorAsset,
     tint_svg_xml,
 };
+use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
 use naui_winui3::Microsoft::UI::Xaml::Controls::Image as XamlImage;
 use naui_winui3::Microsoft::UI::Xaml::Media::Imaging::{BitmapImage, SvgImageSource};
 use naui_winui3::Microsoft::UI::Xaml::Media::Stretch;
-use speck_core::Signal;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;

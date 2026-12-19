@@ -4,6 +4,7 @@ use crate::widgets::{
     NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet, row_content,
 };
 use block2::RcBlock;
+use kale_core::{SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -15,7 +16,6 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
 };
-use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -105,7 +105,7 @@ struct SheetDelegateState {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckSheetWindowDelegate"]
+    #[name = "KaleSheetWindowDelegate"]
     #[ivars = SheetDelegateState]
     struct SheetWindowDelegate;
 

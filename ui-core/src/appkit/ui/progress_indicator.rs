@@ -1,11 +1,11 @@
 use crate::Prop;
 use crate::apple_view_props;
 use crate::widgets::NativeView;
+use kale_core::{Signal, SignalExt};
 use objc2::rc::Retained;
 use objc2::{MainThreadOnly, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use speck_core::{Signal, SignalExt};
 
 pub type ProgressIndicator = NativeView<Retained<NSView>, Retained<NSProgressIndicator>>;
 

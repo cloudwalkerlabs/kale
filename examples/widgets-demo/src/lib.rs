@@ -3,12 +3,12 @@
 //! reference screen demonstrating `ThemeProvider`, palette switching, and
 //! nested theme overrides.
 
-use speck_ui::core::ContextKey;
-use speck_ui::prelude::*;
+use kale::core::ContextKey;
+use kale::prelude::*;
 
 include!(concat!(env!("OUT_DIR"), "/resources.rs"));
 
-speck_ui::app!(state = setup_state, view = app);
+kale::app!(state = setup_state, view = app);
 
 const ALIGNMENTS: [Alignment; 9] = [
     Alignment::TopLeading,
@@ -45,7 +45,7 @@ impl ThemePreference {
 static THEME_PREFERENCE: ContextKey<StoredSignal<ThemePreference>> = ContextKey::new();
 
 fn initial_preference() -> ThemePreference {
-    match std::env::var("SPECK_DEMO_PALETTE").as_deref() {
+    match std::env::var("KALE_DEMO_PALETTE").as_deref() {
         Ok("light") => ThemePreference::Light,
         Ok("dark") => ThemePreference::Dark,
         _ => ThemePreference::System,
@@ -53,7 +53,7 @@ fn initial_preference() -> ThemePreference {
 }
 
 fn initial_tab() -> usize {
-    match std::env::var("SPECK_DEMO_TAB").as_deref() {
+    match std::env::var("KALE_DEMO_TAB").as_deref() {
         Ok("settings") => 1,
         Ok("vectors") => 2,
         Ok("adaptive") => 3,

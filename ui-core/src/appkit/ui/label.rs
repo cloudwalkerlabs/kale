@@ -7,11 +7,11 @@ use crate::widgets::{
     RichText, TextAlignment, WithModifier,
 };
 use crate::{Prop, apple_view_props};
+use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSFont, NSTextAlignment, NSTextField, NSView};
 use objc2_foundation::NSString;
-use speck_core::{Component, SetupContext, Signal};
 
 type LabelView = NativeView<Retained<NSView>, Retained<NSTextField>>;
 

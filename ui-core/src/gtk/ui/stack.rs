@@ -8,7 +8,7 @@ use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, Widget, glib, graphene, gsk};
-use speck_core::{
+use kale_core::{
     BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
 use std::cell::RefCell;
@@ -28,7 +28,7 @@ mod imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct SpeckStackView {
+    pub struct KaleStackView {
         pub layout: RefCell<Option<Rc<RefCell<Layout>>>>,
         /// Queues a resize when a child's modifier read during layout
         /// changes.
@@ -36,7 +36,7 @@ mod imp {
         pub(super) bounds: std::cell::OnceCell<PendingBounds>,
     }
 
-    impl SpeckStackView {
+    impl KaleStackView {
         fn run_tracking<T>(&self, f: impl FnOnce(&Layout) -> T) -> Option<T> {
             let layout = self.layout.borrow().clone()?;
             let layout = layout.borrow();
@@ -48,13 +48,13 @@ mod imp {
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for SpeckStackView {
-        const NAME: &'static str = "SpeckStackView";
-        type Type = super::SpeckStackView;
+    impl ObjectSubclass for KaleStackView {
+        const NAME: &'static str = "KaleStackView";
+        type Type = super::KaleStackView;
         type ParentType = Widget;
     }
 
-    impl ObjectImpl for SpeckStackView {
+    impl ObjectImpl for KaleStackView {
         fn dispose(&self) {
             while let Some(child) = self.obj().first_child() {
                 child.unparent();
@@ -62,7 +62,7 @@ mod imp {
         }
     }
 
-    impl WidgetImpl for SpeckStackView {
+    impl WidgetImpl for KaleStackView {
         fn measure(&self, orientation: Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let for_size = (for_size >= 0).then_some(for_size as f32);
             let limit = match orientation {
@@ -111,7 +111,7 @@ mod imp {
 }
 
 glib::wrapper! {
-    pub struct SpeckStackView(ObjectSubclass<imp::SpeckStackView>)
+    pub struct KaleStackView(ObjectSubclass<imp::KaleStackView>)
         @extends Widget;
 }
 
@@ -129,7 +129,7 @@ fn measure_child(view: &Widget, limit: (Option<f32>, Option<f32>)) -> (f32, f32)
 
 struct ViewRegistry {
     layout: Rc<RefCell<Layout>>,
-    view: SpeckStackView,
+    view: KaleStackView,
 }
 
 impl NativeViewRegistry<Widget> for ViewRegistry {
@@ -207,7 +207,7 @@ impl Component for GtkStack {
             alignment,
         } = *self;
 
-        let view: SpeckStackView = glib::Object::new();
+        let view: KaleStackView = glib::Object::new();
         if let Some(signal) = bounds {
             let _ = view.imp().bounds.set(PendingBounds::new(ctx, signal));
         }

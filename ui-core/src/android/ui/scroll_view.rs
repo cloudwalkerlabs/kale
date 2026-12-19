@@ -3,9 +3,9 @@ use crate::android::java;
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView, ScrollDirection};
 use jni::objects::JValue;
-use speck_core::{Component, SetupContext};
+use kale_core::{Component, SetupContext};
 
-const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/speck/SpeckDialogs";
+const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
 
 #[derive(Clone)]
 pub struct Viewport(JavaObject);

@@ -1,5 +1,5 @@
 use super::{Color, FontWeight, Label};
-use speck_core::Signal;
+use kale_core::Signal;
 use std::ops::Range;
 use std::rc::Rc;
 

@@ -1,6 +1,6 @@
 use crate::widgets::accessibility::Accessibility;
 use crate::widgets::modifier::{Modifier, ModifierKey};
-use speck_core::{Signal, SignalExt};
+use kale_core::{Signal, SignalExt};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EdgeInsets {

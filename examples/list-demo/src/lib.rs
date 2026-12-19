@@ -6,10 +6,10 @@
 //! moves it to the other section. The task list also reports its visible
 //! range and restores its scroll position after being hidden.
 
-use speck_ui::prelude::*;
+use kale::prelude::*;
 use std::rc::Rc;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 #[derive(Clone, Debug)]
 struct Task {

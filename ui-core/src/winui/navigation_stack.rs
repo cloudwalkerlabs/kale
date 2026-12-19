@@ -4,6 +4,7 @@ use crate::widgets::{
     NavBarLayoutInput, NavBarLayoutResult, NavigationPlatform, NavigationStack, bind_routes,
     layout_nav_bar,
 };
+use kale_core::{SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Automation::AutomationProperties;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
@@ -15,7 +16,6 @@ use naui_winui3::Microsoft::UI::Xaml::{
     FrameworkElement, GridLength, GridUnitType, HorizontalAlignment, RoutedEventHandler,
     TextTrimming, Thickness, VerticalAlignment, Visibility,
 };
-use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;

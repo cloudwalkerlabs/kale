@@ -5,6 +5,7 @@ use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::{
     self, Edit, EditOrigin, FocusHandle, NativeView, ReturnKey, Selection, TextEditor,
 };
+use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     TextBox, TextChangedEventArgs, TextChangedEventHandler, TextCompositionEndedEventArgs,
     TextCompositionStartedEventArgs,
@@ -13,7 +14,6 @@ use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::{
     FocusState, RoutedEventArgs, RoutedEventHandler, TextWrapping,
 };
-use speck_core::Signal;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;

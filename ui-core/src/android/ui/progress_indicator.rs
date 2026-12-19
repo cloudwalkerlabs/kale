@@ -7,7 +7,7 @@ use crate::Prop;
 use crate::android::JavaObject;
 use crate::widgets::{self, NativeView};
 use jni::objects::{JObject, JValue};
-use speck_core::{Component, SetupContext, Signal};
+use kale_core::{Component, SetupContext, Signal};
 
 /// `android.R.attr.progressBarStyleHorizontal`
 const PROGRESS_BAR_STYLE_HORIZONTAL: i32 = 0x0101_0078;

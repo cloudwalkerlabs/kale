@@ -1,5 +1,5 @@
 use super::{Modifier, Platform, WithModifier};
-use speck_core::{BoxedComponent, Component, SetupContext, StoredSignal};
+use kale_core::{BoxedComponent, Component, SetupContext, StoredSignal};
 use std::marker::PhantomData;
 
 /// Default leading-edge drawer width in logical pixels.

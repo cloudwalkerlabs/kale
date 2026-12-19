@@ -1,4 +1,4 @@
-//! Custom layouts backed by `io.cloudwalkerlabs.speck.SpeckLayout`, a `ViewGroup`
+//! Custom layouts backed by `io.cloudwalkerlabs.kale.KaleLayout`, a `ViewGroup`
 //! whose `onMeasure`/`onLayout` call into a Rust [`ViewGroupLayout`].
 //!
 //! The Java class knows nothing about any layout algorithm. A container
@@ -15,14 +15,14 @@ use jni::objects::{JClass, JValue};
 use jni::refs::Reference;
 use jni::sys::{jint, jlong};
 use jni::{Env, EnvUnowned};
-use speck_core::SetupContext;
+use kale_core::SetupContext;
 use std::any::Any;
 use std::ffi::c_void;
 use std::rc::Rc;
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckLayout";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleLayout";
 
-/// Measure and layout passes of a `SpeckLayout`, all values in pixels.
+/// Measure and layout passes of a `KaleLayout`, all values in pixels.
 ///
 /// It is `Any` so a parent can tell which layout a child runs (see
 /// [`attached_layout`]).
@@ -40,7 +40,7 @@ pub trait ViewGroupLayout: Any {
     fn invalidate(&self) {}
 }
 
-/// Creates a `SpeckLayout` with no layout attached yet. Until one is
+/// Creates a `KaleLayout` with no layout attached yet. Until one is
 /// attached it measures as small as its specs allow and places nothing.
 pub fn new_layout_view(ctx: &SetupContext) -> JavaObject {
     super::new_view(ctx, CLASS)
@@ -61,10 +61,10 @@ pub fn attach(ctx: &SetupContext, view: &JavaObject, layout: Rc<dyn ViewGroupLay
     });
 }
 
-/// The layout [`attach`]ed to `view`, if `view` is a `SpeckLayout` with one.
+/// The layout [`attach`]ed to `view`, if `view` is a `KaleLayout` with one.
 pub fn attached_layout(view: &JavaObject) -> Option<Rc<dyn ViewGroupLayout>> {
     with_env(|env| {
-        let class = crate::android::java::app_class(CLASS).expect("SpeckLayout registered");
+        let class = crate::android::java::app_class(CLASS).expect("KaleLayout registered");
         let is_layout = env.is_instance_of(view.as_obj(), &**class);
         if !check(env, is_layout, "is_instance_of") {
             return None;

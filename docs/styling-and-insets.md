@@ -25,7 +25,7 @@ Right now:
 - `Button` (`ui-core/src/widgets/button.rs`) takes only a plain `String` title and `enabled`.
 - `Image` (`ui-core/src/widgets/image.rs`) has no content-fit mode.
 - There is no color type, color-scheme signal, or container background/corner-radius/border support.
-- Safe areas are applied unconditionally at the window root (`SpeckRootView` in `ui-core/src/uikit/ui/window.rs` and `setFitsSystemWindows(true)` in `ui-core/src/android/ui/window.rs`), so apps cannot draw edge-to-edge backgrounds or react to the on-screen keyboard.
+- Safe areas are applied unconditionally at the window root (`KaleRootView` in `ui-core/src/uikit/ui/window.rs` and `setFitsSystemWindows(true)` in `ui-core/src/android/ui/window.rs`), so apps cannot draw edge-to-edge backgrounds or react to the on-screen keyboard.
 
 ## Architectural fit
 
@@ -110,7 +110,7 @@ pub struct WindowInsets {
 ## Integration into this repo
 
 1. **No layout thrash on color changes.** `Label::color`, `background`, and `opacity` should bind via `NativeView::bind` (`Prop`), *not* call `flex::invalidate_layout`. Only `font_weight` and `max_lines` affect intrinsic size and need layout invalidation.
-2. **AppKit `CALayer` dark-mode gotcha.** `CALayer.backgroundColor` and `borderColor` store resolved `CGColor`s, which do *not* automatically update when the user toggles macOS Dark Mode. Either re-apply semantic colors in `viewDidChangeEffectiveAppearance` on `SpeckFlexView`/`SpeckStackView` or bind them to the `COLOR_SCHEME` signal. (The same applies to `UIView.layer.borderColor` on UIKit.)
+2. **AppKit `CALayer` dark-mode gotcha.** `CALayer.backgroundColor` and `borderColor` store resolved `CGColor`s, which do *not* automatically update when the user toggles macOS Dark Mode. Either re-apply semantic colors in `viewDidChangeEffectiveAppearance` on `KaleFlexView`/`KaleStackView` or bind them to the `COLOR_SCHEME` signal. (The same applies to `UIView.layer.borderColor` on UIKit.)
 3. **Android `EdgeToEdge` and `fitsSystemWindows`.** `ui-core/src/android/ui/window.rs` currently calls `frame.setFitsSystemWindows(true)`. Replacing that with an `OnApplyWindowInsetsListener` on the root `FrameLayout` (via a small helper in `android-lib`) lets Rust receive both `systemBars` and `ime` insets in dp and update the `WINDOW_INSETS` signal.
 4. **GTK CSS provider overhead.** Creating a separate `CssProvider` per widget is fine for tens of widgets but slow inside a `ListView` with hundreds of rows. Keep a lightweight per-widget provider only for views that actually set dynamic surface styling, and prefer built-in CSS classes (`.suggested-action`, `.destructive-action`, `.flat`) for `ButtonRole`.
 

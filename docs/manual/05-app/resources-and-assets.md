@@ -1,12 +1,12 @@
 # Assets & Resources
 
-Speck UI includes two companion crates — **`speck-resources`** (runtime) and **`speck-resources-build`** (compile-time codegen) — for bundling density-aware images, dark-mode asset variants, and localized strings into your Rust binary with compile-time type safety.
+Kale UI includes two companion crates — **`kale-resources`** (runtime) and **`kale-resources-build`** (compile-time codegen) — for bundling density-aware images, dark-mode asset variants, and localized strings into your Rust binary with compile-time type safety.
 
 ---
 
 ## Overview
 
-`speck-resources-build` scans your asset and `.ftl` string directories at compile time and generates typed Rust descriptors embedded via `include_bytes!`. At runtime, `speck-resources` resolves the best variant for the active `locale`, screen `density` (`ldpi`..`xxxhdpi`), and `color_scheme` (`Light` / `Dark`), and updates reactively when the `reactive` feature is enabled.
+`kale-resources-build` scans your asset and `.ftl` string directories at compile time and generates typed Rust descriptors embedded via `include_bytes!`. At runtime, `kale-resources` resolves the best variant for the active `locale`, screen `density` (`ldpi`..`xxxhdpi`), and `color_scheme` (`Light` / `Dark`), and updates reactively when the `reactive` feature is enabled.
 
 > **Tip:** Because assets are embedded in the binary, this is ideal for icons, UI illustrations, and translations. For large media files (such as videos), load them from disk or platform app bundles instead.
 
@@ -14,11 +14,11 @@ Speck UI includes two companion crates — **`speck-resources`** (runtime) and *
 
 ## 1. Setup `build.rs`
 
-Add `speck-resources` (with the `reactive` feature) to `[dependencies]` and `speck-resources-build` to `[build-dependencies]` in `Cargo.toml`, then create `build.rs`:
+Add `kale-resources` (with the `reactive` feature) to `[dependencies]` and `kale-resources-build` to `[build-dependencies]` in `Cargo.toml`, then create `build.rs`:
 
 ```rust
 fn main() {
-    speck_resources_build::generate("res", "strings").expect("generate resources");
+    kale_resources_build::generate("res", "strings").expect("generate resources");
 }
 ```
 
@@ -62,13 +62,13 @@ Use Fluent-style `.ftl` files in either flat (`strings/en-US.ftl`) or directory 
 
 ```ftl
 # strings/en-US.ftl
-welcome = Welcome to Speck UI!
+welcome = Welcome to Kale UI!
 items_left = You have { $count } items remaining.
 ```
 
 ```ftl
 # strings/fr.ftl
-welcome = Bienvenue dans Speck UI !
+welcome = Bienvenue dans Kale UI !
 items_left = Il vous reste { $count } éléments.
 ```
 
@@ -83,8 +83,8 @@ This generates:
 Provide a `ResourceContext` near your app root, then resolve assets and translations inside any component:
 
 ```rust
-use speck_resources::reactive::{provide_resource_context, use_resource_context};
-use speck_resources::{ColorScheme as ResColorScheme, Density, LanguageIdentifier, ResourceContext};
+use kale_resources::reactive::{provide_resource_context, use_resource_context};
+use kale_resources::{ColorScheme as ResColorScheme, Density, LanguageIdentifier, ResourceContext};
 
 fn app(ctx: &mut SetupContext) {
     let res_ctx = provide_resource_context(
@@ -96,7 +96,7 @@ fn app(ctx: &mut SetupContext) {
         },
     );
 
-    // Optional: sync ResourceContext with Speck UI's COLOR_SCHEME and LOCALE contexts!
+    // Optional: sync ResourceContext with Kale UI's COLOR_SCHEME and LOCALE contexts!
     if let Some(scheme) = ctx.use_context(&COLOR_SCHEME) {
         let res_ctx = res_ctx.clone();
         ctx.create_effect(move |_, _| {
@@ -120,17 +120,17 @@ fn content_view(ctx: &mut SetupContext) {
     let res = use_resource_context(ctx);
     let remaining = ctx.create_signal(3_usize);
 
-    // Speck UI static translation
+    // Kale UI static translation
     let welcome = res.resolve_translation(ctx, generated_resources::strings::WELCOME);
 
-    // Speck UI parameterized translation
+    // Kale UI parameterized translation
     let status = res.translate_with(ctx, generated_resources::strings::ITEMS_LEFT, move || {
         generated_resources::strings::ItemsLeft {
             count: remaining.read().to_string(),
         }
     });
 
-    // Speck UI image asset
+    // Kale UI image asset
     let logo_data = res.resolve_asset(ctx, generated_resources::assets::icons::LOGO);
     let logo_img = ctx.create_memo(move || {
         ImageCodec::decode_static(logo_data.read().data()).expect("valid PNG")
@@ -169,7 +169,7 @@ res/
       sky-badge.svg     # automatically used in Dark mode
 ```
 
-`speck-resources-build` emits typed `VectorAsset` constants (re-exported from `speck_ui::prelude::*`) that implement `Signal`:
+`kale-resources-build` emits typed `VectorAsset` constants (re-exported from `kale::prelude::*`) that implement `Signal`:
 
 ```rust
 // Theme-tinted monochrome icon
@@ -177,7 +177,7 @@ Image::vector(assets::icons::SETTINGS, Some("Settings"))
     .tint(move || Some(theme.read().colors.accent))
     .modifier(Modifier::new().sized(24usize, 24usize))
 
-// Speck UI icon switching
+// Kale UI icon switching
 Image::vector(
     move || if starred.read() { assets::icons::STAR_FILLED } else { assets::icons::STAR },
     Some("Favorite"),
@@ -191,9 +191,9 @@ Image::vector(assets::illustrations::SKY_BADGE, Some("Sky"))
 
 ### How each platform renders vectors
 
-- **Android:** `speck-gradle-plugin` converts `res/default/**/*.svg` and `res/night/**/*.svg` into `drawable/` and `drawable-night/` `VectorDrawable` XMLs via `Svg2Vector`. Raw SVG bytes are not embedded in the `.so`. Both managed and ejected Android Gradle projects get this automatically.
-- **iOS (UIKit):** `cargo-speck` stages `Assets.xcassets/<name>.imageset/` with `preserves-vector-representation: true` and compiles `Assets.car` via Xcode `actool`. Raw SVG bytes are not embedded in the static library.
-- **macOS (AppKit):** `cargo speck build/run --target macos` compiles `Assets.xcassets` into `Contents/Resources/Assets.car`. Plain `cargo run` (unbundled) falls back to build-time `svg2pdf`-generated PDF data rendered natively by `NSImage`.
+- **Android:** `kale-gradle-plugin` converts `res/default/**/*.svg` and `res/night/**/*.svg` into `drawable/` and `drawable-night/` `VectorDrawable` XMLs via `Svg2Vector`. Raw SVG bytes are not embedded in the `.so`. Both managed and ejected Android Gradle projects get this automatically.
+- **iOS (UIKit):** `cargo-kale` stages `Assets.xcassets/<name>.imageset/` with `preserves-vector-representation: true` and compiles `Assets.car` via Xcode `actool`. Raw SVG bytes are not embedded in the static library.
+- **macOS (AppKit):** `cargo kale build/run --target macos` compiles `Assets.xcassets` into `Contents/Resources/Assets.car`. Plain `cargo run` (unbundled) falls back to build-time `svg2pdf`-generated PDF data rendered natively by `NSImage`.
 - **Linux (GTK 4):** Embedded SVG bytes are rendered natively at live widget bounds and DPI scale through a `librsvg`-backed `gdk::Paintable` with GSK color-matrix tinting.
 - **Windows (WinUI 3):** Embedded SVG bytes are loaded into `SvgImageSource` with reactive tinting and `COLOR_SCHEME` dark-variant selection.
 
@@ -201,7 +201,7 @@ Image::vector(assets::illustrations::SKY_BADGE, Some("Sky"))
 
 - Every `.svg` must define a positive `viewBox` (or numeric `width`/`height` attributes).
 - Density/locale qualifiers (e.g. `xhdpi/icon.svg`) and canonical name collisions (e.g. `star-filled.svg` and `star_filled.svg`) fail the build immediately.
-- Android `VectorDrawable` does not support `<filter>`, `<mask>`, `<text>`, `<foreignObject>`, or embedded `<image>` elements. `speck-resources-build` emits early `cargo:warning=` diagnostics on every host OS when these appear.
+- Android `VectorDrawable` does not support `<filter>`, `<mask>`, `<text>`, `<foreignObject>`, or embedded `<image>` elements. `kale-resources-build` emits early `cargo:warning=` diagnostics on every host OS when these appear.
 
 ---
 

@@ -3,11 +3,11 @@ use crate::widgets::{
     self, ButtonRole, Color, Modifier, NativeView, WithModifier, contrasting_foreground,
     shade_color, use_theme,
 };
+use kale_core::{Component, SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{Button as XamlButton, Control, TextBlock};
 use naui_winui3::Microsoft::UI::Xaml::{
     Application, Media::Brush, ResourceDictionary, RoutedEventArgs, RoutedEventHandler, Style,
 };
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::RefCell;
 use windows::Foundation::PropertyValue;
 use windows_core::{IInspectable, Interface};

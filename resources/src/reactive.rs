@@ -1,8 +1,8 @@
-//! Optional reactive integration for the `speck-resources` crate.
+//! Optional reactive integration for the `kale-resources` crate.
 //!
 //! Enabled with the `reactive` feature.
 
-use speck_core::{ContextKey, ReadStoredSignal, SetupContext, Signal, StoredSignal};
+use kale_core::{ContextKey, ReadStoredSignal, SetupContext, Signal, StoredSignal};
 use std::rc::Rc;
 
 use crate::{AssetDescriptor, BinaryData, Message, ResourceContext, TranslationData};

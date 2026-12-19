@@ -18,6 +18,7 @@ use crate::widgets::{
     Color, Edit, EditOrigin, FocusHandle, Modifier, NativeView, ReturnKey, RichText, RichTextStyle,
     Selection, TextEditor, WithModifier,
 };
+use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{
@@ -33,7 +34,6 @@ use objc2_foundation::{
     NSDictionary, NSMutableAttributedString, NSNotification, NSNumber, NSObjectProtocol, NSRange,
     NSRect, NSSize, NSString,
 };
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -96,12 +96,12 @@ define_class!(
     #[unsafe(super(NSTextView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
-    #[name = "SpeckTextView"]
-    struct SpeckTextView;
+    #[name = "KaleTextView"]
+    struct KaleTextView;
 
-    unsafe impl NSObjectProtocol for SpeckTextView {}
+    unsafe impl NSObjectProtocol for KaleTextView {}
 
-    impl SpeckTextView {
+    impl KaleTextView {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, rect: NSRect) {
             unsafe { let _: () = msg_send![super(self), drawRect: rect]; }
@@ -194,7 +194,7 @@ define_class!(
         }
     }
 
-    unsafe impl NSTextDelegate for SpeckTextView {
+    unsafe impl NSTextDelegate for KaleTextView {
         #[unsafe(method(textDidChange:))]
         fn text_did_change(&self, _notification: &NSNotification) {
             if self.shared().rich {
@@ -207,7 +207,7 @@ define_class!(
         }
     }
 
-    unsafe impl NSTextViewDelegate for SpeckTextView {
+    unsafe impl NSTextViewDelegate for KaleTextView {
         #[unsafe(method(textView:shouldChangeTextInRange:replacementString:))]
         fn should_change_text(
             &self,
@@ -260,7 +260,7 @@ define_class!(
     }
 );
 
-impl SpeckTextView {
+impl KaleTextView {
     fn new(
         mtm: MainThreadMarker,
         editor: TextEditor,
@@ -581,7 +581,7 @@ impl SpeckTextView {
 }
 
 pub(super) fn measure_multiline(view: &NSView, width: f64) -> Option<NSSize> {
-    view.downcast_ref::<SpeckTextView>()?
+    view.downcast_ref::<KaleTextView>()?
         .measure_multiline(width)
 }
 
@@ -616,7 +616,7 @@ impl Component for TextInput {
         let rich = formatting.is_some();
         let text_view = NativeView::from_parts(
             move |_| {
-                SpeckTextView::new(
+                KaleTextView::new(
                     MainThreadMarker::new().unwrap(),
                     editor,
                     single_line,

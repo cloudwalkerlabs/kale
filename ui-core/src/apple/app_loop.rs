@@ -5,8 +5,8 @@
 //! The reactive scope itself is only ever touched on the main thread.
 
 use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
+use kale_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, StoredSignal};
 use objc2::MainThreadMarker;
-use speck_core::{ComponentId, ContextKey, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::Arc;

@@ -24,6 +24,7 @@ use crate::widgets::{
     Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
     TextEditor, WithModifier,
 };
+use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -32,7 +33,6 @@ use objc2_ui_kit::{
     UIColor, UIFont, UIKeyboardType, UILabel, UIReturnKeyType, UIScrollViewDelegate, UITextInput,
     UITextInputDelegate, UITextView, UITextViewDelegate,
 };
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
@@ -81,12 +81,12 @@ define_class!(
     #[unsafe(super(UITextView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
-    #[name = "SpeckTextView"]
-    struct SpeckTextView;
+    #[name = "KaleTextView"]
+    struct KaleTextView;
 
-    unsafe impl NSObjectProtocol for SpeckTextView {}
+    unsafe impl NSObjectProtocol for KaleTextView {}
 
-    impl SpeckTextView {
+    impl KaleTextView {
         #[unsafe(method(keyboardType))]
         fn keyboard_type(&self) -> UIKeyboardType {
             self.ivars().keyboard
@@ -238,9 +238,9 @@ define_class!(
         }
     }
 
-    unsafe impl UIScrollViewDelegate for SpeckTextView {}
+    unsafe impl UIScrollViewDelegate for KaleTextView {}
 
-    unsafe impl UITextViewDelegate for SpeckTextView {
+    unsafe impl UITextViewDelegate for KaleTextView {
         #[unsafe(method(textView:shouldChangeTextInRange:replacementText:))]
         fn should_change_text(
             &self,
@@ -289,7 +289,7 @@ define_class!(
     }
 );
 
-impl SpeckTextView {
+impl KaleTextView {
     fn new(
         mtm: MainThreadMarker,
         editor: TextEditor,
@@ -554,7 +554,7 @@ impl Component for TextInput {
         };
         let text_view = NativeView::from_parts(
             move |_| {
-                SpeckTextView::new(
+                KaleTextView::new(
                     MainThreadMarker::new().unwrap(),
                     editor,
                     single_line,

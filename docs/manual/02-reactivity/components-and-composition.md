@@ -1,6 +1,6 @@
 # Components & Composition
 
-In Speck UI, a component is simply anything that sets up reactive state and child components inside a `SetupContext`:
+In Kale UI, a component is simply anything that sets up reactive state and child components inside a `SetupContext`:
 
 ```rust
 pub trait Component {
@@ -97,11 +97,11 @@ Notice the lifecycle guarantee: `count` is scoped to `counter_card`'s component 
 
 ## Concrete vs. Platform-Generic Components
 
-By default, `use speck_ui::prelude::*;` binds `Label`, `Button`, `Flex`, etc. to `DefaultPlatform` (AppKit on macOS, UIKit on iOS, Android on Android, GTK on Linux, WinUI on Windows).
+By default, `use kale::prelude::*;` binds `Label`, `Button`, `Flex`, etc. to `DefaultPlatform` (AppKit on macOS, UIKit on iOS, Android on Android, GTK on Linux, WinUI on Windows).
 
 **For application code**, concrete prelude types are the simplest choice:
 ```rust
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
 fn greeting(name: impl Signal<Value = String> + 'static) -> impl Component {
     Label::new(name)
@@ -111,8 +111,8 @@ fn greeting(name: impl Signal<Value = String> + 'static) -> impl Component {
 **For shared component libraries or headless unit tests** using [`MockPlatform`](../05-app/testing.md), you can make a component generic over `P: Platform`:
 
 ```rust
-use speck_ui::core::{Component, IntoSignal, SetupContext, Signal};
-use speck_ui::widgets::{Button, Flex, FlexProps, Label, Platform};
+use kale::core::{Component, IntoSignal, SetupContext, Signal};
+use kale::widgets::{Button, Flex, FlexProps, Label, Platform};
 
 pub fn generic_counter<P: Platform>() -> impl Component {
     move |ctx: &mut SetupContext| {

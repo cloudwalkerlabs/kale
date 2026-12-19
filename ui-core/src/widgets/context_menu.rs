@@ -1,5 +1,5 @@
 use super::{Modifier, Platform, WithModifier};
-use speck_core::{BoxedComponent, Component, SetupContext};
+use kale_core::{BoxedComponent, Component, SetupContext};
 use std::marker::PhantomData;
 use std::rc::Rc;
 

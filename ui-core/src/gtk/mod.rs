@@ -4,7 +4,7 @@ pub use ui::*;
 use crate::widgets::{APP_LIFECYCLE, AppLifecycle, COLOR_SCHEME, ColorScheme};
 use gtk4::glib;
 use gtk4::prelude::*;
-use speck_core::{ReactiveScope, SetupContext, StoredSignal};
+use kale_core::{ReactiveScope, SetupContext, StoredSignal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -84,7 +84,7 @@ fn provide_color_scheme(ctx: &SetupContext) {
 /// Start the GTK application with the default application ID. See
 /// [`run_app_with_id`].
 pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
-    run_app_with_id("io.cloudwalkerlabs.speck.app", setup);
+    run_app_with_id("io.cloudwalkerlabs.kale.app", setup);
 }
 
 /// Start the GTK application. Initialises GTK, runs `setup` to build the

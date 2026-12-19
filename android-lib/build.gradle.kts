@@ -3,11 +3,11 @@ plugins {
     id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
-group = "io.cloudwalkerlabs.speck"
-apply(from = "../gradle/speck-version.gradle.kts")
+group = "io.cloudwalkerlabs.kale"
+apply(from = "../gradle/kale-version.gradle.kts")
 
 android {
-    namespace = "io.cloudwalkerlabs.speck"
+    namespace = "io.cloudwalkerlabs.kale"
     compileSdk = 36
 
     defaultConfig {
@@ -30,7 +30,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.speck:android-lib:<version>.
+// `./gradlew publishToMavenLocal` publishes io.cloudwalkerlabs.kale:android-lib:<version>.
 // `./gradlew publishAndReleaseToMavenCentral` publishes to Maven Central.
 mavenPublishing {
     publishToMavenCentral()
@@ -44,8 +44,8 @@ mavenPublishing {
     coordinates(group.toString(), "android-lib", version.toString())
 
     pom {
-        name.set("Speck UI Android Support Library")
-        description.set("Java support classes (SpeckActivity, SpeckLayout, NativeCallback) for the Speck UI Rust framework's Android backend.")
+        name.set("Kale Android Support Library")
+        description.set("Java support classes (KaleActivity, KaleLayout, NativeCallback) for the Kale Rust framework's Android backend.")
         inceptionYear.set("2026")
         url.set("https://github.com/cloudwalkerlabs/reactive")
         licenses {

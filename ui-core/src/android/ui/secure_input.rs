@@ -1,6 +1,6 @@
 use super::text_input::TextInput;
 use crate::widgets::{self, Modifier, TextEditor, TextInput as _, WithModifier};
-use speck_core::{Component, SetupContext, Signal};
+use kale_core::{Component, SetupContext, Signal};
 
 pub struct SecureInput(TextInput);
 

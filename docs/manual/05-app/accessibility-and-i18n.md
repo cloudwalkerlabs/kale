@@ -1,6 +1,6 @@
 # Accessibility & Localization
 
-Because Speck UI renders real native views, screen readers (VoiceOver on macOS/iOS, TalkBack on Android, Orca on Linux, Narrator on Windows), system dynamic text, and right-to-left (RTL) layout work natively. Speck UI exposes cross-platform APIs so you can enrich semantics and adapt to locales without platform-specific code.
+Because Kale UI renders real native views, screen readers (VoiceOver on macOS/iOS, TalkBack on Android, Orca on Linux, Narrator on Windows), system dynamic text, and right-to-left (RTL) layout work natively. Kale UI exposes cross-platform APIs so you can enrich semantics and adapt to locales without platform-specific code.
 
 ---
 
@@ -23,7 +23,7 @@ Pressable::new(
 )
 ```
 
-### Speck UI Accessibility
+### Kale UI Accessibility
 Because `.accessibility(...)` accepts `impl Signal<Value = Accessibility>`, labels and hints can update dynamically with state:
 
 ```rust
@@ -46,7 +46,7 @@ Modifier::new().accessibility(move || {
 
 ## Localization & RTL (`LOCALE` & `LAYOUT_DIRECTION`)
 
-Speck UI automatically provides two system contexts:
+Kale UI automatically provides two system contexts:
 
 ### `LOCALE`
 `LOCALE: ContextKey<String>` holds the system's active BCP-47 locale tag (e.g., `"en-US"`, `"ja-JP"`, `"ar-SA"`):
@@ -63,7 +63,7 @@ ctx.child(Label::new(move || {
 }));
 ```
 
-Pair `LOCALE` with the [`speck-resources` crate](./resources-and-assets.md) for compile-time checked `.ftl` translations.
+Pair `LOCALE` with the [`kale-resources` crate](./resources-and-assets.md) for compile-time checked `.ftl` translations.
 
 ### `LAYOUT_DIRECTION` (RTL Support)
 `LAYOUT_DIRECTION: ContextKey<LayoutDirection>` is either `LayoutDirection::Ltr` or `LayoutDirection::Rtl` (derived automatically from the OS or `LayoutDirection::from_locale(&tag)`).

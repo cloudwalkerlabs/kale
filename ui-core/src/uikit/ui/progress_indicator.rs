@@ -1,12 +1,12 @@
 use crate::Prop;
 use crate::widgets::{self, NativeView};
+use kale_core::{Component, SetupContext, Signal, SignalExt};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_ui_kit::{
     UIActivityIndicatorView, UIActivityIndicatorViewStyle, UIProgressView, UIProgressViewStyle,
     UIView,
 };
-use speck_core::{Component, SetupContext, Signal, SignalExt};
 
 /// A `UIProgressView` bar (value in percent, 0–100, as on GTK) or an animating
 /// `UIActivityIndicatorView` spinner.

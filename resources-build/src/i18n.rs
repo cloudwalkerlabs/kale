@@ -82,26 +82,26 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
         };
         writeln!(
             out,
-            "    pub static {const_name}: &::speck_resources::AssetDescriptor<::speck_resources::TranslationData<{msg_type}>> = \
-             &::speck_resources::AssetDescriptor {{"
+            "    pub static {const_name}: &::kale_resources::AssetDescriptor<::kale_resources::TranslationData<{msg_type}>> = \
+             &::kale_resources::AssetDescriptor {{"
         )
         .unwrap();
 
         let (default_locale, default_value) = locale_variants[0];
         writeln!(
             out,
-            "        default_variant: ::speck_resources::AssetVariant {{"
+            "        default_variant: ::kale_resources::AssetVariant {{"
         )
         .unwrap();
         writeln!(
             out,
-            "            qualifiers: ::speck_resources::QualifierSet {{ \
+            "            qualifiers: ::kale_resources::QualifierSet {{ \
              locale: Some({default_locale:?}), density: None, color_scheme: None }},"
         )
         .unwrap();
         writeln!(
             out,
-            "            value: ::speck_resources::TranslationData::new({default_value:?}),"
+            "            value: ::kale_resources::TranslationData::new({default_value:?}),"
         )
         .unwrap();
         writeln!(out, "        }},").unwrap();
@@ -112,16 +112,16 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
         )
         .unwrap();
         for (locale, value) in &locale_variants[1..] {
-            writeln!(out, "            ::speck_resources::AssetVariant {{").unwrap();
+            writeln!(out, "            ::kale_resources::AssetVariant {{").unwrap();
             writeln!(
                 out,
-                "                qualifiers: ::speck_resources::QualifierSet {{ \
+                "                qualifiers: ::kale_resources::QualifierSet {{ \
                  locale: Some({locale:?}), density: None, color_scheme: None }},"
             )
             .unwrap();
             writeln!(
                 out,
-                "                value: ::speck_resources::TranslationData::new({value:?}),"
+                "                value: ::kale_resources::TranslationData::new({value:?}),"
             )
             .unwrap();
             writeln!(out, "            }},").unwrap();
@@ -139,7 +139,7 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
             writeln!(out, "    }}").unwrap();
             writeln!(
                 out,
-                "    impl ::speck_resources::Message for {struct_name} {{"
+                "    impl ::kale_resources::Message for {struct_name} {{"
             )
             .unwrap();
             writeln!(
@@ -152,7 +152,7 @@ pub fn gen_i18n(strings_path: &Path, _strings_dir: &str) -> io::Result<String> {
                 let field = to_snake_case(param);
                 writeln!(
                     out,
-                    "            let s = ::speck_resources::replace_param(&s, {param:?}, &self.{field});"
+                    "            let s = ::kale_resources::replace_param(&s, {param:?}, &self.{field});"
                 )
                 .unwrap();
             }

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use speck_core::{Component, Signal};
+use kale_core::{Component, Signal};
 
 pub trait Slider: Component + Sized + 'static {
     fn new(

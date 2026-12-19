@@ -7,13 +7,13 @@ pub use ui::*;
 use crate::apple::app_loop::{AppLoop, TICK_WAKER, tick_now};
 use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
 use block2::RcBlock;
+use kale_core::{ReactiveScope, SetupContext};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidBecomeActiveNotification,
     NSApplicationDidHideNotification, NSApplicationDidResignActiveNotification,
     NSApplicationDidUnhideNotification, NSApplicationWillTerminateNotification,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter};
-use speck_core::{ReactiveScope, SetupContext};
 
 /// Start the app. Initializes NSApplication, runs `setup` to build the
 /// component tree, then enters the macOS main run loop.

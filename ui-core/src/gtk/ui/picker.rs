@@ -1,6 +1,6 @@
 use crate::widgets::{self, NativeView};
 use gtk4::prelude::*;
-use speck_core::Signal;
+use kale_core::Signal;
 use std::cell::Cell;
 use std::rc::Rc;
 

@@ -1,10 +1,10 @@
 [package]
-name = "speck-resources-build"
+name = "kale-resources-build"
 version.workspace = true
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/cloudwalkerlabs/reactive"
-description = "Build-time asset and localization generation for Speck UI."
+description = "Build-time asset and localization generation for Kale."
 
 [dependencies]
 imagesize = "0.13"

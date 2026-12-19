@@ -8,19 +8,19 @@ publish.workspace = true
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["speck-ui/gtk"]
+gtk = ["kale/gtk"]
 
 [dependencies]
-speck-ui = { workspace = true, features = ["tokio"] }
+kale = { workspace = true, features = ["tokio"] }
 futures.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 tokio.workspace = true
 
-[package.metadata.speck]
+[package.metadata.kale]
 name = "Async Search Demo"
 identifier = "io.cloudwalkerlabs.reactive.asyncsearchdemo"
 
-[package.metadata.speck.android]
+[package.metadata.kale.android]
 min_sdk = 26
 permissions = ["android.permission.INTERNET"]

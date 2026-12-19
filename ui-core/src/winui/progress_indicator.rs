@@ -1,7 +1,7 @@
 use crate::widgets::{self, NativeView};
+use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::Controls::Primitives::RangeBase;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{ProgressBar, ProgressRing};
-use speck_core::Signal;
 
 pub type ProgressIndicator = NativeView<super::NativeViewHandle, super::NativeViewHandle>;
 

@@ -1,6 +1,6 @@
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 enum Route {
     Home,

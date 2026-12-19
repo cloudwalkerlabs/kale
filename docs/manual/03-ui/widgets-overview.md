@@ -1,8 +1,8 @@
 # Everyday Widgets
 
-Speck UI ships a shared vocabulary of native widgets. Each widget maps directly to a real platform control — `NSTextField`/`UILabel`/`TextView`/`gtk::Label`/`TextBlock` for `Label`, `NSButton`/`UIButton`/`android.widget.Button`/`gtk::Button`/`WinUI Button` for `Button`, and so on.
+Kale UI ships a shared vocabulary of native widgets. Each widget maps directly to a real platform control — `NSTextField`/`UILabel`/`TextView`/`gtk::Label`/`TextBlock` for `Label`, `NSButton`/`UIButton`/`android.widget.Button`/`gtk::Button`/`WinUI Button` for `Button`, and so on.
 
-All examples below assume `use speck_ui::prelude::*;`.
+All examples below assume `use kale::prelude::*;`.
 
 ---
 
@@ -38,7 +38,7 @@ Label::new(move || format!("Hello, {}", name.read()))
     .selectable(true)                               // Signal<Value = bool>, default false
 ```
 
-Every builder method takes a `Signal`, so font size, color, weight, alignment, line limit, and selection can all react to state or `COLOR_SCHEME`. Inside a [`ThemeProvider`](./modifiers-and-styling.md#speck-ui-theme-provider-theme--themeprovider), unset `color`, `font_size`, and `font_weight` automatically inherit `theme.colors.text_primary`, `theme.typography.body.font_size`, and `theme.typography.body.font_weight`.
+Every builder method takes a `Signal`, so font size, color, weight, alignment, line limit, and selection can all react to state or `COLOR_SCHEME`. Inside a [`ThemeProvider`](./modifiers-and-styling.md#kale-ui-theme-provider-theme--themeprovider), unset `color`, `font_size`, and `font_weight` automatically inherit `theme.colors.text_primary`, `theme.typography.body.font_size`, and `theme.typography.body.font_weight`.
 
 `selectable(...)` defaults to `false` to preserve lightweight label behavior (including `UILabel` on iOS). When enabled, each backend exposes native text selection and copy (`NSTextField::setSelectable` on AppKit, a non-editable non-scrolling `UITextView` on UIKit, `TextView::setTextIsSelectable` on Android, `gtk4::Label::set_selectable` on GTK, and `TextBlock::SetIsTextSelectionEnabled` on WinUI). Use `TextInput::read_only(true)` when you want full caret/editor semantics instead of read-only prose selection.
 
@@ -77,7 +77,7 @@ Button::new("Save Changes", move || save_form())
     .enabled(can_save.clone())     // Signal<Value = bool>
 ```
 
-Note that `role(...)` takes a `ButtonRole` directly (not a signal), while `title`, `accent`, and `enabled` are reactive signals. Inside a [`ThemeProvider`](./modifiers-and-styling.md#speck-ui-theme-provider-theme--themeprovider), `ButtonRole::Primary` inherits `theme.colors.accent` when `.accent(...)` is unset; other roles retain their native platform treatments.
+Note that `role(...)` takes a `ButtonRole` directly (not a signal), while `title`, `accent`, and `enabled` are reactive signals. Inside a [`ThemeProvider`](./modifiers-and-styling.md#kale-ui-theme-provider-theme--themeprovider), `ButtonRole::Primary` inherits `theme.colors.accent` when `.accent(...)` is unset; other roles retain their native platform treatments.
 
 ### `Pressable`
 When you want an arbitrary layout — such as a rich card or list row with an icon, title, and subtitle — to respond to taps/clicks, wrap it in `Pressable`:
