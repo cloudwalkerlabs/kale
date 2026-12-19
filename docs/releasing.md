@@ -7,13 +7,11 @@ opens a version bump PR. Follow the link in the run summary to review it.
 Select **Approve workflows to run** on the PR to start CI, then merge it
 once checks pass.
 
-Merging the version bump PR into `master` starts **Publish Kale** for the
-merge commit. The workflow checks the PR's version against Cargo before
-publishing the packages.
-Cargo and Gradle use the unprefixed workspace version (`0.3.1`).
-
-You can also publish from a manually created `vX.Y.Z` tag, either by
-pushing the tag or by selecting it when manually running **Publish Kale**.
+After merging the version bump PR into `master`, tag the merge commit with
+`vX.Y.Z` and push the tag to start **Publish Kale**. To run **Publish Kale**
+manually, select an existing release tag. The workflow checks the tag's
+version against Cargo before publishing. Cargo and Gradle use the unprefixed
+workspace version (`0.3.1`).
 
 The workflow runs CI, publishes the Rust libraries to crates.io, and publishes
 `android-lib`, `standalone-host`, the Gradle plugin implementation, and both

@@ -4,26 +4,16 @@ on:
   push:
     tags:
       - "v*"
-  pull_request_target:
-    types: [closed]
-    branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-kale-${{ github.event.pull_request.head.ref || github.ref }}
+  group: publish-kale-${{ github.ref }}
 
 jobs:
   version:
-    # On PR events publish only the reviewed commit already merged into master.
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      (github.event.pull_request.merged &&
-       github.event.pull_request.user.login == 'github-actions[bot]' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       startsWith(github.event.pull_request.head.ref, 'release/bump-v'))
     name: Validate release version and crate packages
     runs-on: ubuntu-latest
     outputs:
@@ -32,28 +22,24 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Check the release version against the Cargo workspace
         id: version
         shell: bash
         env:
-          RELEASE_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          RELEASE_REF: ${{ github.ref_name }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
-            tag=${RELEASE_REF#release/bump-}
-          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            tag=$RELEASE_REF
-          else
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             echo "Select a release tag when running this workflow manually" >&2
             exit 1
           fi
-          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+          if [[ ! "$RELEASE_REF" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "Expected a release tag of the form vX.Y.Z" >&2
             exit 1
           fi
-          version=${tag#v}
+          version=${RELEASE_REF#v}
           metadata=$(cargo metadata --locked --no-deps --format-version 1)
           if ! jq -e --arg v "$version" '
             all(.packages[] | select(.publish != []);
