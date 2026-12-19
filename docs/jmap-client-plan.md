@@ -1,6 +1,6 @@
 # Read-only JMAP client implementation plan
 
-Build a native mail reader in `demos/jmap-client`. Add it to the [standalone demo workspace](../demos/README.md) and follow the other demos’ shared library entry point, desktop launcher, and `cargo kale` packaging. The app is a test bed for building a production-shaped application with Kale. Success means running the core mail flow and leaving a prioritized, evidence-backed roadmap of the framework and tooling gaps it exposes.
+Build a native mail reader in `demos/jmap-client`. Add it to the [standalone demo workspace](../demos/README.md) and follow the other demos’ shared library entry point, desktop launcher, and `cargo kale` packaging. The app is a test bed for building a production-shaped application with Kale UI. Success means running the core mail flow and leaving a prioritized, evidence-backed roadmap of the framework and tooling gaps it exposes.
 
 The demo supports one window and one JMAP account. It saves the connection settings locally, fetches folders and messages online, and opens messages without changing their read state. OAuth, search, threading, attachment downloads, offline mail, push, and server-side edits are outside this pass. Start native validation on AppKit and Android, then exercise UIKit, GTK, and WinUI.
 
@@ -56,7 +56,7 @@ These are the initial areas to investigate.
 
 | Area | Starting point for the demo | Evidence to collect |
 | --- | --- | --- |
-| Responsive layout | Kale exposes content insets and initial window size. Prototype an app-local observer for live content width at the native host, in logical units. Publish changed measurements outside active layout. Use a fixed compact placeholder on an unsupported backend while documenting the limitation. | Initial measurement, resize, disposal, and layout behavior on each backend. |
+| Responsive layout | Kale UI exposes content insets and initial window size. Prototype an app-local observer for live content width at the native host, in logical units. Publish changed measurements outside active layout. Use a fixed compact placeholder on an unsupported backend while documenting the limitation. | Initial measurement, resize, disposal, and layout behavior on each backend. |
 | Drawer and navigation | Prototype a leading overlay with `Stack` and existing controls. Where the prototype cannot provide accessible modality or reliable Back, use a folder picker in the existing `Sheet` as a labeled fallback. Follow the [architecture principles](architecture-principles.md) for any shared host proposal. | Focus containment and restoration, background input blocking, scrim dismissal, and Back/Escape behavior on each backend. |
 | App storage and packaging | Resolve private app-data locations in a small app-local adapter and open SQLite through the demo’s normal build and run paths. | Directory and backup behavior, app recreation, migration failures, and SQLx/SQLite build or linking friction on the packaged targets. |
 | Credential protection | Keep the typed SQLite store for this demo. | Identify where production apps would need platform secret storage, backup controls, and a migration path for existing config. |
@@ -64,7 +64,7 @@ These are the initial areas to investigate.
 
 Keep workarounds local to the demo where possible. If a gap blocks the next milestone and has no usable fallback, document it and propose the smallest shared change separately. The demo can close with open gaps.
 
-At closeout, turn the confirmed gaps into a prioritized backlog with dependencies, affected platforms, and acceptance checks. Put reusable framework and tooling work into the appropriate phases of the [Kale roadmap](roadmap.md) and link each item back to its evidence in the gap log. Prioritize blockers first, then cross-platform parity and ergonomics. Keep demo-specific follow-ups in the demo log.
+At closeout, turn the confirmed gaps into a prioritized backlog with dependencies, affected platforms, and acceptance checks. Put reusable framework and tooling work into the appropriate phases of the [Kale UI roadmap](roadmap.md) and link each item back to its evidence in the gap log. Prioritize blockers first, then cross-platform parity and ergonomics. Keep demo-specific follow-ups in the demo log.
 
 ## Delivery sequence
 

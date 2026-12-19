@@ -1,10 +1,10 @@
-# Kale gaps for a full email client
+# Kale UI gaps for a full email client
 
 The [original read-only demo](../../docs/jmap-client-plan.md) now includes
 local search over loaded summaries and single-message actions in the reader
 and row context menu. The next milestones should exercise server search, bulk actions,
 composition, attachments, and account and background integration. The app owns
-JMAP requests, mail data, sync policy, and send semantics. Kale's work is to
+JMAP requests, mail data, sync policy, and send semantics. Kale UI's work is to
 make those flows straightforward to build with native controls and platform
 services. The [roadmap](../../docs/roadmap.md#jmap-app-follow-ups) tracks that work.
 
@@ -57,7 +57,7 @@ A CLI compatibility diagnostic would make this failure easier to find.
 
 ### Drawer and native folder navigation *(Resolved)*
 
-Kale now ships [`NavigationDrawer`](../../ui-core/src/widgets/drawer.rs) (`DrawerPlatform`) across all five backends and `MockPlatform`: Android uses `KaleDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout` with `GravityCompat.START` RTL mirroring, edge-swipe, focus containment, TalkBack isolation, Back priority ahead of nested `NavigationStack` pops, and input + accessibility focus restoration), WinUI 3 uses a leading-edge `Grid` overlay drawer (`Border` pane + scrim `Button` with `FlowDirection` RTL mirroring and Escape dismissal), GTK 4 uses `gtk4::Overlay` with an animated leading-edge pane, and AppKit/UIKit use native leading-edge drawer views with scrim, RTL mirroring, VoiceOver/responder isolation, and focus restoration. Compact JMAP Mail (`src/lib.rs`) now wraps its `NavigationStack` in `NavigationDrawer`, while wide layouts keep the persistent sidebar driven by the same shared folder and selection signals above `CONTENT_BOUNDS`. Platform-idiomatic split-view recipes (Apple `UISplitViewController`/`NSSplitViewController`, GTK `AdwOverlaySplitView`/`gtk4::Paned`, WinUI `NavigationView`) and the accurate five-backend control matrix are documented in [navigation-and-tabs.md](../../docs/manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes) and [navigation-and-modals.md](../../docs/navigation-and-modals.md#shipped-five-backend-control-matrix). [Demo shell](src/lib.rs) ·
+Kale UI now ships [`NavigationDrawer`](../../ui-core/src/widgets/drawer.rs) (`DrawerPlatform`) across all five backends and `MockPlatform`: Android uses `KaleDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout` with `GravityCompat.START` RTL mirroring, edge-swipe, focus containment, TalkBack isolation, Back priority ahead of nested `NavigationStack` pops, and input + accessibility focus restoration), WinUI 3 uses a leading-edge `Grid` overlay drawer (`Border` pane + scrim `Button` with `FlowDirection` RTL mirroring and Escape dismissal), GTK 4 uses `gtk4::Overlay` with an animated leading-edge pane, and AppKit/UIKit use native leading-edge drawer views with scrim, RTL mirroring, VoiceOver/responder isolation, and focus restoration. Compact JMAP Mail (`src/lib.rs`) now wraps its `NavigationStack` in `NavigationDrawer`, while wide layouts keep the persistent sidebar driven by the same shared folder and selection signals above `CONTENT_BOUNDS`. Platform-idiomatic split-view recipes (Apple `UISplitViewController`/`NSSplitViewController`, GTK `AdwOverlaySplitView`/`gtk4::Paned`, WinUI `NavigationView`) and the accurate five-backend control matrix are documented in [navigation-and-tabs.md](../../docs/manual/04-navigation/navigation-and-tabs.md#adaptive-sidebar--split-view-recipes) and [navigation-and-modals.md](../../docs/navigation-and-modals.md#shipped-five-backend-control-matrix). [Demo shell](src/lib.rs) ·
 [Folder choices](src/panes.rs) · [Android drawer host](../../android-lib/src/main/java/io/cloudwalkerlabs/kale/KaleDrawerLayout.java)
 
 **Acceptance.** The folder picker opens from the toolbar, follows the leading
@@ -120,7 +120,7 @@ through platform menus or touch controls as appropriate.
 These are source-audit candidates and next-workflow probes. Each needs a native
 prototype before committing to a shared API.
 
-| Mail workflow | Kale gap to investigate | Milestone check |
+| Mail workflow | Kale UI gap to investigate | Milestone check |
 | --- | --- | --- |
 | Search and thread navigation *(Search chrome & shortcuts prototyped)* | Shipped window-scoped `register_shortcut` (`KeyShortcut`, `KeyModifiers::PRIMARY`, LIFO scoping, text-input focus guarding) with native dispatch on desktop backends (AppKit, GTK 4, WinUI 3) and `MockPlatform`; UIKit and Android provide the registry context without hardware-keyboard dispatch yet. JMAP Mail wires `Primary+K`/`Primary+F`/`/` (focus search) and `Escape` (clear then dismiss) scoped to visible messages plus `Primary+R` (refresh), adds a compact `NavigationStack` Search bar action with expandable search chrome (`FocusHandle`, `ReturnKey::Search`, Clear/Cancel, filter chips), shows a `⌘K`/`Ctrl+K` hint in wide mode only when `KeyShortcut::has_native_dispatch()` is true, and retains search chrome, query, filter, and list scroll across Back. Grouped thread rows remain a future recipe. | Verified search chrome, `ReturnKey::Search` submit, Back query & scroll retention, and shortcut behavior across AppKit, UIKit, Android, GTK 4, WinUI 3, and headless `TestHarness`. |
 | Archive, move, flag, and delete *(Bulk actions, move undo, and swipe prototyped)* | Checked IDs survive row recycling, filtering, and layout changes within a folder. The toolbar uses the native move sheet and delete confirmation. Swipe a row toward the leading edge to reveal Archive on UIKit or to archive directly on Android. The row context menu offers Archive on every backend. The status label uses VoiceOver announcements, Android's polite live region, GTK's announcement API on 4.14+, and a WinUI UI Automation notification. | The sample tests check inbox order after single-row and bulk undo. The online tests cover partial failure recovery and preserve pre-existing destination memberships on undo. Native simulator checks exercise swipe and Undo on UIKit and Android. TalkBack's speech display confirmed the first and repeated archive announcements. A Windows UI Automation listener received both notifications. Narrator speech still needs manual verification. |
@@ -138,7 +138,7 @@ prototype before committing to a shared API.
   each platform expects Back, focus, shortcuts, system text sizing, and RTL to
   work. [Navigation and modals](../../docs/navigation-and-modals.md)
 - **Make native integrations easy to adopt and maintain.** The native-view
-  guide covers view embedding. Add a runnable example of hosting a Kale
+  guide covers view embedding. Add a runnable example of hosting a Kale UI
   form inside a controller- or dialog-owned surface. Document adding a Material
   dependency and theme to the Android build, registering platform callbacks,
   disposing the hosted subtree, and maintaining those changes through native

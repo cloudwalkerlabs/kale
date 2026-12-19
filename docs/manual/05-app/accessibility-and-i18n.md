@@ -1,6 +1,6 @@
 # Accessibility & Localization
 
-Because Kale renders real native views, screen readers (VoiceOver on macOS/iOS, TalkBack on Android, Orca on Linux, Narrator on Windows), system dynamic text, and right-to-left (RTL) layout work natively. Kale exposes cross-platform APIs so you can enrich semantics and adapt to locales without platform-specific code.
+Because Kale UI renders real native views, screen readers (VoiceOver on macOS/iOS, TalkBack on Android, Orca on Linux, Narrator on Windows), system dynamic text, and right-to-left (RTL) layout work natively. Kale UI exposes cross-platform APIs so you can enrich semantics and adapt to locales without platform-specific code.
 
 ---
 
@@ -23,7 +23,7 @@ Pressable::new(
 )
 ```
 
-### Kale Accessibility
+### Kale UI Accessibility
 Because `.accessibility(...)` accepts `impl Signal<Value = Accessibility>`, labels and hints can update dynamically with state:
 
 ```rust
@@ -46,7 +46,7 @@ Modifier::new().accessibility(move || {
 
 ## Localization & RTL (`LOCALE` & `LAYOUT_DIRECTION`)
 
-Kale automatically provides two system contexts:
+Kale UI automatically provides two system contexts:
 
 ### `LOCALE`
 `LOCALE: ContextKey<String>` holds the system's active BCP-47 locale tag (e.g., `"en-US"`, `"ja-JP"`, `"ar-SA"`):

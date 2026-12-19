@@ -1,10 +1,10 @@
 # Signals
 
-A **signal** is the smallest unit of reactive state in Kale. It holds a value, tracks who reads it, and notifies only those subscribers when the value changes.
+A **signal** is the smallest unit of reactive state in Kale UI. It holds a value, tracks who reads it, and notifies only those subscribers when the value changes.
 
 ## How `Signal` Works
 
-In Kale, every reactive value implements the `Signal` trait:
+In Kale UI, every reactive value implements the `Signal` trait:
 
 ```rust
 pub trait Signal: Any {

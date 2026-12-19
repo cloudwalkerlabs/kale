@@ -1,17 +1,17 @@
-# Kale User Manual
+# Kale UI User Manual
 
-Welcome to the **Kale** manual — a guide to building cross-platform native apps in Rust with fine-grained reactivity.
+Welcome to the **Kale UI** manual — a guide to building cross-platform native apps in Rust with fine-grained reactivity.
 
-Kale combines a **SolidJS-style reactive runtime** with **direct native views** across macOS (AppKit), iOS (UIKit), Android (View system), Linux (GTK 4), and Windows (WinUI 3). There is no Virtual DOM, no shadow layout tree, and no custom pixel renderer: your components run once to wire signals straight into real platform widgets.
+Kale UI combines a **SolidJS-style reactive runtime** with **direct native views** across macOS (AppKit), iOS (UIKit), Android (View system), Linux (GTK 4), and Windows (WinUI 3). There is no Virtual DOM, no shadow layout tree, and no custom pixel renderer: your components run once to wire signals straight into real platform widgets.
 
-If you are new to Kale, read [Part 1](./01-welcome/README.md) and [Part 2](./02-reactivity/signals.md) in order. Part 1 introduces the mental model and core trade-offs; later chapters focus directly on building with each primitive and widget.
+If you are new to Kale UI, read [Part 1](./01-welcome/README.md) and [Part 2](./02-reactivity/signals.md) in order. Part 1 introduces the mental model and core trade-offs; later chapters focus directly on building with each primitive and widget.
 
 ---
 
 ## Table of Contents
 
 ### 1. Introduction & Getting Started
-- [What is Kale?](./01-welcome/README.md) — Overview, supported platforms, and how to read this manual
+- [What is Kale UI?](./01-welcome/README.md) — Overview, supported platforms, and how to read this manual
 - [Thinking in Fine-Grained Reactivity](./01-welcome/thinking-in-kale.md) — The mental model, direct native views vs. VDOM/custom renderers, and key trade-offs
 - [Quick Start](./01-welcome/getting-started.md) — Installing `cargo kale`, creating a project, and building your first interactive app
 
@@ -42,7 +42,7 @@ If you are new to Kale, read [Part 1](./01-welcome/README.md) and [Part 2](./02-
 - [Testing Components](./05-app/testing.md) — Headless UI testing with `MockPlatform` and `TestHarness`
 
 ### 6. Native Escape Hatches & Platform Guides
-- [Native Escape Hatches](./06-native/native-views.md) — Dropping down to `kale::platform`, `NativeView`, and embedding Kale inside existing native apps (`mount_view`)
+- [Native Escape Hatches](./06-native/native-views.md) — Dropping down to `kale::platform`, `NativeView`, and embedding Kale UI inside existing native apps (`mount_view`)
 - [Building, Ejecting & Platform Setup](./06-native/ejecting-and-packaging.md) — `cargo kale` workflows, `Cargo.toml` metadata, ejecting native projects, and platform notes
 
 ### 7. Reference
@@ -55,7 +55,7 @@ If you are new to Kale, read [Part 1](./01-welcome/README.md) and [Part 2](./02-
 
 ### Progressive Documentation Demos (`demos/` standalone workspace)
 
-A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through Kale from a minimal starter app to an async-loading endless `LazyList` and headless testing:
+A standalone Cargo workspace in [`demos/`](../../demos/README.md) walks through Kale UI from a minimal starter app to an async-loading endless `LazyList` and headless testing:
 
 - [`demos/counter-demo`](../../demos/counter-demo/src/lib.rs) — Minimal starter app: `kale::app!`, `StoredSignal`, computed closures vs. `create_memo`, `Show`, and `SurfaceStyle`
 - [`demos/form-demo`](../../demos/form-demo/src/lib.rs) — Account setup form: `TextInput`, `SecureInput`, `FocusHandle`, `Picker`, `Toggle`, `ScrollView`, `Alert`, `ContextKey`, `COLOR_SCHEME`, and `Accessibility`

@@ -1,4 +1,4 @@
-# Kale theme provider
+# Kale UI theme provider
 
 **Status** — Milestones 1–3 (provider, tokens, reference screen, stock-control theme defaults, manual documentation, all-five-backend visual verification, and follow-up prioritization) implemented and verified on this branch.
 
@@ -6,7 +6,7 @@ An app should be able to define its visual identity once and use it across AppKi
 
 ## Starting point
 
-Kale already has platform semantic and explicit sRGB colors, the host's reactive `COLOR_SCHEME`, text styling on `Label`, and `SurfaceStyle` on `Flex` and `Stack`. Buttons expose native emphasis through `ButtonRole`. `Pressable` hosts custom content with native button behavior. These are sufficient for app-defined headings and cards. The gaps are a shared way to supply theme values and portable styling for stock controls.
+Kale UI already has platform semantic and explicit sRGB colors, the host's reactive `COLOR_SCHEME`, text styling on `Label`, and `SurfaceStyle` on `Flex` and `Stack`. Buttons expose native emphasis through `ButtonRole`. `Pressable` hosts custom content with native button behavior. These are sufficient for app-defined headings and cards. The gaps are a shared way to supply theme values and portable styling for stock controls.
 
 See the [current styling manual](manual/03-ui/modifiers-and-styling.md) and [architecture principles](architecture-principles.md).
 

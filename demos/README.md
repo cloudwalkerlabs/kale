@@ -1,6 +1,6 @@
-# Kale Documentation Demos
+# Kale UI Documentation Demos
 
-This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Kale User Manual](../docs/manual/README.md), plus a JMAP mail client.
+This directory is a **standalone Cargo workspace** (not a member of the root repository workspace) containing five progressive demo apps that accompany the [Kale UI User Manual](../docs/manual/README.md), plus a JMAP mail client.
 
 For now, `[workspace.dependencies]` in `demos/Cargo.toml` points to `../kale` via a local `path` dependency. Once `kale` is published to crates.io, switching the demos over is a one-line change in `demos/Cargo.toml`.
 

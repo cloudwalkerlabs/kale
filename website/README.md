@@ -1,4 +1,4 @@
-# Kale website
+# Kale UI website
 
 Run these commands from the repository root with Node.js 22 or later.
 

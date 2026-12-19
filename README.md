@@ -1,9 +1,9 @@
 <p align="center">
   <img src="branding/icon.svg" alt="" width="88" height="88">
 </p>
-<h1 align="center">Kale</h1>
+<h1 align="center">Kale UI</h1>
 
-Kale is a Rust framework for building native apps on macOS, Windows,
+Kale UI is a Rust framework for building native apps on macOS, Windows,
 Linux, iOS, and Android. You write the UI and app logic in Rust. Each
 platform supplies its own widgets.
 
@@ -26,7 +26,7 @@ Select a screenshot to see it at full size.
 
 ## A counter
 
-The button updates a signal. Kale updates the label that reads it.
+The button updates a signal. Kale UI updates the label that reads it.
 
 ```rust
 use kale::prelude::*;

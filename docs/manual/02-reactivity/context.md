@@ -81,7 +81,7 @@ Because `use_context` returns `Option<Rc<dyn Signal<Value = T>>>`, you can `.clo
 
 ## Built-In Framework Contexts
 
-Kale automatically provides several system contexts at the app/window root (all re-exported in `kale::prelude`):
+Kale UI automatically provides several system contexts at the app/window root (all re-exported in `kale::prelude`):
 
 | Context Key | Type | What it provides |
 |---|---|---|

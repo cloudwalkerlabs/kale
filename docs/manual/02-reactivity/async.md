@@ -1,6 +1,6 @@
 # Async: Resources & Streams
 
-UI apps constantly load data asynchronously — HTTP requests, database queries, timers, or WebSocket feeds. Kale integrates Rust `Future`s and `Stream`s directly into the reactive graph through **`create_resource`** and **`create_stream`**.
+UI apps constantly load data asynchronously — HTTP requests, database queries, timers, or WebSocket feeds. Kale UI integrates Rust `Future`s and `Stream`s directly into the reactive graph through **`create_resource`** and **`create_stream`**.
 
 ---
 
@@ -18,7 +18,7 @@ flowchart LR
 
 - When `input_signal` changes while a request is in flight, the previous future is dropped and `ResourceState::Loading(last_ready)` preserves the previous value until the new future resolves.
 - When the owning component unmounts, the in-flight future or stream is dropped automatically.
-- If your futures use Tokio timers or networking (`reqwest`, `tokio::time::sleep`), enable the `tokio` feature so Kale enters a multi-threaded Tokio runtime before `setup` runs:
+- If your futures use Tokio timers or networking (`reqwest`, `tokio::time::sleep`), enable the `tokio` feature so Kale UI enters a multi-threaded Tokio runtime before `setup` runs:
   ```toml
   reactive = { version = "...", features = ["tokio"] }
   ```
@@ -37,7 +37,7 @@ pub enum ResourceState<T> {
 }
 ```
 
-### Kale Input Example
+### Kale UI Input Example
 
 ```rust
 use kale::core::extract;
@@ -85,7 +85,7 @@ fn user_profile(ctx: &mut SetupContext) {
 }
 ```
 
-### One-Shot Resource (No Kale Input)
+### One-Shot Resource (No Kale UI Input)
 
 Pass `()` as the input signal to run an async task once when the component mounts:
 

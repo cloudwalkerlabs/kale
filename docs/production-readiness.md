@@ -8,7 +8,7 @@ Beyond widgets and layout, shipping a production app to the App Store, Play Stor
 
 1. **App lifecycle & state survival** (foreground/background, Android Activity recreation, iOS scene reconnection, desktop window close).
 2. **Accessibility & localization** (VoiceOver, TalkBack, AT-SPI, RTL/locale).
-3. **Kale runtime scaling** (avoiding full-tree walks on every signal write).
+3. **Kale UI runtime scaling** (avoiding full-tree walks on every signal write).
 4. **Diagnostics, crash safety & release packaging** (`tracing` routing, panic reporting, signing, bundling `resources/`).
 5. **App-level testing** (testing app components without booting a simulator or display server).
 

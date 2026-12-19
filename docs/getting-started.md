@@ -1,4 +1,4 @@
-# Getting Started with Kale
+# Getting Started with Kale UI
 
 An app that needs to keep signals or resources across Android Activity recreation or iOS scene reconnection can declare `kale::app!(state = setup_state, view = setup_view)`. Put long-lived state in contexts provided by `setup_state` and build native views in `setup_view`. Read `APP_LIFECYCLE` from the prelude for `Active`, `Inactive`, and `Background` transitions. On mobile, the view sees its own host's state and shared app state sees the most active host.
 
@@ -13,12 +13,12 @@ cargo install --path cargo-kale     # from a checkout of this repository
 cargo kale doctor                   # checks toolchains and says how to fix what's missing
 ```
 
-Until the Kale crates and renamed Android artifacts are published, apps depend on the framework checkout by path. `cargo kale new` sets that up when the CLI is installed from a checkout.
+Until the Kale UI crates and renamed Android artifacts are published, apps depend on the framework checkout by path. `cargo kale new` sets that up when the CLI is installed from a checkout.
 
-### Migrating an existing app to Kale
+### Migrating an existing app to Kale UI
 
 - Install `cargo-kale` and use `cargo kale`. Rename the app's Cargo dependency to `kale`, change Rust imports to `kale`, and move app settings to `[package.metadata.kale]`. Apps using resource generation also need `kale-resources` and `kale-resources-build`.
-- Regenerate CLI-managed native projects with `cargo kale generate android` or `cargo kale generate ios`. In an ejected Android project, migrate the plugin ID and artifact group to `io.cloudwalkerlabs.kale`, use the `kale { ... }` Gradle extension, and update any custom references to the Activity, Java package, or manifest metadata. Maven-based builds need both AARs and the plugin from the same Kale release.
+- Regenerate CLI-managed native projects with `cargo kale generate android` or `cargo kale generate ios`. In an ejected Android project, migrate the plugin ID and artifact group to `io.cloudwalkerlabs.kale`, use the `kale { ... }` Gradle extension, and update any custom references to the Activity, Java package, or manifest metadata. Maven-based builds need both AARs and the plugin from the same Kale UI release.
 - In an ejected iOS project, update the build phase to call `cargo-kale kale ios-build` with the `KALE_*` settings shown below. Native hosts that call the Rust entry point should use `kale_main`.
 - Keep your app's existing Android application ID or Apple bundle ID when migrating an installed app.
 
@@ -130,7 +130,7 @@ cargo-kale/templates/android/gradlew -p kale-gradle-plugin publishToMavenLocal
 
 ### Android standalone host migration
 
-Keep your Android application plugin and replace the Kale plugin ID in the app module. Point the extension at your Cargo crate or workspace. Use the Cargo package name for `packageName` and the compiled library stem for `libraryName` (for example, `my_ui` for `libmy_ui.so`).
+Keep your Android application plugin and replace the Kale UI plugin ID in the app module. Point the extension at your Cargo crate or workspace. Use the Cargo package name for `packageName` and the compiled library stem for `libraryName` (for example, `my_ui` for `libmy_ui.so`).
 
 ```kotlin
 plugins {
@@ -158,7 +158,7 @@ Remove the stock `KaleActivity` declaration from the app manifest, including its
 </activity>
 ```
 
-The convention defaults to compile and target SDK 36, minimum SDK 26 and Java 17 source and target compatibility. Keep explicit overrides in the app's `android` block, or remove copied defaults to follow the plugin. Generated projects translate explicit Cargo SDK settings into the same block. For a Maven-based ejected project, update the Kale plugin version to upgrade both AARs. For a composite build, update the included framework checkout.
+The convention defaults to compile and target SDK 36, minimum SDK 26 and Java 17 source and target compatibility. Keep explicit overrides in the app's `android` block, or remove copied defaults to follow the plugin. Generated projects translate explicit Cargo SDK settings into the same block. For a Maven-based ejected project, update the Kale UI plugin version to upgrade both AARs. For a composite build, update the included framework checkout.
 
 ### iOS build helper migration
 

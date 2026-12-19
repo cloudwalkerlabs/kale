@@ -2,7 +2,7 @@
 
 **Status** — Proposed implementation plan derived from the [JMAP Mail five-platform gap log](../demos/jmap-client/gaps.md).
 
-Building and validating the JMAP Mail client across AppKit, UIKit, Android Views, GTK 4, and WinUI 3 exposed concrete framework, layout, interaction, and tooling gaps. This document turns those confirmed findings into a sequenced, PR-sized plan for what to build in Kale next, aligned with [Architecture Principles](./architecture-principles.md) and tracked in the [Roadmap](./roadmap.md#jmap-app-follow-ups).
+Building and validating the JMAP Mail client across AppKit, UIKit, Android Views, GTK 4, and WinUI 3 exposed concrete framework, layout, interaction, and tooling gaps. This document turns those confirmed findings into a sequenced, PR-sized plan for what to build in Kale UI next, aligned with [Architecture Principles](./architecture-principles.md) and tracked in the [Roadmap](./roadmap.md#jmap-app-follow-ups).
 
 ## Guiding priorities
 
