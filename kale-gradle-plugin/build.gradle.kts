@@ -34,8 +34,8 @@ kotlin {
 }
 
 gradlePlugin {
-    website.set("https://github.com/cloudwalkerlabs/reactive")
-    vcsUrl.set("https://github.com/cloudwalkerlabs/reactive.git")
+    website.set("https://github.com/cloudwalkerlabs/kale")
+    vcsUrl.set("https://github.com/cloudwalkerlabs/kale.git")
 
     plugins {
         create("kaleAndroidApplication") {
