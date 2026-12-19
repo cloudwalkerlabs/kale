@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 defaults:
   run:
@@ -52,9 +53,22 @@ jobs:
       - name: Push version bump branch
         env:
           VERSION: ${{ inputs.version }}
-          BASE: ${{ github.event.repository.default_branch }}
         run: |
           branch="release/bump-v$VERSION"
           git push --force-with-lease="refs/heads/$branch:" origin "HEAD:refs/heads/$branch"
-          printf '[Open the version bump PR](%s/%s/compare/%s...%s?expand=1)\n' \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BASE" "$branch" >> "$GITHUB_STEP_SUMMARY"
+      - name: Open version bump PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          branch="release/bump-v$VERSION"
+          if ! pr_url=$(gh pr create --repo "$GITHUB_REPOSITORY" \
+            --base "$BASE" --head "$branch" \
+            --title "Bump Kale version to $VERSION" \
+            --body "Update the workspace version and both Cargo lockfiles after checking that all six release crates can be packaged."); then
+            printf 'Automatic PR creation failed. [Open the version bump PR manually](%s/%s/compare/%s...%s?expand=1)\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BASE" "$branch" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf '[Review the version bump PR](%s)\n' "$pr_url" >> "$GITHUB_STEP_SUMMARY"
