@@ -36,7 +36,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
+      - run: cargo test --workspace --locked
 
   # ui-core can type-check its Apple backends from Linux. The Apple demos
   # enable native logging through kale, whose C shim needs the Apple SDK.
