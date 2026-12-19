@@ -2,6 +2,7 @@ plugins {
     `kotlin-dsl`
     `maven-publish`
     id("com.gradle.plugin-publish") version "2.2.1"
+    id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
 group = "io.cloudwalkerlabs.kale"
@@ -51,6 +52,40 @@ gradlePlugin {
             description = "Builds a Rust crate with cargo-ndk and packages it with the io.cloudwalkerlabs.kale Android support library."
             tags.set(listOf("rust", "android", "cargo-ndk", "reactive"))
             implementationClass = "io.cloudwalkerlabs.kale.gradle.KalePlugin"
+        }
+    }
+}
+
+mavenPublishing {
+    publishToMavenCentral()
+    if (project.hasProperty("signingInMemoryKey") ||
+        project.hasProperty("signing.keyId") ||
+        project.hasProperty("signing.gnupg.keyName")
+    ) {
+        signAllPublications()
+    }
+
+    pom {
+        name.set("Kale Android Gradle Plugin")
+        description.set("Builds Rust code and packages the Kale Android runtime and standalone host.")
+        url.set("https://github.com/cloudwalkerlabs/kale")
+        licenses {
+            license {
+                name.set("MIT License")
+                url.set("https://opensource.org/licenses/MIT")
+            }
+        }
+        developers {
+            developer {
+                id.set("cloudwalkerlabs")
+                name.set("Cloudwalker Labs")
+                url.set("https://github.com/cloudwalkerlabs")
+            }
+        }
+        scm {
+            url.set("https://github.com/cloudwalkerlabs/kale")
+            connection.set("scm:git:https://github.com/cloudwalkerlabs/kale.git")
+            developerConnection.set("scm:git:ssh://git@github.com/cloudwalkerlabs/kale.git")
         }
     }
 }
