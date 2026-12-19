@@ -1,19 +1,24 @@
 :root[data-theme="light"] {
-  --pico-background-color: #f8faff;
-  --pico-color: #24304a;
-  --pico-muted-color: #52617a;
-  --pico-primary: #2354c6;
-  --pico-primary-background: #2354c6;
-  --pico-primary-border: #2354c6;
-  --pico-primary-hover: #153e9f;
-  --pico-primary-hover-background: #153e9f;
-  --pico-primary-hover-border: #153e9f;
-  --pico-h1-color: #101a32;
-  --pico-h2-color: #101a32;
-  --pico-h3-color: #172544;
-  --pico-h4-color: #172544;
+  --pico-background-color: #f7faf7;
+  --pico-color: #23322a;
+  --pico-muted-color: #52615a;
+  --pico-primary: #1f6b43;
+  --pico-primary-background: #1f6b43;
+  --pico-primary-border: #1f6b43;
+  --pico-primary-hover: #14472c;
+  --pico-primary-hover-background: #14472c;
+  --pico-primary-hover-border: #14472c;
+  --pico-primary-underline: rgba(31, 107, 67, 0.5);
+  --pico-primary-focus: rgba(31, 107, 67, 0.35);
+  --pico-h1-color: #10201a;
+  --pico-h2-color: #10201a;
+  --pico-h3-color: #17291f;
+  --pico-h4-color: #17291f;
   --pico-font-size: 100%;
-  --site-border: #dce4f2;
+  --site-border: #dbe6df;
+  --pico-code-background-color: #eef3ef;
+  --pico-code-color: #4a5a51;
+  --pico-muted-border-color: #e2ebe5;
 }
 
 .container { width: min(100% - 2.5rem, 72rem); }
@@ -59,15 +64,15 @@ main > section { margin-block: 0 3.75rem; }
 
 .code-panel {
   min-width: 0;
-  border: 1px solid #233352;
+  border: 1px solid #23392d;
   border-radius: 0.7rem;
-  background: #101a30;
-  color: #e3ebfd;
+  background: #10211a;
+  color: #e3efe7;
 }
 
 .code-panel .code-label {
   max-width: none;
-  border-bottom: 1px solid #354463;
+  border-bottom: 1px solid #34503f;
   color: inherit;
   font-weight: 600;
   padding: 0.8rem 1.2rem;
@@ -83,10 +88,10 @@ main > section { margin-block: 0 3.75rem; }
 
 .code-panel pre code { color: inherit; padding: 1.2rem; }
 .code-panel .keyword { color: #d2b5ff; }
-.code-panel .literal { color: #a7e5be; }
+.code-panel .literal { color: #f2d49b; }
 .code-panel .control { color: #afd0ff; }
-.code-note { padding: 0 1.2rem; font-size: 0.86rem; color: #bfcce4; }
-.code-note code { background: #273653; color: inherit; }
+.code-note { padding: 0 1.2rem; font-size: 0.86rem; color: #bfd3c6; }
+.code-note code { background: #26402f; color: inherit; }
 
 .showcase { border-top: 1px solid var(--site-border); padding-top: 2rem; }
 .showcase h2, .learn h2, #faq h2 { margin-bottom: 0.5rem; }
