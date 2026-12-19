@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-kale"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "kale"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "kale-core",
  "kale-ui-core",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "kale-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures",
  "slotmap",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "kale-resources"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "kale-core",
  "unic-langid",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "kale-resources-build"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "imagesize",
  "svg2pdf",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "kale-ui-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "block2",
  "futures",
