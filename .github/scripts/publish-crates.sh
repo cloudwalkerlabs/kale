@@ -25,7 +25,9 @@ for package in "$@"; do
             ;;
         403|404)
             # The static file endpoint can return 403 for missing objects.
-            cargo publish --locked -p "$package"
+            # CI already built the release commit. A verification build can
+            # hit a cached 404 for a dependency we just published.
+            cargo publish --locked --no-verify -p "$package"
             ;;
         *)
             echo "Could not check $package $version on crates.io (HTTP $status)" >&2
