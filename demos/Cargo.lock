@@ -236,15 +236,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kale-core"
-version = "0.1.0"
-dependencies = [
- "futures",
- "slotmap",
- "smallvec",
-]
-
-[[package]]
 name = "core_maths"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1430,11 +1421,11 @@ name = "jmap-client"
 version = "0.1.0"
 dependencies = [
  "jiff",
- "objc2-foundation",
  "kale",
- "reqwest",
  "kale-resources",
  "kale-resources-build",
+ "objc2-foundation",
+ "reqwest",
  "scraper",
  "serde",
  "serde_json",
@@ -1501,6 +1492,77 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "kale"
+version = "0.3.0"
+dependencies = [
+ "kale-core",
+ "kale-ui-core",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-oslog",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "kale-core"
+version = "0.3.0"
+dependencies = [
+ "futures",
+ "slotmap",
+ "smallvec",
+]
+
+[[package]]
+name = "kale-resources"
+version = "0.3.0"
+dependencies = [
+ "kale-core",
+ "unic-langid",
+]
+
+[[package]]
+name = "kale-resources-build"
+version = "0.3.0"
+dependencies = [
+ "imagesize",
+ "svg2pdf",
+]
+
+[[package]]
+name = "kale-ui-core"
+version = "0.3.0"
+dependencies = [
+ "block2",
+ "futures",
+ "glib",
+ "gtk4",
+ "jni",
+ "kale-core",
+ "kale-resources",
+ "libc",
+ "naui-winui3",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-image-io",
+ "objc2-ui-kit",
+ "paste",
+ "pkg-config",
+ "smallvec",
+ "taffy",
+ "thiserror",
+ "tracing",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -2310,19 +2372,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kale"
-version = "0.1.0"
-dependencies = [
- "kale-core",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-oslog",
- "tracing-subscriber",
- "kale-ui-core",
-]
-
-[[package]]
 name = "read-fonts"
 version = "0.39.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2377,22 +2426,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "webpki-roots",
-]
-
-[[package]]
-name = "kale-resources"
-version = "0.1.0"
-dependencies = [
- "kale-core",
- "unic-langid",
-]
-
-[[package]]
-name = "kale-resources-build"
-version = "0.1.0"
-dependencies = [
- "imagesize",
- "svg2pdf",
 ]
 
 [[package]]
@@ -3480,39 +3513,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "kale-ui-core"
-version = "0.1.0"
-dependencies = [
- "block2",
- "kale-core",
- "futures",
- "glib",
- "gtk4",
- "jni",
- "libc",
- "naui-winui3",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-image-io",
- "objc2-ui-kit",
- "paste",
- "pkg-config",
- "kale-resources",
- "smallvec",
- "taffy",
- "thiserror",
- "tracing",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-future",
- "windows-numerics",
-]
 
 [[package]]
 name = "unic-langid"
