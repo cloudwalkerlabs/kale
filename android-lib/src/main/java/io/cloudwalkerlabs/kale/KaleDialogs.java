@@ -4,7 +4,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +17,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
@@ -327,5 +333,118 @@ public final class KaleDialogs {
     public static boolean isRtl(Activity activity) {
         return activity.getResources().getConfiguration().getLayoutDirection()
                 == View.LAYOUT_DIRECTION_RTL;
+    }
+
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    public static final class ToastHandle {
+        private final ViewGroup parent;
+        private final View banner;
+        private final Runnable timeout;
+        private final NativeCallback onAction;
+        private final NativeCallback onDismiss;
+        private boolean dismissed;
+
+        ToastHandle(
+                ViewGroup parent,
+                View banner,
+                Runnable timeout,
+                NativeCallback onAction,
+                NativeCallback onDismiss) {
+            this.parent = parent;
+            this.banner = banner;
+            this.timeout = timeout;
+            this.onAction = onAction;
+            this.onDismiss = onDismiss;
+        }
+
+        public void dismiss() {
+            if (dismissed) {
+                return;
+            }
+            dismissed = true;
+            MAIN_HANDLER.removeCallbacks(timeout);
+            parent.removeView(banner);
+            if (onAction != null) {
+                onAction.release();
+            }
+            if (onDismiss != null) {
+                onDismiss.release();
+            }
+        }
+    }
+
+    private static int dp(Context context, float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, context.getResources().getDisplayMetrics()));
+    }
+
+    public static ToastHandle showToast(
+            Activity activity,
+            String message,
+            String actionLabel,
+            long durationMs,
+            NativeCallback onAction,
+            NativeCallback onDismiss) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        if (content == null) {
+            if (onAction != null) {
+                onAction.release();
+            }
+            if (onDismiss != null) {
+                onDismiss.release();
+            }
+            return null;
+        }
+
+        LinearLayout banner = new LinearLayout(activity);
+        banner.setOrientation(LinearLayout.HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF01F1F1F);
+        bg.setCornerRadius(dp(activity, 10f));
+        banner.setBackground(bg);
+        banner.setElevation(dp(activity, 6f));
+        int hPad = dp(activity, 16f);
+        int vPad = dp(activity, 10f);
+        banner.setPadding(hPad, vPad, actionLabel != null ? dp(activity, 8f) : hPad, vPad);
+
+        TextView label = new TextView(activity);
+        label.setText(message);
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        banner.addView(label, labelParams);
+
+        if (actionLabel != null && onAction != null) {
+            Button button = new Button(activity);
+            button.setText(actionLabel);
+            button.setAllCaps(false);
+            button.setTextColor(0xFF64B5F6);
+            button.setBackgroundColor(Color.TRANSPARENT);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setPadding(dp(activity, 12f), dp(activity, 4f), dp(activity, 12f), dp(activity, 4f));
+            button.setOnClickListener(v -> onAction.run());
+            banner.addView(button, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        int margin = dp(activity, 20f);
+        params.setMargins(margin, margin, margin, margin + dp(activity, 12f));
+        content.addView(banner, params);
+
+        Runnable timeout = () -> {
+            if (onDismiss != null) {
+                onDismiss.run();
+            }
+        };
+        MAIN_HANDLER.postDelayed(timeout, Math.max(durationMs, 50L));
+        return new ToastHandle(content, banner, timeout, onAction, onDismiss);
     }
 }

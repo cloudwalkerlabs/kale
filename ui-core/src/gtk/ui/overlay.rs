@@ -1,6 +1,6 @@
 use crate::widgets::{
     Alert, AlertActionRole, AlertPlatform, ContextMenu, ContextMenuPlatform, HostedView,
-    NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
+    NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet, row_content,
 };
 use gtk4::{gdk, gio, prelude::*};
 use kale_core::{SetupContext, Signal};
@@ -178,5 +178,120 @@ impl ContextMenuPlatform for super::platform::Gtk {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+    }
+}
+
+struct GtkToastHandle {
+    window: gtk4::Window,
+    banner: gtk4::Box,
+    timer: Option<glib::SourceId>,
+}
+
+impl GtkToastHandle {
+    fn dismiss(mut self) {
+        if let Some(source) = self.timer.take() {
+            source.remove();
+        }
+        if let Some(overlay) = self
+            .window
+            .child()
+            .and_then(|c| c.downcast::<gtk4::Overlay>().ok())
+        {
+            overlay.remove_overlay(&self.banner);
+        }
+    }
+}
+
+impl ToastPlatform for super::platform::Gtk {
+    fn mount_toast_host(ctx: &mut SetupContext, host: ToastHost<Self>) {
+        let controller = host.controller().clone();
+        let current = controller.current();
+        let active: Rc<RefCell<Option<GtkToastHandle>>> = Rc::new(RefCell::new(None));
+
+        ctx.on_cleanup({
+            let active = active.clone();
+            move || {
+                if let Some(handle) = active.borrow_mut().take() {
+                    handle.dismiss();
+                }
+            }
+        });
+
+        ctx.create_effect(move |_, _| {
+            if let Some(prev) = active.borrow_mut().take() {
+                prev.dismiss();
+            }
+            let Some(item) = current.read() else {
+                return;
+            };
+            let Some(window) = active_window() else {
+                return;
+            };
+            let overlay = match window
+                .child()
+                .and_then(|c| c.downcast::<gtk4::Overlay>().ok())
+            {
+                Some(o) => o,
+                None => {
+                    let o = gtk4::Overlay::new();
+                    if let Some(existing) = window.child() {
+                        window.set_child(gtk4::Widget::NONE);
+                        o.set_child(Some(&existing));
+                    }
+                    window.set_child(Some(&o));
+                    o
+                }
+            };
+
+            let toast_id = item.id;
+            let banner = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+            banner.set_halign(gtk4::Align::Center);
+            banner.set_valign(gtk4::Align::End);
+            banner.set_margin_bottom(24);
+            banner.set_margin_start(24);
+            banner.set_margin_end(24);
+            banner.add_css_class("osd");
+            banner.add_css_class("toast");
+
+            let label = gtk4::Label::new(Some(&item.toast.message));
+            label.set_margin_top(10);
+            label.set_margin_bottom(10);
+            label.set_margin_start(16);
+            if item.toast.action.is_none() {
+                label.set_margin_end(16);
+            }
+            banner.append(&label);
+
+            if let Some(action) = item.toast.action {
+                let button = gtk4::Button::with_label(&action.label);
+                button.add_css_class("flat");
+                button.add_css_class("suggested-action");
+                button.set_margin_top(4);
+                button.set_margin_bottom(4);
+                button.set_margin_end(8);
+                let controller_cb = controller.clone();
+                button.connect_clicked(move |_| {
+                    controller_cb.trigger_action(toast_id);
+                });
+                banner.append(&button);
+            }
+
+            overlay.add_overlay(&banner);
+            let duration = item.toast.duration.as_duration();
+            let controller_timer = controller.clone();
+            let active_timer = active.clone();
+            let source_id = glib::timeout_add_local_once(duration, move || {
+                if let Some(handle) = active_timer.borrow_mut().as_mut() {
+                    handle.timer = None;
+                }
+                controller_timer.complete(toast_id);
+            });
+
+            *active.borrow_mut() = Some(GtkToastHandle {
+                window,
+                banner,
+                timer: Some(source_id),
+            });
+        });
     }
 }

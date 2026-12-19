@@ -142,6 +142,10 @@ impl Component for Window {
 
         install_registry(ctx, frame);
         ctx.set_static_context(&SHORTCUT_REGISTRY, Rc::new(ShortcutRegistry::new()));
+        let toast = crate::widgets::provide_toast(ctx);
+        ctx.child(crate::widgets::ToastHost::<super::platform::Android>::new(
+            toast,
+        ));
         ctx.boxed_child(child);
     }
 }

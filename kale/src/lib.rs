@@ -116,6 +116,7 @@ pub mod ui {
     pub type TextInput = <DefaultPlatform as Platform>::TextInput;
     pub type SecureInput = <DefaultPlatform as Platform>::SecureInput;
     pub type Sheet = kale_ui_core::widgets::Sheet<DefaultPlatform>;
+    pub type ToastHost = kale_ui_core::widgets::ToastHost<DefaultPlatform>;
     pub type Window = <DefaultPlatform as Platform>::Window;
 }
 
@@ -140,9 +141,10 @@ pub mod prelude {
         ListOrientation, ListState, MenuItemRole, Modifier, NavBarAction, NavRouteOptions,
         NavStack, Path, PathSegment, Platform, Point, Rect, ReturnKey, RichText, RichTextBuilder,
         RichTextRun, RichTextStyle, SHORTCUT_REGISTRY, ScrollAlign, ScrollDirection, Selection,
-        SheetOptions, ShortcutRegistry, StrokeStyle, SurfaceStyle, THEME, TextAlignment,
+        SheetOptions, ShortcutRegistry, StrokeStyle, SurfaceStyle, THEME, TOAST, TextAlignment,
         TextEditor, TextStyle, Theme, ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography,
-        VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier, register_shortcut, use_theme,
+        Toast, ToastAction, ToastController, ToastDuration, VectorAsset, WINDOW_INSETS,
+        WindowInsets, WithModifier, provide_toast, register_shortcut, use_theme, use_toast,
     };
     pub use kale_ui_core::widgets::{
         Button as _, Canvas as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _,
