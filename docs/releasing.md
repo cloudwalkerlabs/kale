@@ -1,18 +1,12 @@
 # Releasing Kale UI
 
-Use `cargo set-version` from `cargo-edit` to update the workspace version
-and the dependency requirements Cargo uses in published crates. For example,
-to prepare `0.2.0`:
+Run **Bump Kale version** from the default branch in GitHub Actions and enter
+the new version (for example, `0.2.2`). The workflow updates the workspace
+manifest and both lockfiles, checks that all six crates can be packaged, and
+pushes a version bump branch. Use the link in the run summary to open a PR,
+then review and merge it.
 
-```sh
-cargo set-version 0.2.0 \
-  -p kale-core -p kale-resources -p kale-resources-build \
-  -p kale-ui-core -p kale -p cargo-kale
-cargo update --workspace
-cargo update --workspace --manifest-path demos/Cargo.toml
-```
-
-Commit the version and lockfile updates, then tag that commit `v0.2.0`.
+Tag the merged commit with the same version, for example `v0.2.2`.
 **Publish Kale** takes the release version from the tag and checks it
 against Cargo. It can also be dispatched manually with the same tag selected.
 Local Gradle builds read the workspace version from the root `Cargo.toml`.

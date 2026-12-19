@@ -1,0 +1,60 @@
+name: Bump Kale version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New release version (X.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bump:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Update the manifest and lockfiles
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 .github/scripts/bump-version.py "$VERSION"
+          cargo update --workspace
+          cargo update --workspace --manifest-path demos/Cargo.toml
+      - name: Commit the version bump
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Cargo.toml Cargo.lock demos/Cargo.lock
+          git commit -m "Bump Kale version to $VERSION"
+      - name: Check release metadata and package all crates
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          cargo metadata --locked --no-deps --format-version 1 |
+            jq -e --arg v "$VERSION" '
+              all(.packages[] | select(.publish != []);
+                .version == $v and all(.dependencies[] | select(.path != null); .req == ("^" + $v)))
+            ' >/dev/null
+          cargo package --locked --no-verify \
+            -p kale-core -p kale-resources -p kale-resources-build \
+            -p kale-ui-core -p kale -p cargo-kale
+      - name: Push version bump branch
+        env:
+          VERSION: ${{ inputs.version }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          branch="release/bump-v$VERSION"
+          git push --force-with-lease="refs/heads/$branch:" origin "HEAD:refs/heads/$branch"
+          printf '[Open the version bump PR](%s/%s/compare/%s...%s?expand=1)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BASE" "$branch" >> "$GITHUB_STEP_SUMMARY"
