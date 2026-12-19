@@ -8,9 +8,8 @@ Select **Approve workflows to run** on the PR to start CI, then merge it
 once checks pass.
 
 Merging the version bump PR into `master` starts **Publish Kale** for the
-merge commit. The workflow checks the PR's version against Cargo. After
-publishing the packages, it tags that commit (for example, `v0.3.1`) and
-creates the GitHub release with generated notes.
+merge commit. The workflow checks the PR's version against Cargo before
+publishing the packages.
 Cargo and Gradle use the unprefixed workspace version (`0.3.1`).
 
 You can also publish from a manually created `vX.Y.Z` tag, either by
