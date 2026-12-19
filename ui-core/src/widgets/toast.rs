@@ -1,5 +1,5 @@
 use super::Platform;
-use speck_core::{Component, ContextKey, ReadStoredSignal, SetupContext, Signal, StoredSignal};
+use kale_core::{Component, ContextKey, ReadStoredSignal, SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::marker::PhantomData;
