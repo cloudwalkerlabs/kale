@@ -420,6 +420,10 @@ impl Component for Window {
         );
 
         let mtm = MainThreadMarker::new().expect("must be on main thread");
+        let toast = crate::widgets::provide_toast(ctx);
+        ctx.child(crate::widgets::ToastHost::<super::platform::UIKit>::new(
+            toast,
+        ));
         let locale = NSLocale::currentLocale()
             .localeIdentifier()
             .to_string()

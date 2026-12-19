@@ -64,6 +64,7 @@ mod taffy_tests;
 mod text_editor;
 pub(crate) mod text_input;
 mod theme;
+mod toast;
 mod toggle;
 mod window;
 
@@ -162,6 +163,10 @@ pub use theme::{
 };
 #[allow(unused_imports)]
 pub(crate) use theme::{contrasting_foreground, shade_color};
+pub use toast::{
+    ActiveToast, TOAST, Toast, ToastAction, ToastController, ToastDuration, ToastHost,
+    ToastPlatform, provide_toast, use_toast,
+};
 pub use toggle::Toggle;
 pub use window::*;
 

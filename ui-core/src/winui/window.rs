@@ -7,11 +7,12 @@ use crate::widgets::{
 use naui_winui3::IWindowNative;
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
-use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, PasswordBox, TextBox};
+use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, Grid, PasswordBox, TextBox};
 use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::Media::Brush;
 use naui_winui3::Microsoft::UI::Xaml::{
-    Application, ApplicationTheme, ElementTheme, FrameworkElement, SizeChangedEventHandler,
+    Application, ApplicationTheme, ElementTheme, FrameworkElement, HorizontalAlignment,
+    SizeChangedEventHandler, Thickness, UIElement, VerticalAlignment, Visibility,
     Window as XamlWindow,
 };
 use speck_core::{
@@ -40,6 +41,7 @@ pub type Window = CommonWindow<super::NativeViewHandle>;
 
 pub(super) static LIFECYCLE: ContextKey<Rc<Lifecycle>> = ContextKey::new();
 pub(super) static ROOT_ELEMENT: ContextKey<FrameworkElement> = ContextKey::new();
+pub(super) static TOAST_OVERLAY: ContextKey<Border> = ContextKey::new();
 
 pub(super) struct Lifecycle {
     signal: StoredSignal<AppLifecycle>,
@@ -453,7 +455,27 @@ impl Component for Window {
         if let Some(brush) = page_background_brush() {
             super::ignore_error(root.SetBackground(&brush));
         }
-        super::ignore_error(window.SetContent(&root));
+        let shell = Grid::new().expect("failed to create WinUI shell Grid");
+        let toast_overlay = Border::new().expect("failed to create toast overlay");
+        super::ignore_error(toast_overlay.SetHorizontalAlignment(HorizontalAlignment::Center));
+        super::ignore_error(toast_overlay.SetVerticalAlignment(VerticalAlignment::Bottom));
+        super::ignore_error(toast_overlay.SetMargin(Thickness {
+            Left: 24.0,
+            Top: 24.0,
+            Right: 24.0,
+            Bottom: 28.0,
+        }));
+        super::ignore_error(toast_overlay.SetVisibility(Visibility::Collapsed));
+        if let Ok(children) = shell.Children() {
+            if let Ok(el) = root.cast::<UIElement>() {
+                super::ignore_error(children.Append(&el));
+            }
+            if let Ok(el) = toast_overlay.cast::<UIElement>() {
+                super::ignore_error(children.Append(&el));
+            }
+        }
+        super::ignore_error(window.SetContent(&shell));
+        ctx.set_static_context(&TOAST_OVERLAY, toast_overlay);
         if let Ok(element) = root.cast::<FrameworkElement>() {
             ctx.set_static_context(&ROOT_ELEMENT, element);
         }
@@ -472,6 +494,8 @@ impl Component for Window {
         };
         ctx.provide_context(&crate::widgets::LOCALE, locale);
         ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
+        let toast = crate::widgets::provide_toast(ctx);
+        ctx.child(crate::widgets::ToastHost::<super::WinUI>::new(toast));
         watch_color_scheme(ctx, &root);
         watch_content_bounds(ctx, &root, ContentBounds::sanitized(width, height));
 

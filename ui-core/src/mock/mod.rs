@@ -15,9 +15,9 @@ use crate::widgets::{
     NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
     ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput,
     Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, StackWithBounds, SurfaceStyle,
-    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, Toggle, VectorAsset, WINDOW_INSETS,
-    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes,
-    row_content, row_factory,
+    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, ToastController, ToastHost,
+    ToastPlatform, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier, bind_routes,
+    bind_sheet, bind_tabs, mount_drawer_panes, provide_toast, row_content, row_factory,
 };
 use speck_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -56,6 +56,7 @@ pub enum MockKind {
     ContextMenu,
     Sheet,
     Alert,
+    Toast,
 }
 
 /// In-memory state of a single [`MockView`].
@@ -99,6 +100,9 @@ pub struct MockNode {
     on_close_request: Option<Rc<dyn Fn() -> bool>>,
     alert_actions: Vec<AlertAction>,
     alert_open: Option<StoredSignal<bool>>,
+    toast_id: Option<u64>,
+    toast_action_label: Option<String>,
+    toast_controller: Option<ToastController>,
     menu_items: Vec<MenuItem>,
     pub sheet_options: Option<crate::widgets::SheetOptions>,
     dismiss_sheet: Option<Rc<dyn Fn()>>,
@@ -149,6 +153,9 @@ impl MockNode {
             on_close_request: None,
             alert_actions: Vec::new(),
             alert_open: None,
+            toast_id: None,
+            toast_action_label: None,
+            toast_controller: None,
             menu_items: Vec::new(),
             sheet_options: None,
             dismiss_sheet: None,
@@ -1137,6 +1144,8 @@ impl Component for MockWindow {
         } else {
             ctx.provide_context(&CONTENT_BOUNDS, seeded);
         }
+        let toast = provide_toast(ctx);
+        ctx.child(ToastHost::<MockPlatform>::new(toast));
         let view = NativeView::from_parts(
             move |_| {
                 let view = MockView::new(MockKind::Window);
@@ -1564,6 +1573,49 @@ impl AlertPlatform for MockPlatform {
     }
 }
 
+impl ToastPlatform for MockPlatform {
+    fn mount_toast_host(ctx: &mut SetupContext, host: ToastHost<Self>) {
+        let Some(overlay_root) = ctx.use_context(&OVERLAY_ROOT_KEY).map(|s| s.read()) else {
+            return;
+        };
+        let component = ctx.component_id();
+        let controller = host.controller().clone();
+        let current = controller.current();
+        let node = MockView::new(MockKind::Toast);
+        node.borrow_mut().visible = false;
+        node.borrow_mut().toast_controller = Some(controller);
+        overlay_root
+            .borrow_mut()
+            .children
+            .push((component, node.clone()));
+
+        ctx.on_cleanup({
+            let overlay_root = overlay_root.clone();
+            let node = node.clone();
+            move || overlay_root.remove_child(component, &node)
+        });
+
+        ctx.create_effect(move |_, _| {
+            let active = current.read();
+            let mut n = node.borrow_mut();
+            match active {
+                Some(active) => {
+                    n.visible = true;
+                    n.toast_id = Some(active.id);
+                    n.text = active.toast.message;
+                    n.toast_action_label = active.toast.action.map(|a| a.label);
+                }
+                None => {
+                    n.visible = false;
+                    n.toast_id = None;
+                    n.text.clear();
+                    n.toast_action_label = None;
+                }
+            }
+        });
+    }
+}
+
 impl SheetPlatform for MockPlatform {
     fn mount_sheet(ctx: &mut SetupContext, sheet: Sheet<Self>) {
         let Some(overlay_root) = ctx.use_context(&OVERLAY_ROOT_KEY).map(|s| s.read()) else {
@@ -1893,7 +1945,68 @@ impl TestHarness {
         }
     }
 
-    /// Returns the [`SheetOptions`](crate::widgets::SheetOptions) of the
+    /// Returns `(message, optional_action_label)` for the currently visible toast.
+    pub fn active_toast(&self) -> Option<(String, Option<String>)> {
+        let mut found = None;
+        self.root_view.visit_visible(&mut |view| {
+            if found.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::Toast {
+                found = Some((node.text.clone(), node.toast_action_label.clone()));
+            }
+        });
+        found
+    }
+
+    /// Presses the action button on the currently visible toast and ticks.
+    pub fn press_toast_action(&self) -> bool {
+        let mut found: Option<(ToastController, u64)> = None;
+        self.root_view.visit_visible(&mut |view| {
+            if found.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::Toast
+                && node.toast_action_label.is_some()
+                && let (Some(controller), Some(id)) = (&node.toast_controller, node.toast_id)
+            {
+                found = Some((controller.clone(), id));
+            }
+        });
+        if let Some((controller, id)) = found {
+            controller.trigger_action(id);
+            self.tick();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Dismisses the currently visible toast (simulating timer expiry or user
+    /// dismissal) and ticks.
+    pub fn dismiss_toast(&self) -> bool {
+        let mut found: Option<(ToastController, u64)> = None;
+        self.root_view.visit_visible(&mut |view| {
+            if found.is_some() {
+                return;
+            }
+            let node = view.borrow();
+            if node.kind == MockKind::Toast
+                && let (Some(controller), Some(id)) = (&node.toast_controller, node.toast_id)
+            {
+                found = Some((controller.clone(), id));
+            }
+        });
+        if let Some((controller, id)) = found {
+            controller.complete(id);
+            self.tick();
+            true
+        } else {
+            false
+        }
+    }
     /// currently open [`Sheet`], if any.
     pub fn sheet_options(&self) -> Option<crate::widgets::SheetOptions> {
         let mut options = None;
@@ -3621,5 +3734,96 @@ mod tests {
         assert!(harness.press_shortcut(KeyShortcut::primary(Key::Char('k'))));
         assert!(harness.press_shortcut(KeyShortcut::plain(Key::Escape)));
         assert_eq!(*hits.borrow(), vec!["tab-a-root-k", "tab-a-root-esc"]);
+    }
+
+    #[test]
+    fn toast_queue_action_and_dismiss() {
+        use crate::widgets::{Toast, ToastDuration, use_toast};
+
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let controller_slot: Rc<RefCell<Option<ToastController>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let controller_slot = controller_slot.clone();
+            move |ctx| {
+                ctx.child(MockWindow::new(
+                    "Toast Test",
+                    {
+                        let controller_slot = controller_slot.clone();
+                        move |ctx: &mut SetupContext| {
+                            let controller = use_toast(ctx).expect("Window should provide TOAST");
+                            *controller_slot.borrow_mut() = Some(controller);
+                            ctx.child(MockLabel::new("Body"));
+                        }
+                    },
+                    400.0,
+                    300.0,
+                ));
+            }
+        });
+
+        let controller = controller_slot.borrow().clone().unwrap();
+        assert_eq!(harness.active_toast(), None);
+
+        // Queue two toasts.
+        let id1 = controller.show(
+            Toast::new("Saved")
+                .duration(ToastDuration::Short)
+                .on_dismiss({
+                    let events = events.clone();
+                    move || events.borrow_mut().push("dismiss-1".into())
+                }),
+        );
+        let _id2 = controller.show(
+            Toast::new("Deleted")
+                .duration(ToastDuration::Long)
+                .action("Undo", {
+                    let events = events.clone();
+                    let controller = controller.clone();
+                    move || {
+                        events.borrow_mut().push("undo".into());
+                        controller.show(Toast::new("Restored"));
+                    }
+                })
+                .on_dismiss({
+                    let events = events.clone();
+                    move || events.borrow_mut().push("dismiss-2".into())
+                }),
+        );
+        harness.tick();
+
+        assert_eq!(harness.active_toast(), Some(("Saved".into(), None)));
+        assert_eq!(controller.queued_len(), 1);
+
+        // Stale id dismissal is a no-op.
+        controller.dismiss_id(id1 + 999);
+        harness.tick();
+        assert_eq!(harness.active_toast(), Some(("Saved".into(), None)));
+
+        // Completing the first toast advances to the second.
+        assert!(harness.dismiss_toast());
+        assert_eq!(*events.borrow(), vec!["dismiss-1"]);
+        assert_eq!(
+            harness.active_toast(),
+            Some(("Deleted".into(), Some("Undo".into())))
+        );
+
+        // Pressing action dismisses the second and immediately displays the follow-up.
+        assert!(harness.press_toast_action());
+        assert_eq!(*events.borrow(), vec!["dismiss-1", "dismiss-2", "undo"]);
+        assert_eq!(harness.active_toast(), Some(("Restored".into(), None)));
+
+        // Replacing fires on_dismiss for the replaced toast.
+        controller.replace(Toast::new("Updated"));
+        harness.tick();
+        assert_eq!(harness.active_toast(), Some(("Updated".into(), None)));
+
+        // Clearing removes active and queued toasts.
+        controller.show(Toast::new("Queued"));
+        assert_eq!(controller.queued_len(), 1);
+        controller.clear();
+        harness.tick();
+        assert_eq!(harness.active_toast(), None);
+        assert_eq!(controller.queued_len(), 0);
     }
 }

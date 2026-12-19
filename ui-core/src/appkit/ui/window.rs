@@ -484,6 +484,10 @@ impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
         ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
+        let toast = crate::widgets::provide_toast(ctx);
+        ctx.child(crate::widgets::ToastHost::<super::platform::AppKit>::new(
+            toast,
+        ));
         let Self {
             title,
             child,

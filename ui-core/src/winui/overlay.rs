@@ -1,19 +1,23 @@
 use crate::widgets::{
     Alert, AlertAction, AlertActionRole, AlertPlatform, ContextMenu, ContextMenuPlatform,
-    HostedView, NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
+    HostedView, NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet,
+    row_content,
 };
+use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueTimer};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     Border, Button as XamlButton, ContentControl, ContentDialog, ContentDialogResult, MenuFlyout,
     MenuFlyoutItem, Orientation, Panel, ScrollViewer, StackPanel, TextBlock,
 };
+use naui_winui3::Microsoft::UI::Xaml::Media::SolidColorBrush;
 use naui_winui3::Microsoft::UI::Xaml::{
-    FrameworkElement, HorizontalAlignment, RoutedEventHandler, TextWrapping, UIElement, XamlRoot,
+    CornerRadius, FrameworkElement, HorizontalAlignment, RoutedEventHandler, TextWrapping,
+    Thickness, UIElement, VerticalAlignment, Visibility, XamlRoot,
 };
 use speck_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use windows::Foundation::{PropertyValue, Rect, Size as WinSize};
+use windows::Foundation::{PropertyValue, Rect, Size as WinSize, TimeSpan, TypedEventHandler};
 use windows_core::Interface;
 use windows_future::AsyncOperationCompletedHandler;
 
@@ -571,6 +575,190 @@ impl ContextMenuPlatform for super::WinUI {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+    }
+}
+
+thread_local! {
+    static TOAST_CALLBACKS: RefCell<HashMap<usize, Rc<dyn Fn()>>> = RefCell::new(HashMap::new());
+    static NEXT_TOAST_CALLBACK: Cell<usize> = const { Cell::new(0) };
+}
+
+/// WinRT handlers must be `Send`, so they carry only an id into this
+/// UI-thread table.
+fn register_toast_callback(callback: impl Fn() + 'static) -> usize {
+    let id = NEXT_TOAST_CALLBACK.with(|next| next.replace(next.get() + 1));
+    TOAST_CALLBACKS.with(|map| map.borrow_mut().insert(id, Rc::new(callback)));
+    id
+}
+
+fn fire_toast_callback(id: usize) {
+    let callback = TOAST_CALLBACKS.with(|map| map.borrow().get(&id).cloned());
+    if let Some(callback) = callback {
+        callback();
+    }
+}
+
+struct WinUIToastHandle {
+    overlay: Border,
+    timer: DispatcherQueueTimer,
+    callbacks: Vec<usize>,
+}
+
+impl WinUIToastHandle {
+    fn dismiss(self) {
+        TOAST_CALLBACKS.with(|map| {
+            let mut map = map.borrow_mut();
+            for id in &self.callbacks {
+                map.remove(id);
+            }
+        });
+        super::ignore_error(self.timer.Stop());
+        super::ignore_error(self.overlay.SetVisibility(Visibility::Collapsed));
+        super::ignore_error(self.overlay.SetChild(None::<&UIElement>));
+    }
+}
+
+fn toast_color(a: u8, r: u8, g: u8, b: u8) -> windows::UI::Color {
+    windows::UI::Color {
+        A: a,
+        R: r,
+        G: g,
+        B: b,
+    }
+}
+
+fn solid_brush(color: windows::UI::Color) -> Option<SolidColorBrush> {
+    let brush = SolidColorBrush::new().ok()?;
+    brush.SetColor(color).ok()?;
+    Some(brush)
+}
+
+impl ToastPlatform for super::WinUI {
+    fn mount_toast_host(ctx: &mut SetupContext, host: ToastHost<Self>) {
+        let controller = host.controller().clone();
+        let current = controller.current();
+        let Some(overlay) = ctx
+            .use_context(&super::window::TOAST_OVERLAY)
+            .map(|s| s.read())
+        else {
+            return;
+        };
+        let active: Rc<RefCell<Option<WinUIToastHandle>>> = Rc::new(RefCell::new(None));
+
+        ctx.on_cleanup({
+            let active = active.clone();
+            move || {
+                if let Some(handle) = active.borrow_mut().take() {
+                    handle.dismiss();
+                }
+            }
+        });
+
+        ctx.create_effect(move |_, _| {
+            if let Some(prev) = active.borrow_mut().take() {
+                prev.dismiss();
+            }
+            let Some(item) = current.read() else {
+                return;
+            };
+            let toast_id = item.id;
+            let has_action = item.toast.action.is_some();
+            let mut callbacks = Vec::new();
+
+            if let Some(bg) = solid_brush(toast_color(240, 31, 31, 31)) {
+                super::ignore_error(overlay.SetBackground(&bg));
+            }
+            super::ignore_error(overlay.SetCornerRadius(CornerRadius {
+                TopLeft: 8.0,
+                TopRight: 8.0,
+                BottomRight: 8.0,
+                BottomLeft: 8.0,
+            }));
+            super::ignore_error(overlay.SetPadding(Thickness {
+                Left: 16.0,
+                Top: 8.0,
+                Right: if has_action { 8.0 } else { 16.0 },
+                Bottom: 8.0,
+            }));
+
+            let Ok(row) = StackPanel::new() else {
+                return;
+            };
+            super::ignore_error(row.SetOrientation(Orientation::Horizontal));
+            super::ignore_error(row.SetSpacing(12.0));
+            let Ok(children) = row.Children() else {
+                return;
+            };
+
+            if let Ok(label) = TextBlock::new() {
+                super::ignore_error(label.SetText(&item.toast.message.as_str().into()));
+                super::ignore_error(label.SetVerticalAlignment(VerticalAlignment::Center));
+                super::ignore_error(label.SetTextWrapping(TextWrapping::Wrap));
+                if let Some(fg) = solid_brush(toast_color(255, 255, 255, 255)) {
+                    super::ignore_error(label.SetForeground(&fg));
+                }
+                if let Ok(el) = label.cast::<UIElement>() {
+                    super::ignore_error(children.Append(&el));
+                }
+            }
+
+            if let Some(action) = item.toast.action
+                && let Ok(btn) = XamlButton::new()
+            {
+                if let Ok(content) = PropertyValue::CreateString(&action.label.as_str().into()) {
+                    super::ignore_error(btn.SetContent(&content));
+                }
+                super::ignore_error(btn.SetVerticalAlignment(VerticalAlignment::Center));
+                let controller_cb = controller.clone();
+                let action_id = register_toast_callback(move || {
+                    controller_cb.trigger_action(toast_id);
+                });
+                callbacks.push(action_id);
+                let _ = btn.Click(&RoutedEventHandler::new(move |_, _| {
+                    fire_toast_callback(action_id);
+                    Ok(())
+                }));
+                if let Ok(el) = btn.cast::<UIElement>() {
+                    super::ignore_error(children.Append(&el));
+                }
+            }
+
+            if let Ok(row_el) = row.cast::<UIElement>() {
+                super::ignore_error(overlay.SetChild(&row_el));
+            }
+            super::ignore_error(overlay.SetVisibility(Visibility::Visible));
+
+            let Ok(queue) = DispatcherQueue::GetForCurrentThread() else {
+                return;
+            };
+            let Ok(timer) = queue.CreateTimer() else {
+                return;
+            };
+            let ticks = (item.toast.duration.as_duration().as_nanos() / 100) as i64;
+            super::ignore_error(timer.SetInterval(TimeSpan {
+                Duration: ticks.max(500_000),
+            }));
+            super::ignore_error(timer.SetIsRepeating(false));
+            let controller_timer = controller.clone();
+            let timer_id = register_toast_callback(move || {
+                controller_timer.complete(toast_id);
+            });
+            callbacks.push(timer_id);
+            let _ = timer.Tick(&TypedEventHandler::<
+                DispatcherQueueTimer,
+                windows_core::IInspectable,
+            >::new(move |_, _| {
+                fire_toast_callback(timer_id);
+                Ok(())
+            }));
+            super::ignore_error(timer.Start());
+
+            *active.borrow_mut() = Some(WinUIToastHandle {
+                overlay: overlay.clone(),
+                timer,
+                callbacks,
+            });
+        });
     }
 }
 

@@ -2,7 +2,7 @@ use crate::android::callback::new_callback;
 use crate::android::{JavaObject, java};
 use crate::widgets::{
     Alert, AlertActionRole, AlertPlatform, ContextMenu, ContextMenuPlatform, HostedView,
-    NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
+    NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet, row_content,
 };
 use jni::Env;
 use jni::objects::{JObject, JValue};
@@ -275,5 +275,85 @@ impl ContextMenuPlatform for super::platform::Android {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+    }
+}
+
+impl ToastPlatform for super::platform::Android {
+    fn mount_toast_host(ctx: &mut SetupContext, host: ToastHost<Self>) {
+        let activity = super::activity(ctx);
+        let controller = host.controller().clone();
+        let current = controller.current();
+        let active: Rc<RefCell<Option<JavaObject>>> = Rc::new(RefCell::new(None));
+
+        ctx.on_cleanup({
+            let active = active.clone();
+            move || {
+                if let Some(handle) = active.borrow_mut().take() {
+                    handle.call_void("dismiss", "()V", &[]);
+                }
+            }
+        });
+
+        ctx.create_effect(move |_, _| {
+            if let Some(prev) = active.borrow_mut().take() {
+                prev.call_void("dismiss", "()V", &[]);
+            }
+            let Some(item) = current.read() else {
+                return;
+            };
+            let toast_id = item.id;
+            let duration_ms = item.toast.duration.as_duration().as_millis().min(i64::MAX as u128) as i64;
+            let on_action = item.toast.action.as_ref().map(|_| {
+                let controller_cb = controller.clone();
+                new_callback(move || {
+                    controller_cb.trigger_action(toast_id);
+                })
+            });
+            let on_dismiss = {
+                let controller_cb = controller.clone();
+                new_callback(move || {
+                    controller_cb.complete(toast_id);
+                })
+            };
+
+            let handle = java::with_env(|env| {
+                let j_msg = env.new_string(&item.toast.message);
+                let j_msg = java::check(env, j_msg, "toast message");
+                let j_action = item.toast.action.as_ref().map(|a| {
+                    let s = env.new_string(&a.label);
+                    java::check(env, s, "toast action label")
+                });
+                let null = JObject::null();
+                let action_obj: &JObject = match &j_action {
+                    Some(s) => s,
+                    None => &null,
+                };
+                let on_action_obj: &JObject = match &on_action {
+                    Some(cb) => cb.as_obj(),
+                    None => &null,
+                };
+                let res = java::call_static_object(
+                    CLASS,
+                    "showToast",
+                    "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;JLio/cloudwalkerlabs/speck/NativeCallback;Lio/cloudwalkerlabs/speck/NativeCallback;)Lio/cloudwalkerlabs/speck/SpeckDialogs$ToastHandle;",
+                    &[
+                        JValue::Object(activity.as_obj()),
+                        JValue::Object(&j_msg),
+                        JValue::Object(action_obj),
+                        JValue::Long(duration_ms),
+                        JValue::Object(on_action_obj),
+                        JValue::Object(on_dismiss.as_obj()),
+                    ],
+                );
+                env.delete_local_ref(j_msg);
+                if let Some(s) = j_action {
+                    env.delete_local_ref(s);
+                }
+                res
+            });
+            if let Some(handle) = handle {
+                *active.borrow_mut() = Some(handle);
+            }
+        });
     }
 }

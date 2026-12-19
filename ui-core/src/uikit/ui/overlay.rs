@@ -1,18 +1,22 @@
+use crate::apple::action_target::ActionTarget;
 use crate::widgets::{
     Alert, AlertActionRole, AlertPlatform, ContextMenu, ContextMenuPlatform, HostedView, MenuItem,
-    MenuItemRole, NativeView, Sheet, SheetPlatform, bind_sheet, row_content,
+    MenuItemRole, NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet,
+    row_content,
 };
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::CGPoint;
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSTimer};
 use objc2_ui_kit::{
-    UIAction, UIAdaptivePresentationControllerDelegate, UIAlertAction, UIAlertActionStyle,
-    UIAlertController, UIAlertControllerStyle, UIContextMenuConfiguration,
-    UIContextMenuInteraction, UIContextMenuInteractionDelegate, UIMenu, UIMenuElement,
-    UIMenuElementAttributes, UIModalPresentationStyle, UIPresentationController, UIViewController,
+    NSLayoutConstraint, UIAction, UIAdaptivePresentationControllerDelegate, UIAlertAction,
+    UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIButton, UIButtonType, UIColor,
+    UIContextMenuConfiguration, UIContextMenuInteraction, UIContextMenuInteractionDelegate,
+    UIControlEvents, UIControlState, UIFont, UILabel, UIMenu, UIMenuElement,
+    UIMenuElementAttributes, UIModalPresentationStyle, UINavigationController,
+    UIPresentationController, UITabBarController, UIView, UIViewController, UIWindow,
     UIWindowScene,
 };
 use speck_core::{SetupContext, Signal};
@@ -20,12 +24,42 @@ use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-fn top_view_controller(scene: &UIWindowScene) -> Option<Retained<UIViewController>> {
+fn key_window(scene: &UIWindowScene) -> Option<Retained<UIWindow>> {
     let windows = scene.windows();
-    let window = windows
+    windows
         .iter()
         .find(|w| w.isKeyWindow())
-        .or_else(|| windows.firstObject())?;
+        .or_else(|| windows.firstObject())
+}
+
+/// The view of the deepest selected tab / top navigation page, whose safe area
+/// excludes tab and navigation bars, so toasts sit above them.
+fn innermost_view(window: &UIWindow) -> Option<Retained<UIView>> {
+    let mut current = window.rootViewController()?;
+    loop {
+        if let Some(presented) = current.presentedViewController() {
+            current = presented;
+        } else if let Some(tabs) = current.downcast_ref::<UITabBarController>() {
+            match unsafe { tabs.selectedViewController() } {
+                Some(next) => current = next,
+                None => break,
+            }
+        } else if let Some(nav) = current.downcast_ref::<UINavigationController>() {
+            match nav.topViewController() {
+                Some(next) => current = next,
+                None => break,
+            }
+        } else if let Some(child) = current.childViewControllers().lastObject() {
+            current = child;
+        } else {
+            break;
+        }
+    }
+    current.view()
+}
+
+fn top_view_controller(scene: &UIWindowScene) -> Option<Retained<UIViewController>> {
+    let window = key_window(scene)?;
     let mut current = window.rootViewController()?;
     while let Some(presented) = current.presentedViewController() {
         current = presented;
@@ -270,5 +304,174 @@ impl ContextMenuPlatform for super::platform::UIKit {
             &super::VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+    }
+}
+
+struct UIKitToastHandle {
+    view: Retained<UIView>,
+    timer: Option<Retained<NSTimer>>,
+    _action_target: Option<Retained<ActionTarget>>,
+}
+
+impl UIKitToastHandle {
+    fn dismiss(mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.invalidate();
+        }
+        self.view.removeFromSuperview();
+    }
+}
+
+impl ToastPlatform for super::platform::UIKit {
+    fn mount_toast_host(ctx: &mut SetupContext, host: ToastHost<Self>) {
+        let mtm = MainThreadMarker::new().expect("must run on the main thread");
+        let scene = super::window_scene(ctx);
+        let controller = host.controller().clone();
+        let current = controller.current();
+        let active: Rc<RefCell<Option<UIKitToastHandle>>> = Rc::new(RefCell::new(None));
+
+        ctx.on_cleanup({
+            let active = active.clone();
+            move || {
+                if let Some(handle) = active.borrow_mut().take() {
+                    handle.dismiss();
+                }
+            }
+        });
+
+        ctx.create_effect(move |_, _| {
+            if let Some(prev) = active.borrow_mut().take() {
+                prev.dismiss();
+            }
+            let Some(item) = current.read() else {
+                return;
+            };
+            let Some(window) = key_window(&scene) else {
+                return;
+            };
+
+            let toast_id = item.id;
+            let container = UIView::new(mtm);
+            container.setBackgroundColor(Some(&UIColor::colorWithWhite_alpha(0.12, 0.94)));
+            container.layer().setCornerRadius(10.0);
+            container.setTranslatesAutoresizingMaskIntoConstraints(false);
+
+            let label = UILabel::new(mtm);
+            label.setText(Some(&NSString::from_str(&item.toast.message)));
+            unsafe {
+                label.setTextColor(Some(&UIColor::whiteColor()));
+                label.setFont(Some(&UIFont::systemFontOfSize(14.0)));
+            }
+            label.setNumberOfLines(0);
+            label.setTranslatesAutoresizingMaskIntoConstraints(false);
+            container.addSubview(&label);
+
+            let mut constraints = vec![
+                label
+                    .leadingAnchor()
+                    .constraintEqualToAnchor_constant(&container.leadingAnchor(), 16.0),
+                label
+                    .topAnchor()
+                    .constraintGreaterThanOrEqualToAnchor_constant(&container.topAnchor(), 12.0),
+                container
+                    .bottomAnchor()
+                    .constraintGreaterThanOrEqualToAnchor_constant(&label.bottomAnchor(), 12.0),
+                label
+                    .centerYAnchor()
+                    .constraintEqualToAnchor(&container.centerYAnchor()),
+            ];
+
+            let action_target = if let Some(action) = item.toast.action {
+                let controller_cb = controller.clone();
+                let target = ActionTarget::new(
+                    move |_| {
+                        controller_cb.trigger_action(toast_id);
+                    },
+                    mtm,
+                );
+                let button = UIButton::buttonWithType(UIButtonType::System, mtm);
+                button.setTitle_forState(
+                    Some(&NSString::from_str(&action.label)),
+                    UIControlState::Normal,
+                );
+                unsafe {
+                    button.setTintColor(Some(&UIColor::systemBlueColor()));
+                    button.addTarget_action_forControlEvents(
+                        Some(&target),
+                        sel!(action:),
+                        UIControlEvents::TouchUpInside,
+                    );
+                }
+                button.setTranslatesAutoresizingMaskIntoConstraints(false);
+                container.addSubview(&button);
+
+                constraints.push(
+                    button
+                        .leadingAnchor()
+                        .constraintEqualToAnchor_constant(&label.trailingAnchor(), 16.0),
+                );
+                constraints.push(
+                    container
+                        .trailingAnchor()
+                        .constraintEqualToAnchor_constant(&button.trailingAnchor(), 16.0),
+                );
+                constraints.push(
+                    button
+                        .centerYAnchor()
+                        .constraintEqualToAnchor(&container.centerYAnchor()),
+                );
+                Some(target)
+            } else {
+                constraints.push(
+                    container
+                        .trailingAnchor()
+                        .constraintEqualToAnchor_constant(&label.trailingAnchor(), 16.0),
+                );
+                None
+            };
+
+            window.addSubview(&container);
+            let anchor_view =
+                innermost_view(&window).unwrap_or_else(|| window.clone().into_super());
+            let safe = anchor_view.safeAreaLayoutGuide();
+            constraints.push(
+                container
+                    .centerXAnchor()
+                    .constraintEqualToAnchor(&safe.centerXAnchor()),
+            );
+            constraints.push(
+                safe.bottomAnchor()
+                    .constraintEqualToAnchor_constant(&container.bottomAnchor(), 16.0),
+            );
+            constraints.push(
+                container
+                    .leadingAnchor()
+                    .constraintGreaterThanOrEqualToAnchor_constant(&safe.leadingAnchor(), 16.0),
+            );
+            constraints.push(
+                safe.trailingAnchor()
+                    .constraintGreaterThanOrEqualToAnchor_constant(
+                        &container.trailingAnchor(),
+                        16.0,
+                    ),
+            );
+            let ns_constraints = NSArray::from_retained_slice(&constraints);
+            NSLayoutConstraint::activateConstraints(&ns_constraints, mtm);
+
+            let secs = item.toast.duration.as_duration().as_secs_f64().max(0.05);
+            let controller_timer = controller.clone();
+            let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+                controller_timer.complete(toast_id);
+            });
+            let timer = unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_repeats_block(secs, false, &block)
+            };
+
+            *active.borrow_mut() = Some(UIKitToastHandle {
+                view: container,
+                timer: Some(timer),
+                _action_target: action_target,
+            });
+        });
     }
 }

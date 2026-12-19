@@ -163,6 +163,28 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let checked = ctx.create_signal(false);
     let toggle_events = ctx.create_signal(0usize);
     let color_scheme = ctx.use_context(&COLOR_SCHEME);
+    let toast = use_toast(ctx);
+    if let Some(toast) = &toast {
+        match std::env::var("SPECK_DEMO_TOAST").as_deref() {
+            Ok("toast") => {
+                toast.show(
+                    Toast::new("Changes saved")
+                        .duration(ToastDuration::Custom(std::time::Duration::from_secs(30))),
+                );
+            }
+            Ok("snackbar") => {
+                let t = toast.clone();
+                toast.show(
+                    Toast::new("Item deleted")
+                        .duration(ToastDuration::Custom(std::time::Duration::from_secs(30)))
+                        .action("Undo", move || {
+                            t.show(Toast::new("Item restored"));
+                        }),
+                );
+            }
+            _ => {}
+        }
+    }
 
     let column = FlexProps {
         direction: FlexDirection::Column,
@@ -338,6 +360,35 @@ fn widgets_demo(ctx: &mut SetupContext) {
                         })
                 })
                 .modifier(Modifier::new().height(120usize))
+            })
+            .with_child({
+                let toast = toast.clone();
+                move |_| {
+                    let t1 = toast.clone();
+                    let t2 = toast.clone();
+                    Flex::new(row.into_signal())
+                        .with_child(move |_| {
+                            Button::new("Show toast", move || {
+                                if let Some(t) = &t1 {
+                                    t.show(Toast::new("Changes saved"));
+                                }
+                            })
+                        })
+                        .with_child(move |_| {
+                            Button::new("Show snackbar", move || {
+                                if let Some(t) = &t2 {
+                                    let follow_up = t.clone();
+                                    t.show(
+                                        Toast::new("Item deleted")
+                                            .duration(ToastDuration::Long)
+                                            .action("Undo", move || {
+                                                follow_up.show(Toast::new("Item restored"));
+                                            }),
+                                    );
+                                }
+                            })
+                        })
+                }
             })
     }));
 }
