@@ -17,10 +17,10 @@ members = [
 exclude = ["demos"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 
 [workspace.dependencies]
-kale_core = { path = "core", version = "0.5.0", package = "kale-core" }
-kale-resources = { path = "resources", version = "0.5.0" }
-kale-resources-build = { path = "resources-build", version = "0.5.0" }
-kale-ui-core = { path = "ui-core", version = "0.5.0" }
+kale_core = { path = "core", version = "0.6.0", package = "kale-core" }
+kale-resources = { path = "resources", version = "0.6.0" }
+kale-resources-build = { path = "resources-build", version = "0.6.0" }
+kale-ui-core = { path = "ui-core", version = "0.6.0" }
