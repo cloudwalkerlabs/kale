@@ -60,7 +60,7 @@ Commit `./android` or `./ios` to your repository and customize them freely.
 
 ### Ownership & Upgrades After Ejecting
 
-- **Android:** Ejected apps apply the `io.cloudwalkerlabs.kale.android.application` Gradle plugin (which builds the Rust library with `cargo-ndk` per variant and bundles the runtime + standard `KaleActivity` AARs). Upgrading Kale later is a matter of bumping the plugin version in Gradle.
+- **Android:** Ejected apps apply the `io.cloudwalkerlabs.kale.android.application` Gradle plugin (which builds the Rust library with `cargo-ndk` per variant and bundles the runtime + standard `KaleActivity` AARs). Upgrading Kale UI later is a matter of bumping the plugin version in Gradle.
 - **iOS:** Generated via [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`ios/project.yml`).
   - While `ios/project.yml` exists, `cargo kale` runs XcodeGen before building — so edit `ios/project.yml`, not `<Name>.xcodeproj`.
   - If you prefer editing `<Name>.xcodeproj` directly in Xcode, generate it once (`cargo kale generate ios`), commit `<Name>.xcodeproj`, and delete `ios/project.yml`.

@@ -1,6 +1,6 @@
 # Components & Composition
 
-In Kale, a component is simply anything that sets up reactive state and child components inside a `SetupContext`:
+In Kale UI, a component is simply anything that sets up reactive state and child components inside a `SetupContext`:
 
 ```rust
 pub trait Component {

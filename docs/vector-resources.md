@@ -26,7 +26,7 @@ Developer ergonomics is the primary constraint. Adding and rendering a vector ic
        .tint(move || Some(theme.read().colors.text_primary))
        .modifier(Modifier::new().size(24.0, 24.0))
    ```
-   Kale icon switching works the same way:
+   Kale UI icon switching works the same way:
    ```rust
    Image::vector(
        move || if starred.read() { assets::icons::STAR_FILLED } else { assets::icons::STAR },

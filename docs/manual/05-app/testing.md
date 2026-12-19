@@ -1,6 +1,6 @@
 # Testing Components
 
-You don't need an iOS Simulator, Android Emulator, or display server to test your Kale components. Kale includes a headless **`MockPlatform`** and **`TestHarness`** that run your real reactive graph, effects, navigation, modals, and layout metadata in-memory inside standard `cargo test`.
+You don't need an iOS Simulator, Android Emulator, or display server to test your Kale UI components. Kale UI includes a headless **`MockPlatform`** and **`TestHarness`** that run your real reactive graph, effects, navigation, modals, and layout metadata in-memory inside standard `cargo test`.
 
 ---
 

@@ -1,4 +1,4 @@
-# Releasing Kale
+# Releasing Kale UI
 
 Use `cargo set-version` from `cargo-edit` to update the workspace version
 and the dependency requirements Cargo uses in published crates. For example,

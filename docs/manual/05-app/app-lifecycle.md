@@ -11,7 +11,7 @@ If your signals and async resources were created inside the view tree, they woul
 
 ## Splitting `state` and `view`
 
-Kale's `app!` macro supports an explicit two-tier root:
+Kale UI's `app!` macro supports an explicit two-tier root:
 
 ```rust
 kale::app!(state = setup_state, view = setup_view);
@@ -95,7 +95,7 @@ Rotate your Android emulator or reconnect an iOS scene: `setup_view` rebuilds th
 
 ## Observing `APP_LIFECYCLE`
 
-Kale provides `APP_LIFECYCLE: ContextKey<AppLifecycle>` automatically:
+Kale UI provides `APP_LIFECYCLE: ContextKey<AppLifecycle>` automatically:
 
 ```rust
 pub enum AppLifecycle {

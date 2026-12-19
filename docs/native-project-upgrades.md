@@ -1,6 +1,6 @@
 # Upgrading an ejected native project
 
-Ejecting gives an app ownership of its native project. A compatible framework upgrade should still deliver fixes to the build and runtime integration through a dependency update. For example, an Android app with a custom product flavor should receive a fix to the standard activity declaration by upgrading its Kale plugin and rebuilding that flavor.
+Ejecting gives an app ownership of its native project. A compatible framework upgrade should still deliver fixes to the build and runtime integration through a dependency update. For example, an Android app with a custom product flavor should receive a fix to the standard activity declaration by upgrading its Kale UI plugin and rebuilding that flavor.
 
 ## Ownership after ejection
 
@@ -34,7 +34,7 @@ In an ejected or custom-host project that applies only `io.cloudwalkerlabs.kale.
 
 ## iOS
 
-Generated and ejected apps invoke the versioned `cargo-kale kale ios-build` helper from a thin `Build Rust` Xcode phase rather than copying a shell script with absolute paths. The target sets `KALE_IOS_HELPER_VERSION`, a project-relative `KALE_CRATE_DIR` (`$(PROJECT_DIR)/..` when ejected), and an explicit `KALE_PACKAGE`. In Xcode and CI builds started without the Kale CLI, the phase resolves `cargo-kale` from `${CARGO_HOME:-$HOME/.cargo}/bin` on `PATH` (or `KALE_IOS_HELPER` when set) and fails with a clear diagnostic if the helper is missing or mismatched. The helper reads the Xcode build environment, discovers the Cargo workspace target directory, unsets `SDKROOT` for host build scripts, and writes the merged archive to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a`.
+Generated and ejected apps invoke the versioned `cargo-kale kale ios-build` helper from a thin `Build Rust` Xcode phase rather than copying a shell script with absolute paths. The target sets `KALE_IOS_HELPER_VERSION`, a project-relative `KALE_CRATE_DIR` (`$(PROJECT_DIR)/..` when ejected), and an explicit `KALE_PACKAGE`. In Xcode and CI builds started without the Kale UI CLI, the phase resolves `cargo-kale` from `${CARGO_HOME:-$HOME/.cargo}/bin` on `PATH` (or `KALE_IOS_HELPER` when set) and fails with a clear diagnostic if the helper is missing or mismatched. The helper reads the Xcode build environment, discovers the Cargo workspace target directory, unsets `SDKROOT` for host build scripts, and writes the merged archive to `$(DERIVED_FILE_DIR)/rust/lib<lib_name>.a`.
 
 The app owns its targets, signing, entitlements, capabilities and additional phases. Projects that keep `ios/project.yml` edit the spec; projects that delete `ios/project.yml` maintain `<Name>.xcodeproj` directly and `cargo kale` leaves it untouched. See [iOS build helper migration](./getting-started.md#ios-build-helper-migration).
 

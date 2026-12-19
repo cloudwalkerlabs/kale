@@ -2,7 +2,7 @@
 
 Text input is notoriously tricky in cross-platform native UI: the OS owns the cursor, soft keyboard, autocorrect, and CJK/emoji IME composition, while your app wants to validate input, format values, or update text programmatically without fighting the cursor.
 
-Kale solves this by making **`TextEditor`** the single source of truth.
+Kale UI solves this by making **`TextEditor`** the single source of truth.
 
 ---
 
@@ -130,7 +130,7 @@ TextInput::new(editor)
     .read_only(false)
 ```
 
-Inside a [`ThemeProvider`](./modifiers-and-styling.md#kale-theme-provider-theme--themeprovider), unset `color` and `placeholder_color` automatically inherit `theme.colors.text_primary` and `theme.colors.text_secondary` (and paint-only theme updates preserve keyboard focus, selection, and active IME composition).
+Inside a [`ThemeProvider`](./modifiers-and-styling.md#kale-ui-theme-provider-theme--themeprovider), unset `color` and `placeholder_color` automatically inherit `theme.colors.text_primary` and `theme.colors.text_secondary` (and paint-only theme updates preserve keyboard focus, selection, and active IME composition).
 
 ### `SecureInput` (Passwords)
 For masked password fields, use `SecureInput`:

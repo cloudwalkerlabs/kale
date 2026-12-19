@@ -1,12 +1,12 @@
 # Sheets, Alerts & Context Menus
 
-Modal overlays and contextual actions in Kale are declarative components driven by `StoredSignal<bool>` (or attached directly to a child widget for `ContextMenu`).
+Modal overlays and contextual actions in Kale UI are declarative components driven by `StoredSignal<bool>` (or attached directly to a child widget for `ContextMenu`).
 
 ---
 
 ## `Sheet`
 
-A `Sheet` presents modal content when its `open: StoredSignal<bool>` becomes `true`. When the user dismisses the sheet natively (e.g., swiping down on iOS or pressing Back on Android), Kale sets `open` back to `false` automatically.
+A `Sheet` presents modal content when its `open: StoredSignal<bool>` becomes `true`. When the user dismisses the sheet natively (e.g., swiping down on iOS or pressing Back on Android), Kale UI sets `open` back to `false` automatically.
 
 ```rust
 fn settings_trigger(ctx: &mut SetupContext) {

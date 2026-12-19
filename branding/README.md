@@ -1,4 +1,4 @@
-# Kale brand mark
+# Kale UI brand mark
 
 <p>
   <img src="./lockup-horizontal.svg" alt="Kale" height="64">

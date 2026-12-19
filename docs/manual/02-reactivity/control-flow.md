@@ -2,7 +2,7 @@
 
 Because component setup runs **once**, plain Rust `if` and `match` statements only choose a branch at setup time — they will not react when a signal changes later.
 
-To conditionally mount and unmount subtrees reactively, Kale provides three control-flow components: **`Show`**, **`Switch`**, and **`Match`**.
+To conditionally mount and unmount subtrees reactively, Kale UI provides three control-flow components: **`Show`**, **`Switch`**, and **`Match`**.
 
 ---
 
@@ -15,7 +15,7 @@ flowchart TD
     CF -->|"Different branch"| Swap["Dispose old ComponentScope\n& mount new branch"]
 ```
 
-When a branch stays active, its subtree is kept intact. When the active branch changes, Kale disposes the old `ComponentScope` (stopping effects, cancelling async resources, and removing native views) and mounts the new branch.
+When a branch stays active, its subtree is kept intact. When the active branch changes, Kale UI disposes the old `ComponentScope` (stopping effects, cancelling async resources, and removing native views) and mounts the new branch.
 
 > **Tip:** Local signals created inside a branch reset when that branch unmounts. Lift state to a parent component if it should survive hide/show cycles.
 

@@ -1,13 +1,13 @@
 # Docs
 
-- **[User Manual](./manual/README.md)**: complete concept-first guide to building apps with Kale (reactivity, widgets, layout, lists, navigation, lifecycle, testing, and native escape hatches)
+- **[User Manual](./manual/README.md)**: complete concept-first guide to building apps with Kale UI (reactivity, widgets, layout, lists, navigation, lifecycle, testing, and native escape hatches)
 - [Getting Started](./getting-started.md): `cargo kale`, the `kale` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
 - [Read-only JMAP client implementation plan](./jmap-client-plan.md)
 - [Post-JMAP Framework Plan and Handoff](./jmap-framework-handoff.md) — sequenced waves for layout constraints, `CONTENT_BOUNDS`, `Pressable` states, theme roles, selectable text, and native drawers/sheets
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff
-- [Kale Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
+- [Kale UI Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
 - [Native Vector Resources](./vector-resources.md) — native SVG resources across AppKit, UIKit, Android, GTK 4, and WinUI 3
 - [Android Backend (View system)](./android.md)
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
@@ -19,5 +19,5 @@
 - [Production Readiness](./production-readiness.md): research for app lifecycle, accessibility/RTL, core subscriber tracking, release packaging and `MockPlatform` testing (not built yet)
 - [Windows Backend Research (WinUI 3)](./windows-research.md): research for a native Windows backend using WinUI 3 and XAML Islands (not built yet)
 - [Roadmap](./roadmap.md): current status and planned work
-- [Brand mark](../branding/README.md): the Kale icon, wordmark, colours and asset files
+- [Brand mark](../branding/README.md): the Kale UI icon, wordmark, colours and asset files
 - Archive: [Android: Jetpack Compose Backend Research](./archive/android-compose-research.md)

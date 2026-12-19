@@ -1,6 +1,6 @@
 # Quick Start
 
-This guide gets you from zero to a running cross-platform Kale app in a few minutes.
+This guide gets you from zero to a running cross-platform Kale UI app in a few minutes.
 
 ## 1. Install `cargo kale`
 
@@ -131,7 +131,7 @@ Platform metadata lives under `[package.metadata.kale]` in `Cargo.toml`:
 
 ```toml
 [package.metadata.kale]
-name = "Hello Kale"
+name = "Hello Kale UI"
 identifier = "com.example.hello_kale"
 icon = "assets/icon.png"
 

@@ -1,6 +1,6 @@
 # Common Pitfalls & FAQ
 
-Most surprises when learning Kale come from bringing Virtual DOM habits into a fine-grained reactive runtime, or from Rust's ownership rules. Here are the most frequent pitfalls and how to avoid them.
+Most surprises when learning Kale UI come from bringing Virtual DOM habits into a fine-grained reactive runtime, or from Rust's ownership rules. Here are the most frequent pitfalls and how to avoid them.
 
 ---
 
@@ -87,7 +87,7 @@ sig.update_with(|val| {
 
 ## 5. "I called `sig.update(5)`, why didn't my effect run on the very next line?"
 
-**Cause:** Kale batches signal notifications into a **tick** scheduled on the platform main loop. `sig.read()` immediately returns `5`, but downstream effects execute on the upcoming tick.
+**Cause:** Kale UI batches signal notifications into a **tick** scheduled on the platform main loop. `sig.read()` immediately returns `5`, but downstream effects execute on the upcoming tick.
 
 In unit tests using [`TestHarness`](../05-app/testing.md), call `harness.tick()` after mutating a signal directly (interaction helpers like `harness.tap_button(...)` tick automatically).
 
@@ -109,7 +109,7 @@ In unit tests using [`TestHarness`](../05-app/testing.md), call `harness.tick()`
 ```toml
 kale = { version = "...", features = ["tokio"] }
 ```
-Kale will enter a multi-threaded Tokio runtime before `setup` runs.
+Kale UI will enter a multi-threaded Tokio runtime before `setup` runs.
 
 ---
 

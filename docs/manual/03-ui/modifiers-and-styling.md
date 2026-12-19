@@ -1,6 +1,6 @@
 # Modifiers, Styling & Theming
 
-Kale separates **layout metadata** (`Modifier`), **container surface chrome** (`SurfaceStyle`), and **semantic theming** (`Color`, `COLOR_SCHEME`, `CONTENT_INSETS`).
+Kale UI separates **layout metadata** (`Modifier`), **container surface chrome** (`SurfaceStyle`), and **semantic theming** (`Color`, `COLOR_SCHEME`, `CONTENT_INSETS`).
 
 ---
 
@@ -44,7 +44,7 @@ let stretched = base.then(Modifier::new().with(scope.flex_grow(), 1.0));
 ```
 
 ### Scope of Modifiers
-Modifiers in Kale carry layout metadata and native view properties (padding, size, flex item props, accessibility). Visual backgrounds, borders, and rounded corners live on container surfaces (`SurfaceStyle`) so widgets remain thin wrappers around real native views.
+Modifiers in Kale UI carry layout metadata and native view properties (padding, size, flex item props, accessibility). Visual backgrounds, borders, and rounded corners live on container surfaces (`SurfaceStyle`) so widgets remain thin wrappers around real native views.
 
 ---
 
@@ -121,7 +121,7 @@ let badge_color = move || match scheme.as_ref().map(|s| s.read()) {
 
 ---
 
-## Kale Theme Provider (`Theme` & `ThemeProvider`)
+## Kale UI Theme Provider (`Theme` & `ThemeProvider`)
 
 To share a brand palette, typography scale, spacing scale, and card radius across screens, wrap window content in [`ThemeProvider`](../../../ui-core/src/widgets/theme.rs). `ThemeProvider` is a logical component (it adds no native view) that installs a reactive `Signal<Value = Theme>` into context so descendants can read it via `use_theme(ctx)` (or `ctx.use_context(&THEME)`).
 

@@ -1,9 +1,9 @@
 # Native Escape Hatches
 
-Cross-platform abstractions cover the common 80% of an app. For the remaining 20% — a native map (`MKMapView` / Google Maps), a WebView, a video player, a Metal/Vulkan canvas, or adopting Kale incrementally inside an existing native app — Kale provides **two first-class escape hatches**:
+Cross-platform abstractions cover the common 80% of an app. For the remaining 20% — a native map (`MKMapView` / Google Maps), a WebView, a video player, a Metal/Vulkan canvas, or adopting Kale UI incrementally inside an existing native app — Kale UI provides **two first-class escape hatches**:
 
-1. **Native inside Kale:** Embed any platform-native view inside a Kale `Flex` or `Stack` via `NativeView` and `kale::platform::*`.
-2. **Kale inside Native:** Mount a Kale subtree inside an existing AppKit, UIKit, or Android view hierarchy via `mount_view`.
+1. **Native inside Kale UI:** Embed any platform-native view inside a Kale UI `Flex` or `Stack` via `NativeView` and `kale::platform::*`.
+2. **Kale UI inside Native:** Mount a Kale UI subtree inside an existing AppKit, UIKit, or Android view hierarchy via `mount_view`.
 
 ---
 
@@ -11,24 +11,24 @@ Cross-platform abstractions cover the common 80% of an app. For the remaining 20
 
 ```mermaid
 flowchart LR
-    subgraph InReactive["1. Native inside Kale"]
-        RFlex["Kale Flex"] --> NView["NativeView<Base, MyNativeView>\nregisters with NativeViewRegistry"]
-        NView --> Sig["Kale Props bound via Prop::bind"]
+    subgraph InReactive["1. Native inside Kale UI"]
+        RFlex["Kale UI Flex"] --> NView["NativeView<Base, MyNativeView>\nregisters with NativeViewRegistry"]
+        NView --> Sig["Kale UI Props bound via Prop::bind"]
     end
 
-    subgraph InNative["2. Kale inside Native"]
+    subgraph InNative["2. Kale UI inside Native"]
         Host["Existing AppKit / UIKit / Android View"] --> MV["mount_view(parent, setup)\n→ MountedView (disposes on Drop)"]
-        MV --> RTree["Kale Component Subtree"]
+        MV --> RTree["Kale UI Component Subtree"]
     end
 ```
 
-Because Kale views are real platform views, native escape hatches live directly in the same view hierarchy and layout pass with no bridge layer. Gate platform-specific code with `#[cfg(target_os = ...)]`, and wrap it behind a small trait or component boundary if you want the surrounding screen to stay unit-testable in `MockPlatform`.
+Because Kale UI views are real platform views, native escape hatches live directly in the same view hierarchy and layout pass with no bridge layer. Gate platform-specific code with `#[cfg(target_os = ...)]`, and wrap it behind a small trait or component boundary if you want the surrounding screen to stay unit-testable in `MockPlatform`.
 
 ---
 
-## 1. Embedding a Native View Inside Kale (`NativeView`)
+## 1. Embedding a Native View Inside Kale UI (`NativeView`)
 
-Every Kale container (`Flex`, `Stack`, `Window`) provides a `NativeViewRegistry<BaseView>` in context under `DefaultPlatform::native_view_registry_key()`.
+Every Kale UI container (`Flex`, `Stack`, `Window`) provides a `NativeViewRegistry<BaseView>` in context under `DefaultPlatform::native_view_registry_key()`.
 
 Use `NativeView::from_parts(...)` to wrap any native view so it:
 1. Creates the native view during `setup`.
@@ -70,9 +70,9 @@ Because `NativeView` implements `WithModifier` and `Component`, you can drop `cu
 
 ---
 
-## 2. Embedding Kale Inside an Existing Native App (`mount_view`)
+## 2. Embedding Kale UI Inside an Existing Native App (`mount_view`)
 
-If you already have a native macOS, iOS, or Android app and want to host a Kale subtree inside one of your existing views, call `mount_view` on the native main thread:
+If you already have a native macOS, iOS, or Android app and want to host a Kale UI subtree inside one of your existing views, call `mount_view` on the native main thread:
 
 | Platform | Function | Parent argument |
 |---|---|---|

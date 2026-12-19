@@ -1,6 +1,6 @@
 # Assets & Resources
 
-Kale includes two companion crates — **`kale-resources`** (runtime) and **`kale-resources-build`** (compile-time codegen) — for bundling density-aware images, dark-mode asset variants, and localized strings into your Rust binary with compile-time type safety.
+Kale UI includes two companion crates — **`kale-resources`** (runtime) and **`kale-resources-build`** (compile-time codegen) — for bundling density-aware images, dark-mode asset variants, and localized strings into your Rust binary with compile-time type safety.
 
 ---
 
@@ -62,13 +62,13 @@ Use Fluent-style `.ftl` files in either flat (`strings/en-US.ftl`) or directory 
 
 ```ftl
 # strings/en-US.ftl
-welcome = Welcome to Kale!
+welcome = Welcome to Kale UI!
 items_left = You have { $count } items remaining.
 ```
 
 ```ftl
 # strings/fr.ftl
-welcome = Bienvenue dans Kale !
+welcome = Bienvenue dans Kale UI !
 items_left = Il vous reste { $count } éléments.
 ```
 
@@ -96,7 +96,7 @@ fn app(ctx: &mut SetupContext) {
         },
     );
 
-    // Optional: sync ResourceContext with Kale's COLOR_SCHEME and LOCALE contexts!
+    // Optional: sync ResourceContext with Kale UI's COLOR_SCHEME and LOCALE contexts!
     if let Some(scheme) = ctx.use_context(&COLOR_SCHEME) {
         let res_ctx = res_ctx.clone();
         ctx.create_effect(move |_, _| {
@@ -120,17 +120,17 @@ fn content_view(ctx: &mut SetupContext) {
     let res = use_resource_context(ctx);
     let remaining = ctx.create_signal(3_usize);
 
-    // Kale static translation
+    // Kale UI static translation
     let welcome = res.resolve_translation(ctx, generated_resources::strings::WELCOME);
 
-    // Kale parameterized translation
+    // Kale UI parameterized translation
     let status = res.translate_with(ctx, generated_resources::strings::ITEMS_LEFT, move || {
         generated_resources::strings::ItemsLeft {
             count: remaining.read().to_string(),
         }
     });
 
-    // Kale image asset
+    // Kale UI image asset
     let logo_data = res.resolve_asset(ctx, generated_resources::assets::icons::LOGO);
     let logo_img = ctx.create_memo(move || {
         ImageCodec::decode_static(logo_data.read().data()).expect("valid PNG")
@@ -177,7 +177,7 @@ Image::vector(assets::icons::SETTINGS, Some("Settings"))
     .tint(move || Some(theme.read().colors.accent))
     .modifier(Modifier::new().sized(24usize, 24usize))
 
-// Kale icon switching
+// Kale UI icon switching
 Image::vector(
     move || if starred.read() { assets::icons::STAR_FILLED } else { assets::icons::STAR },
     Some("Favorite"),
