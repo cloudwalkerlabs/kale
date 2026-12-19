@@ -1,6 +1,6 @@
 # Native Vector Resources
 
-**Status** — Implemented across Milestones 1–4 (`speck-resources`, `speck-resources-build`, `speck-gradle-plugin`, `cargo-speck`, all five `speck-ui-core` backends, `examples/widgets-demo`, and User Manual).
+**Status** — Implemented across Milestones 1–4 (`kale-resources`, `kale-resources-build`, `kale-gradle-plugin`, `cargo-kale`, all five `kale-ui-core` backends, `examples/widgets-demo`, and User Manual).
 
 Apps should be able to drop standard `.svg` files into `res/` once and render them as crisp, theme-aware **native vector assets** across AppKit, UIKit, Android, GTK 4, and WinUI 3 — without shipping a Rust bitmap rasterizer and without making developers run manual conversion tools or touch platform project files.
 
@@ -26,7 +26,7 @@ Developer ergonomics is the primary constraint. Adding and rendering a vector ic
        .tint(move || Some(theme.read().colors.text_primary))
        .modifier(Modifier::new().size(24.0, 24.0))
    ```
-   Speck UI icon switching works the same way:
+   Kale icon switching works the same way:
    ```rust
    Image::vector(
        move || if starred.read() { assets::icons::STAR_FILLED } else { assets::icons::STAR },
@@ -46,14 +46,14 @@ What developers must **not** have to do:
 
 The workspace already has the pieces needed to wire this cleanly:
 
-- [`speck-resources`](../resources/src/assets.rs) and [`speck-resources-build`](../resources-build/src/assets.rs) scan `res/<qualifier>/...` and generate typed constants in `$OUT_DIR/resources.rs`, currently emitting `BinaryData::Image` (via `imagesize`) or `BinaryData::Unknown` with `include_bytes!`.
-- [`speck-gradle-plugin`](../speck-gradle-plugin/src/main/kotlin/io/cloudwalkerlabs/speck/gradle/SpeckPlugin.kt) already hooks `androidComponents.onVariants` and registers generated directories via `variant.sources.jniLibs?.addGeneratedSourceDirectory(...)`; AGP's `variant.sources.res?.addGeneratedSourceDirectory(...)` is the direct sibling for generated Android resources.
-- [`cargo-speck/src/apple.rs`](../cargo-speck/src/apple.rs) already generates `Assets.xcassets` for iOS (`xcodegen`) and builds macOS `.app` bundles (`bundle_macos`).
-- [`speck-ui-core`](../ui-core/src/widgets/image.rs) has `Image` and `ImageCodec` across all five backends plus `MockPlatform`, and reactive theming (`ThemeProvider`, `THEME`, `COLOR_SCHEME`) is in place.
+- [`kale-resources`](../resources/src/assets.rs) and [`kale-resources-build`](../resources-build/src/assets.rs) scan `res/<qualifier>/...` and generate typed constants in `$OUT_DIR/resources.rs`, currently emitting `BinaryData::Image` (via `imagesize`) or `BinaryData::Unknown` with `include_bytes!`.
+- [`kale-gradle-plugin`](../kale-gradle-plugin/src/main/kotlin/io/cloudwalkerlabs/kale/gradle/KalePlugin.kt) already hooks `androidComponents.onVariants` and registers generated directories via `variant.sources.jniLibs?.addGeneratedSourceDirectory(...)`; AGP's `variant.sources.res?.addGeneratedSourceDirectory(...)` is the direct sibling for generated Android resources.
+- [`cargo-kale/src/apple.rs`](../cargo-kale/src/apple.rs) already generates `Assets.xcassets` for iOS (`xcodegen`) and builds macOS `.app` bundles (`bundle_macos`).
+- [`kale-ui-core`](../ui-core/src/widgets/image.rs) has `Image` and `ImageCodec` across all five backends plus `MockPlatform`, and reactive theming (`ThemeProvider`, `THEME`, `COLOR_SCHEME`) is in place.
 
 The gaps are:
-1. `speck-resources-build` treats `.svg` files as opaque `BinaryData::Unknown`.
-2. Neither `speck-gradle-plugin` nor `cargo-speck` packages app SVGs into native Android `VectorDrawable` or Apple `.xcassets` catalogs.
+1. `kale-resources-build` treats `.svg` files as opaque `BinaryData::Unknown`.
+2. Neither `kale-gradle-plugin` nor `cargo-kale` packages app SVGs into native Android `VectorDrawable` or Apple `.xcassets` catalogs.
 3. Backend `Image::NativeHandle` types are currently raster-only on four of the five platforms (`CGImage`, `Bitmap`, `gdk::Texture`, `BitmapImage`), and `Image` has no `vector` constructor or `tint` prop.
 
 See [architecture principles](architecture-principles.md) and [reactive theme provider](theme-provider-handoff.md).
@@ -66,9 +66,9 @@ Every target backend renders vectors through its own native graphics stack:
 
 | Backend | Build-time packaging | Runtime loading | Vector representation |
 | --- | --- | --- | --- |
-| **Android** | `speck-gradle-plugin` runs Google's `Svg2Vector` (`com.android.tools:sdk-common`) to emit `drawable/<name>.xml` and `drawable-night/<name>.xml`; `aapt2` compiles them into the APK | `Resources.getIdentifier` + `Resources.getDrawable(id, theme)` | `android.graphics.drawable.VectorDrawable` (`Drawable`) |
-| **UIKit (iOS)** | `cargo-speck` emits `Assets.xcassets/<name>.imageset/` with the `.svg` and `Contents.json` (`preserves-vector-representation: true`); Xcode `actool` compiles `Assets.car` | `UIImage::imageNamed:` | `UIImage` (native vector) |
-| **AppKit (macOS)** | `cargo-speck` (`bundle_macos`) compiles `Assets.xcassets` with `xcrun actool` into `Contents/Resources/Assets.car`. For unbundled `cargo run`, `speck-resources-build` embeds PDF bytes via `svg2pdf` | `NSImage::imageNamed:` (bundle) with fallback to `NSImage::initWithData:` (PDF `NSPDFImageRep`) | `NSImage` (native vector) |
+| **Android** | `kale-gradle-plugin` runs Google's `Svg2Vector` (`com.android.tools:sdk-common`) to emit `drawable/<name>.xml` and `drawable-night/<name>.xml`; `aapt2` compiles them into the APK | `Resources.getIdentifier` + `Resources.getDrawable(id, theme)` | `android.graphics.drawable.VectorDrawable` (`Drawable`) |
+| **UIKit (iOS)** | `cargo-kale` emits `Assets.xcassets/<name>.imageset/` with the `.svg` and `Contents.json` (`preserves-vector-representation: true`); Xcode `actool` compiles `Assets.car` | `UIImage::imageNamed:` | `UIImage` (native vector) |
+| **AppKit (macOS)** | `cargo-kale` (`bundle_macos`) compiles `Assets.xcassets` with `xcrun actool` into `Contents/Resources/Assets.car`. For unbundled `cargo run`, `kale-resources-build` embeds PDF bytes via `svg2pdf` | `NSImage::imageNamed:` (bundle) with fallback to `NSImage::initWithData:` (PDF `NSPDFImageRep`) | `NSImage` (native vector) |
 | **GTK 4** | Raw `.svg` bytes embedded via `#[cfg(...)] include_bytes!` (no extra build step) | `librsvg` → scalable `gdk::Paintable` (or `gtk4::Svg` when available) | `gdk::Paintable` |
 | **WinUI 3** | Raw `.svg` bytes embedded via `#[cfg(...)] include_bytes!` (no extra build step) | `SvgImageSource::SetSourceAsync` via `InMemoryRandomAccessStream` | `Microsoft.UI.Xaml.Media.ImageSource` |
 
@@ -77,14 +77,14 @@ Why this avoids the usual pitfalls:
 - **No duplicated bytes in mobile binaries:** Android and iOS load from their native compiled resource packages (`resources.arsc` / `Assets.car`) and do not embed raw `.svg` bytes in the Rust library.
 - **Plain `cargo run` still works on macOS:** Unbundled dev binaries fall back to embedded CoreGraphics PDF data (`svg2pdf`, pure Rust) instead of silently failing `NSImage(named:)`.
 
-### 2. Resource descriptor and codegen (`speck-resources` + `speck-resources-build`)
+### 2. Resource descriptor and codegen (`kale-resources` + `kale-resources-build`)
 
 Add a dedicated `VectorAsset` type in [`resources/src/assets.rs`](../resources/src/assets.rs):
 
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VectorAsset {
-    /// Canonical native resource identifier (e.g. `"speck_icons_settings"`).
+    /// Canonical native resource identifier (e.g. `"kale_icons_settings"`).
     /// Matches Android `[a-z0-9_]` rules and Apple `.imageset` names.
     pub name: &'static str,
     /// Intrinsic logical size parsed from the SVG `viewBox` (or `width`/`height`).
@@ -98,14 +98,14 @@ pub struct VectorAsset {
 ```
 
 Key rules for [`resources-build/src/assets.rs`](../resources-build/src/assets.rs):
-- **Detection:** Any `.svg` file under `res/<qualifier>/...` emits a `pub const <NAME>: ::speck_resources::VectorAsset` (rather than `AssetDescriptor<BinaryData>`).
-- **Canonical naming:** Relative path `icons/arrow-left.svg` maps to Rust constant `assets::icons::ARROW_LEFT` and native name `"speck_icons_arrow_left"` (lowercased, non-`[a-z0-9]` replaced with `_`, prefixed with `speck_` so it never collides with host app resources or `AppIcon`). Fail the build immediately if two paths normalize to the same canonical name.
+- **Detection:** Any `.svg` file under `res/<qualifier>/...` emits a `pub const <NAME>: ::kale_resources::VectorAsset` (rather than `AssetDescriptor<BinaryData>`).
+- **Canonical naming:** Relative path `icons/arrow-left.svg` maps to Rust constant `assets::icons::ARROW_LEFT` and native name `"kale_icons_arrow_left"` (lowercased, non-`[a-z0-9]` replaced with `_`, prefixed with `kale_` so it never collides with host app resources or `AppIcon`). Fail the build immediately if two paths normalize to the same canonical name.
 - **Intrinsic dimensions:** Parse `viewBox` (falling back to `width`/`height` attributes) at build time. Fail the build with a clear message if an SVG has no determinable dimensions.
 - **Qualifiers:** Support `default/` and `night/` in v1 (matching `drawable/` + `drawable-night/` on Android and universal + `luminosity: dark` in Apple `.xcassets`). Reject density-qualified `.svg` files (`xhdpi/foo.svg`) with a helpful build error explaining that vectors belong in `default/` or `night/`.
-- **Early Android compatibility lint:** Android's `VectorDrawable` does not support `<filter>`, `<mask>`, `<text>`, `<foreignObject>`, or embedded raster `<image>` elements. `speck-resources-build` inspects SVGs during `cargo check` on *every* host OS and emits a `cargo:warning=` (or opt-in error) pointing to the exact file and element so macOS/Linux/Windows developers don't discover incompatibilities only during an Android CI build.
+- **Early Android compatibility lint:** Android's `VectorDrawable` does not support `<filter>`, `<mask>`, `<text>`, `<foreignObject>`, or embedded raster `<image>` elements. `kale-resources-build` inspects SVGs during `cargo check` on *every* host OS and emits a `cargo:warning=` (or opt-in error) pointing to the exact file and element so macOS/Linux/Windows developers don't discover incompatibilities only during an Android CI build.
 - **Target-gated embedding:** Emit `#[cfg(...)]` around `include_bytes!` so Android and iOS binaries do not pay for unused raw SVG bytes, while WinUI and GTK embed the `.svg` directly and macOS embeds a build-time `svg2pdf`-converted PDF (cached in `OUT_DIR`) for unbundled `cargo run`.
 
-### 3. Shared widget API (`speck-ui-core` + `speck-ui`)
+### 3. Shared widget API (`kale-ui-core` + `kale`)
 
 Extend [`Image`](../ui-core/src/widgets/image.rs) without breaking existing raster `Image::new`:
 
@@ -134,8 +134,8 @@ pub trait Image: Component + WithModifier + Sized + 'static {
 ```
 
 Design notes:
-- `VectorAsset` implements `Copy`, `PartialEq`, and `Signal<Value = VectorAsset>` (via `speck_core` constant-signal semantics, just like primitives), so both `Image::vector(assets::icons::SETTINGS, ...)` and `Image::vector(move || ..., ...)` work ergonomically with no `.into_signal()` call.
-- Re-export `VectorAsset` from `speck_ui::prelude` so apps using `speck-ui` don't have to import it separately.
+- `VectorAsset` implements `Copy`, `PartialEq`, and `Signal<Value = VectorAsset>` (via `kale_core` constant-signal semantics, just like primitives), so both `Image::vector(assets::icons::SETTINGS, ...)` and `Image::vector(move || ..., ...)` work ergonomically with no `.into_signal()` call.
+- Re-export `VectorAsset` from `kale::prelude` so apps using `kale` don't have to import it separately.
 - **Intrinsic sizing:** When no explicit `.size(...)` modifier is provided, the native `Image` reports the vector's logical `(width, height)` from `viewBox`. When `.size(w, h)` or flex constraints are provided, the vector scales natively according to `ContentFit` (default `Contain`).
 - **Dark mode switching:**
   - Android (`drawable-night/`) and Apple (`.xcassets` dark appearance) switch automatically with system appearance; when an app uses a custom `ThemeProvider` palette, `.tint(move || Some(theme.read().colors.text_primary))` updates the native view in place without reloading.
@@ -156,30 +156,30 @@ Each backend widens `Image::NativeHandle` to its vector-capable native image typ
 
 ### 5. Build pipeline integration
 
-#### Android (`speck-gradle-plugin`)
-- Add `implementation("com.android.tools:sdk-common:<agp-matched-version>")` to [`speck-gradle-plugin/build.gradle.kts`](../speck-gradle-plugin/build.gradle.kts).
-- Add a cacheable Gradle task `ConvertSpeckVectors`:
-  - `@InputDirectory` pointing to `<crateDir>/<resDir>` (default `res`, configurable on `SpeckExtension` if overridden).
-  - `@OutputDirectory` at `build/speck/vectorRes/<variant>`.
-  - Walks `default/**/*.svg` → `drawable/speck_<path>.xml` and `night/**/*.svg` → `drawable-night/speck_<path>.xml` using `Svg2Vector.parseSvgToXml(svgFile, outStream)`.
+#### Android (`kale-gradle-plugin`)
+- Add `implementation("com.android.tools:sdk-common:<agp-matched-version>")` to [`kale-gradle-plugin/build.gradle.kts`](../kale-gradle-plugin/build.gradle.kts).
+- Add a cacheable Gradle task `ConvertKaleVectors`:
+  - `@InputDirectory` pointing to `<crateDir>/<resDir>` (default `res`, configurable on `KaleExtension` if overridden).
+  - `@OutputDirectory` at `build/kale/vectorRes/<variant>`.
+  - Walks `default/**/*.svg` → `drawable/kale_<path>.xml` and `night/**/*.svg` → `drawable-night/kale_<path>.xml` using `Svg2Vector.parseSvgToXml(svgFile, outStream)`.
   - Fails the Gradle task with the SVG path and `Svg2Vector` error message if conversion fails.
-- Wire it in [`SpeckPlugin.kt`](../speck-gradle-plugin/src/main/kotlin/io/cloudwalkerlabs/speck/gradle/SpeckPlugin.kt) inside `androidComponents.onVariants`:
+- Wire it in [`KalePlugin.kt`](../kale-gradle-plugin/src/main/kotlin/io/cloudwalkerlabs/kale/gradle/KalePlugin.kt) inside `androidComponents.onVariants`:
   ```kotlin
-  variant.sources.res?.addGeneratedSourceDirectory(vectorTask, ConvertSpeckVectors::outputDir)
+  variant.sources.res?.addGeneratedSourceDirectory(vectorTask, ConvertKaleVectors::outputDir)
   ```
-- Because this lives inside the Gradle plugin, **both managed (`cargo speck run --target android`) and ejected Android projects** get automatic SVG → `VectorDrawable` conversion with zero manual config.
+- Because this lives inside the Gradle plugin, **both managed (`cargo kale run --target android`) and ejected Android projects** get automatic SVG → `VectorDrawable` conversion with zero manual config.
 
-#### iOS and macOS (`cargo-speck`)
-- In [`cargo-speck/src/apple.rs`](../cargo-speck/src/apple.rs), add a shared helper `stage_vector_xcassets(project, assets_dir)`:
-  - Scans `<crate_dir>/res/default/**/*.svg` and `<crate_dir>/res/night/**/*.svg` using the exact same canonical naming rules as `speck-resources-build` (share the naming logic in a small helper or `speck-resources-build` crate so they can never drift).
+#### iOS and macOS (`cargo-kale`)
+- In [`cargo-kale/src/apple.rs`](../cargo-kale/src/apple.rs), add a shared helper `stage_vector_xcassets(project, assets_dir)`:
+  - Scans `<crate_dir>/res/default/**/*.svg` and `<crate_dir>/res/night/**/*.svg` using the exact same canonical naming rules as `kale-resources-build` (share the naming logic in a small helper or `kale-resources-build` crate so they can never drift).
   - Emits `<assets_dir>/<canonical_name>.imageset/` with the `.svg` file(s) and `Contents.json` (`"preserves-vector-representation": true`, `"scales": "single"`, plus `"appearances": [{ "appearance": "luminosity", "value": "dark" }]` when a `night/` variant exists).
   - Preserves existing `AppIcon.appiconset` inside the same `Assets.xcassets`.
 - **iOS:** Always include `Assets.xcassets` in `project.yml` whenever either `icon` or any vector asset is present.
-- **macOS (`bundle_macos`):** If any vector assets exist, stage `Assets.xcassets` in `target/speck/macos/` and run `xcrun actool --compile <app>/Contents/Resources --platform macosx --minimum-deployment-target 11.0 <assets_dir>` to produce `Assets.car`.
-- **Ejected iOS projects:** Expose a subcommand (e.g. `cargo speck sync-assets --target ios`) or Xcode pre-build script phase so ejected Xcode projects also stay in sync when a dev adds a new `.svg`.
+- **macOS (`bundle_macos`):** If any vector assets exist, stage `Assets.xcassets` in `target/kale/macos/` and run `xcrun actool --compile <app>/Contents/Resources --platform macosx --minimum-deployment-target 11.0 <assets_dir>` to produce `Assets.car`.
+- **Ejected iOS projects:** Expose a subcommand (e.g. `cargo kale sync-assets --target ios`) or Xcode pre-build script phase so ejected Xcode projects also stay in sync when a dev adds a new `.svg`.
 
-#### New project template (`cargo speck new`)
-- Ensure `cargo speck new` includes a `build.rs` calling `speck_resources_build::generate("res", "strings")` (no-op when `res/` doesn't exist yet) and `include!(concat!(env!("OUT_DIR"), "/resources.rs"));` (or a macro/re-export) so a brand-new app can create `res/default/icons/home.svg` and immediately reference `assets::icons::HOME` without touching `Cargo.toml` or `build.rs`.
+#### New project template (`cargo kale new`)
+- Ensure `cargo kale new` includes a `build.rs` calling `kale_resources_build::generate("res", "strings")` (no-op when `res/` doesn't exist yet) and `include!(concat!(env!("OUT_DIR"), "/resources.rs"));` (or a macro/re-export) so a brand-new app can create `res/default/icons/home.svg` and immediately reference `assets::icons::HOME` without touching `Cargo.toml` or `build.rs`.
 
 ## Implementation milestones
 
@@ -187,15 +187,15 @@ Keep each milestone in its own reviewable PR so build tooling and backend runtim
 
 ### 1. Resource model, SVG codegen, and `MockPlatform` API
 1. [x] Add `VectorAsset` to [`resources/src/assets.rs`](../resources/src/assets.rs) (with `Signal` impl under the `reactive` feature).
-2. [x] Update [`resources-build/src/assets.rs`](../resources-build/src/assets.rs) to recognize `.svg`, parse `viewBox` / `width` / `height`, compute canonical `speck_*` names, reject density-qualified SVGs and name collisions, and emit early Android-subset lint warnings.
-3. [x] Extract canonical naming rules into a shared helper used by both `speck-resources-build` and `cargo-speck`.
-4. [x] Add `Image::vector` and `Image::tint` to [`ui-core/src/widgets/image.rs`](../ui-core/src/widgets/image.rs), re-export `VectorAsset` in [`speck-ui/src/lib.rs`](../speck-ui/src/lib.rs), and implement them in [`MockPlatform`](../ui-core/src/mock/mod.rs) with headless unit tests (static asset, reactive asset switch, tint precedence, intrinsic size).
+2. [x] Update [`resources-build/src/assets.rs`](../resources-build/src/assets.rs) to recognize `.svg`, parse `viewBox` / `width` / `height`, compute canonical `kale_*` names, reject density-qualified SVGs and name collisions, and emit early Android-subset lint warnings.
+3. [x] Extract canonical naming rules into a shared helper used by both `kale-resources-build` and `cargo-kale`.
+4. [x] Add `Image::vector` and `Image::tint` to [`ui-core/src/widgets/image.rs`](../ui-core/src/widgets/image.rs), re-export `VectorAsset` in [`kale/src/lib.rs`](../kale/src/lib.rs), and implement them in [`MockPlatform`](../ui-core/src/mock/mod.rs) with headless unit tests (static asset, reactive asset switch, tint precedence, intrinsic size).
 
 ### 2. Android and Apple build pipelines
-1. [x] Add `com.android.tools:sdk-common` and the `ConvertSpeckVectors` task to `speck-gradle-plugin`, wired to `variant.sources.res?.addGeneratedSourceDirectory(...)`. Add Gradle unit tests covering `default/`, `night/`, nested subdirectories, and invalid SVG failure diagnostics.
-2. [x] Add `Assets.xcassets` vector staging to `cargo-speck/src/apple.rs` for iOS (`xcodegen`) and macOS (`xcrun actool` in `bundle_macos`), plus unit tests for `Contents.json` generation and dark-mode pairing.
-3. [x] Add `svg2pdf` build-time PDF generation in `speck-resources-build` for macOS so unbundled `cargo run` renders native vectors without an `.app` bundle.
-4. [x] Update `cargo speck new` template so `speck-resources-build` is wired out of the box.
+1. [x] Add `com.android.tools:sdk-common` and the `ConvertKaleVectors` task to `kale-gradle-plugin`, wired to `variant.sources.res?.addGeneratedSourceDirectory(...)`. Add Gradle unit tests covering `default/`, `night/`, nested subdirectories, and invalid SVG failure diagnostics.
+2. [x] Add `Assets.xcassets` vector staging to `cargo-kale/src/apple.rs` for iOS (`xcodegen`) and macOS (`xcrun actool` in `bundle_macos`), plus unit tests for `Contents.json` generation and dark-mode pairing.
+3. [x] Add `svg2pdf` build-time PDF generation in `kale-resources-build` for macOS so unbundled `cargo run` renders native vectors without an `.app` bundle.
+4. [x] Update `cargo kale new` template so `kale-resources-build` is wired out of the box.
 
 ### 3. Native backend `Image` implementations
 1. [x] **Android:** Upgrade `Image::NativeHandle` to `Drawable`, load vectors via `Resources.getIdentifier` + `getDrawable`, implement `setImageTintList`.
@@ -211,20 +211,20 @@ Keep each milestone in its own reviewable PR so build tooling and backend runtim
 
 ## Open questions and risks
 
-- **Android `VectorDrawable` SVG subset:** Designers often export SVGs with `<mask>`, `<filter>`, or `<style>` CSS blocks that `Svg2Vector` rejects or misrenders. The build-time lint in Milestone 1 mitigates surprises early; if needed later, `speck-resources-build` can optionally run a normalization pass (e.g., `usvg` simplification) before emitting the SVG to Android/Apple.
+- **Android `VectorDrawable` SVG subset:** Designers often export SVGs with `<mask>`, `<filter>`, or `<style>` CSS blocks that `Svg2Vector` rejects or misrenders. The build-time lint in Milestone 1 mitigates surprises early; if needed later, `kale-resources-build` can optionally run a normalization pass (e.g., `usvg` simplification) before emitting the SVG to Android/Apple.
 - **WinUI 3 tinting on `SvgImageSource`:** Unlike `BitmapIcon` or `UIImageView.tintColor`, `XamlImage` with `SvgImageSource` does not have a single `TintColor` property. During Milestone 3, compare (a) lightweight `currentColor` / root `fill` injection on the SVG XML stream before passing to `SvgImageSource::SetSourceAsync` (simple, works for monochrome icons, zero extra Win2D dependency) vs (b) Composition `ColorMatrixEffect`.
 - **GTK 4 `librsvg` availability:** Linux desktops with GTK 4 almost always ship `librsvg`, and Homebrew `gtk4` on macOS pulls it in as well; confirm linkage and CI package lists on Linux and macOS GTK jobs in Milestone 3.
-- **Multi-crate workspaces (library crates with their own `res/`):** In v1, `speck-gradle-plugin` and `cargo-speck` scan the app crate's `res/` directory. If reusable UI library crates need bundled SVGs later, `cargo metadata` can collect `res/` directories from workspace dependencies that opt in.
+- **Multi-crate workspaces (library crates with their own `res/`):** In v1, `kale-gradle-plugin` and `cargo-kale` scan the app crate's `res/` directory. If reusable UI library crates need bundled SVGs later, `cargo metadata` can collect `res/` directories from workspace dependencies that opt in.
 
 ## Verification and handoff
 
 | Area | Evidence to record |
 | --- | --- |
-| Resource codegen | Unit tests in `speck-resources-build` for `.svg` discovery, `viewBox` parsing, canonical naming, collision errors, density-qualifier rejection, and Android-subset lint warnings. |
+| Resource codegen | Unit tests in `kale-resources-build` for `.svg` discovery, `viewBox` parsing, canonical naming, collision errors, density-qualifier rejection, and Android-subset lint warnings. |
 | Headless widget API | `MockPlatform` / `TestHarness` tests for `Image::vector`, reactive asset switching, `Image::tint`, and `ThemeProvider` integration. |
-| Android Gradle plugin | Gradle TestKit tests verifying `ConvertSpeckVectors` outputs valid `drawable/` and `drawable-night/` XMLs via `Svg2Vector` and fails cleanly on broken SVGs. |
-| Apple asset catalog | Unit tests in `cargo-speck` verifying `Assets.xcassets/<name>.imageset/Contents.json` (universal + dark appearance, `preserves-vector-representation: true`) and `bundle_macos` `Assets.car` output. |
-| Native visuals (all 5 backends) | Screenshots on AppKit (both `cargo run` and `cargo speck run`), UIKit Simulator, Android Emulator, GTK 4, and WinUI 3 showing: (1) monochrome icon tinted by `Theme`, (2) crisp scaling at 24px and 96px without pixelation, (3) live light/dark + tint change, and (4) multi-color vector without tint. |
-| Builds | `cargo fmt --all --check`, `cargo test --workspace`, `./gradlew -p speck-gradle-plugin test`, and target checks for `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-linux-android`, `gtk`, and Windows WinUI 3. |
+| Android Gradle plugin | Gradle TestKit tests verifying `ConvertKaleVectors` outputs valid `drawable/` and `drawable-night/` XMLs via `Svg2Vector` and fails cleanly on broken SVGs. |
+| Apple asset catalog | Unit tests in `cargo-kale` verifying `Assets.xcassets/<name>.imageset/Contents.json` (universal + dark appearance, `preserves-vector-representation: true`) and `bundle_macos` `Assets.car` output. |
+| Native visuals (all 5 backends) | Screenshots on AppKit (both `cargo run` and `cargo kale run`), UIKit Simulator, Android Emulator, GTK 4, and WinUI 3 showing: (1) monochrome icon tinted by `Theme`, (2) crisp scaling at 24px and 96px without pixelation, (3) live light/dark + tint change, and (4) multi-color vector without tint. |
+| Builds | `cargo fmt --all --check`, `cargo test --workspace`, `./gradlew -p kale-gradle-plugin test`, and target checks for `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-linux-android`, `gtk`, and Windows WinUI 3. |
 
 Start with Milestone 1 so the Rust-facing DX (`assets::icons::*`, `Image::vector`, `Image::tint`) is locked down and tested before wiring the Gradle, Xcode, and backend implementations.

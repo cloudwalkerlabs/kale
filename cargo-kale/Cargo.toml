@@ -1,0 +1,18 @@
+[package]
+name = "cargo-kale"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/cloudwalkerlabs/reactive"
+description = "Create, build, and run Kale apps."
+
+[[bin]]
+name = "cargo-kale"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+kale-resources-build.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

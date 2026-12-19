@@ -1,10 +1,10 @@
 use crate::Prop;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::{self, NativeView};
+use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{ClassType, MainThreadMarker, sel};
 use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSSwitch, NSView};
-use speck_core::Signal;
 
 pub type Toggle = NativeView<Retained<NSView>, Retained<NSSwitch>>;
 

@@ -3,14 +3,14 @@ use crate::widgets;
 use crate::widgets::NativeView;
 use glib::object::{Cast, ObjectExt};
 use gtk4::prelude::{RangeExt, ScaleExt};
-use speck_core::Signal;
+use kale_core::Signal;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 pub type Slider = NativeView<gtk4::Widget, gtk4::Scale>;
 
-const APPLYING_KEY: &str = "speck-slider-applying";
+const APPLYING_KEY: &str = "kale-slider-applying";
 
 trait ScaleRange: Clone + 'static {
     fn set_range(&self, start: f64, end: f64);
@@ -115,7 +115,7 @@ impl widgets::Slider for Slider {
 mod tests {
     use super::*;
     use crate::widgets::NativeViewRegistry;
-    use speck_core::{Component, ComponentId, ContextKey, ReactiveScope, SetupContext};
+    use kale_core::{Component, ComponentId, ContextKey, ReactiveScope, SetupContext};
     use std::cell::RefCell;
     use std::task::{Context, Waker};
 

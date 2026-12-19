@@ -6,14 +6,14 @@ use super::flex::{invalidate_layout, measure_view};
 use crate::apple::bounds::BoundsPublisher;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
+use kale_core::{
+    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
+};
 use objc2::rc::{Retained, Weak};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObjectProtocol;
 use objc2_ui_kit::UIView;
-use speck_core::{
-    BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
-};
 use std::cell::RefCell;
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
@@ -40,13 +40,13 @@ define_class!(
     // implement Drop.
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckStackView"]
+    #[name = "KaleStackView"]
     #[ivars = StackViewIvars]
-    pub(crate) struct SpeckStackView;
+    pub(crate) struct KaleStackView;
 
-    unsafe impl NSObjectProtocol for SpeckStackView {}
+    unsafe impl NSObjectProtocol for KaleStackView {}
 
-    impl SpeckStackView {
+    impl KaleStackView {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe {
@@ -86,7 +86,7 @@ fn measure_child(view: &Retained<UIView>, limit: (Option<f32>, Option<f32>)) -> 
     (size.width, size.height)
 }
 
-impl SpeckStackView {
+impl KaleStackView {
     fn new(
         layout: &Rc<RefCell<Layout>>,
         bounds: Option<Retained<BoundsPublisher>>,
@@ -153,7 +153,7 @@ impl SpeckStackView {
 
 struct ViewRegistry {
     layout: Rc<RefCell<Layout>>,
-    view: Retained<SpeckStackView>,
+    view: Retained<KaleStackView>,
 }
 
 impl NativeViewRegistry<Retained<UIView>> for ViewRegistry {
@@ -237,14 +237,14 @@ impl Component for Stack {
             &mut modifier,
         )));
         let bounds = bounds.map(|signal| BoundsPublisher::new(ctx, signal, mtm));
-        let view = SpeckStackView::new(&layout, bounds, mtm);
+        let view = KaleStackView::new(&layout, bounds, mtm);
 
         NativeView::from_parts(
             {
                 let view = view.clone();
                 move |_| view
             },
-            |view: Retained<SpeckStackView>| view.into_super(),
+            |view: Retained<KaleStackView>| view.into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

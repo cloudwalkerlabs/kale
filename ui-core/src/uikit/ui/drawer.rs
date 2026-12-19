@@ -4,6 +4,7 @@ use crate::widgets::{
     DrawerPlatform, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavigationDrawer,
     mount_drawer_panes,
 };
+use kale_core::{SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -15,7 +16,6 @@ use objc2_ui_kit::{
     UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection, UIUserInterfaceLayoutDirection,
     UIView,
 };
-use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use taffy::{AvailableSpace, Size};
@@ -38,13 +38,13 @@ struct DrawerIvars {
 define_class!(
     #[unsafe(super(UIView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckDrawerView"]
+    #[name = "KaleDrawerView"]
     #[ivars = DrawerIvars]
-    struct SpeckDrawerView;
+    struct KaleDrawerView;
 
-    unsafe impl NSObjectProtocol for SpeckDrawerView {}
+    unsafe impl NSObjectProtocol for KaleDrawerView {}
 
-    impl SpeckDrawerView {
+    impl KaleDrawerView {
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe {
@@ -100,7 +100,7 @@ define_class!(
     }
 );
 
-impl SpeckDrawerView {
+impl KaleDrawerView {
     fn new(
         content: Retained<UIView>,
         drawer: Retained<UIView>,
@@ -281,7 +281,7 @@ impl DrawerPlatform for super::platform::UIKit {
                 });
 
                 let view =
-                    SpeckDrawerView::new(content_view, drawer_view, drawer_width, on_dismiss, mtm);
+                    KaleDrawerView::new(content_view, drawer_view, drawer_width, on_dismiss, mtm);
 
                 if let Some(dir) = layout_dir {
                     let view = view.clone();
@@ -305,7 +305,7 @@ impl DrawerPlatform for super::platform::UIKit {
 
                 view
             },
-            |view: Retained<SpeckDrawerView>| view.into_super(),
+            |view: Retained<KaleDrawerView>| view.into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

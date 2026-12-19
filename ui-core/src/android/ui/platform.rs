@@ -17,7 +17,7 @@ use super::toggle::Toggle;
 use super::window::Window;
 use crate::android::JavaObject;
 use crate::widgets::{NativeViewRegistry, Platform};
-use speck_core::{ContextKey, SetupContext};
+use kale_core::{ContextKey, SetupContext};
 use std::rc::Rc;
 
 pub struct Android;
@@ -52,7 +52,7 @@ impl Platform for Android {
     /// The Android main loop belongs to the activity: declare the entry point
     /// with [`android_main!`](crate::android_main) instead.
     fn run_app(_setup: impl FnOnce(&mut SetupContext) + 'static) {
-        panic!("use speck_ui_core::android_main! to start an Android app");
+        panic!("use kale_ui_core::android_main! to start an Android app");
     }
 
     fn register_back_handler(on_back: impl FnMut() -> bool + 'static) {

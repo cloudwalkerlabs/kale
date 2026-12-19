@@ -10,7 +10,7 @@ _Last reviewed 2026-12-13, after the JMAP Mail five-platform redesign and gap re
 
 **Shared UI layer (`ui-core/src/widgets/`)** has the widget traits, `NativeView` and the view registry, modifiers, the Taffy flex bridge, the `List` trait with its shared row host, and list diffing. List diffing and the row host are tested, and so is the Taffy bridge: headless tests with a fake view and measurer cover ordering, measurement, gap and padding, flex items and wrap, plus one test for layout invalidation.
 
-**Tooling.** `cargo speck` (`new` / `run` / `build` / `eject`) with Gradle and Xcode templates, the `speck-ui` facade crate with `speck_ui::app!`, and the `io.cloudwalkerlabs.speck.android` Gradle plugin with `android-lib`.
+**Tooling.** `cargo kale` (`new` / `run` / `build` / `eject`) with Gradle and Xcode templates, the `kale` facade crate with `kale::app!`, and the `io.cloudwalkerlabs.kale.android` Gradle plugin with `android-lib`.
 
 ### Widgets per backend
 
@@ -40,9 +40,9 @@ Every backend type-checks from a Linux host, Apple targets included (`cargo chec
 - [x] Fix the `encoding.rs` doctests, clear the warnings, gate the Apple-only dependencies (#6)
 - [x] Replace the AppKit `todo!()` panics with a placeholder and a no-op (#6)
 - [x] Point `CLAUDE.md` at `AGENTS.md` (#6)
-- [x] CI on GitHub Actions (#8): `cargo fmt --check`, `cargo test --workspace`, `cargo check` of `speck-ui-core` with each backend feature on its target, and `cargo check -p flex-demo` for Android and macOS. Warnings are errors.
-- [x] CI: add the Android Gradle build (#9): the Gradle plugin's unit tests and a debug APK build of `flex-demo` through `cargo speck build --target android`
-- [x] Drop `dexer`, `dexer-macros` and `android-macros` (about 3.2k lines that `speck-ui-core` no longer used) from the workspace (#10). They are preserved at the `archive/dexer` tag.
+- [x] CI on GitHub Actions (#8): `cargo fmt --check`, `cargo test --workspace`, `cargo check` of `kale-ui-core` with each backend feature on its target, and `cargo check -p flex-demo` for Android and macOS. Warnings are errors.
+- [x] CI: add the Android Gradle build (#9): the Gradle plugin's unit tests and a debug APK build of `flex-demo` through `cargo kale build --target android`
+- [x] Drop `dexer`, `dexer-macros` and `android-macros` (about 3.2k lines that `kale-ui-core` no longer used) from the workspace (#10). They are preserved at the `archive/dexer` tag.
 
 ## Phase 1: Layout correctness (all backends)
 
@@ -64,18 +64,18 @@ The layout model is the heart of the framework, so it comes before widget breadt
 - [x] **Lists, part 2: Android.** `RecyclerView` on top of `ListRow`. List changes reach it as `notifyItem*` calls from the new shared `sequential_updates`, so it animates them and keeps the rows of items that stay. A recycled row ticks at once, so it never shows its old item for a frame. Rows wrap text at the list's width. Run on a Samsung A32 with the new `list-demo` example. Found and fixed along the way: a disposed component stayed in its parent's `children`, so a list recycling rows kept growing that `Vec`.
 - [x] **Lists, part 3: UIKit.** A `UICollectionView` with a one-item-wide compositional layout, vertical or horizontal, whose cells own `ListRow`s. Cells size themselves by measuring the row Flex at the layout's width (or height), so text in a row wraps. List changes go through the shared diff into `performBatchUpdates:`, so inserts, removes and moves animate and cells of items that stay are kept. A reused cell ticks at once (the new Apple `tick_now`) so it never shows its old item. Run on the iOS simulator with `list-demo`; CI now type-checks `list-demo` for iOS.
 - [x] **Lists, part 4: AppKit.** The `NSTableView` is replaced by an `NSCollectionView` with the UIKit list's compositional layout, so lists can be horizontal too. Items size themselves at the list's width (or height), so text in a row wraps and re-wraps when the window resizes. List changes go through the shared diff into an animated `performBatchUpdates:`. Two AppKit gaps needed handling by hand: it doesn't re-size items after an animated batch or a content change, so the list passes mis-sized visible items back through the layout's self-sizing invalidation; and label, font and button-title changes now relayout their enclosing Flexes (`invalidate_layout`, as on UIKit). Found and fixed along the way: a nested Flex counted its padding twice when its parent measured it, so list rows were 20pt too tall on AppKit and UIKit. `FlexTaffyContainer::measure_as_leaf` now measures inside the padding.
-- [x] Fix the same nested-Flex double padding on Android and GTK. Both measured a nested Flex through the native measure call (`View.measure`, `gtk_widget_measure`), which returns its whole size, padding included, and taffy added the padding again. Their child measurers now recognise a nested Flex (`attached_layout` on Android finds the Rust layout behind a `SpeckLayout`) and measure it with `measure_as_leaf`. `list-demo` task rows were 20dp too tall on both. Checked on an API 36 emulator and with GTK on macOS.
+- [x] Fix the same nested-Flex double padding on Android and GTK. Both measured a nested Flex through the native measure call (`View.measure`, `gtk_widget_measure`), which returns its whole size, padding included, and taffy added the padding again. Their child measurers now recognise a nested Flex (`attached_layout` on Android finds the Rust layout behind a `KaleLayout`) and measure it with `measure_as_leaf`. `list-demo` task rows were 20dp too tall on both. Checked on an API 36 emulator and with GTK on macOS.
 - [x] **Lists, part 5: `LazyList`.** Backends keep the data signal's value (`ListItems`) instead of copying it into a `Vec` on each change, and list data is meant to be cheap to clone (`Rc<[T]>`). On top of the `List` trait alone, `LazyList` declares a list section by section, as Compose's `LazyColumn` does: `item`, `item_when`, `items`, `items_keyed`, `items_with_comparator` and `items_count`, mixed freely. `list-demo` splits its tasks into "To do" and "Bumped" sections with headers and a footer; run on the iOS simulator, an Android emulator, AppKit and GTK. Not yet: recycle pools per section (a row reused for another section rebuilds its content), sticky headers and counted sections that don't need an entry per row.
 - [x] **Lists, part 6: scroll state.** An app-owned `ListState` for `List` and `LazyList`: the first visible index, the offset within it, the visible range, scrolling and can-scroll flags as signals, and `scroll_to(index, align, animated)`; implemented on all four backends. Offset changes wake the runtime when the signal has an active reader. Design and decisions: [list-scroll-state.md](./list-scroll-state.md).
 - [x] **TextInput, part 1: the editor contract, on AppKit and GTK.** Following [text-editing-research.md](./text-editing-research.md), `TextInput::new` takes a `TextEditor`, a Rust model that owns the text, the selection and the IME composition (UTF-8 byte offsets). Native edits are proposed to it synchronously, and its edit filter accepts, rejects or replaces each one; selection changes go through a selection filter. App changes reach the views as range edits replayed from a revision log, never as whole-string sets. Marked text is accepted while it is being composed, and the filter judges the composition's net edit when it is committed. Native undo is off. AppKit vetoes edits in `textView:shouldChangeTextInRange:replacementString:` and transforms selections before they apply; GTK handles `insert-text` / `delete-range` before their default handlers and corrects selections after `mark-set`. The new `text-demo` example (digits rejected, "Shout" upper-cases) runs on macOS with AppKit and with GTK, driven in-process: typing, rejection, replacement, composition (accepted, rejected on commit, cancelled), app edits at the caret, typing over a selection, select all and clear all keep the view and the model equal. On GTK, typing over a selection reaches the editor as a deletion and then an insertion, so the filter can reject the insertion alone.
-- [x] **TextInput, part 2: UIKit.** A `SpeckTextView` (`UITextView` subclass, its own delegate) with the part 1 contract. Edits are proposed in `textView:shouldChangeTextInRange:replacementText:`. UIKit has no hook before a selection change, so `textViewDidChangeSelection:` proposes the new selection and puts back the editor's choice at once. Marked text is a composition. Some input methods set it without asking the delegate, so the `setMarkedText:selectedRange:` override proposes any change the delegate didn't see, found with the new `Edit::between`. App edits are replayed through `replaceRange:withText:`, inside `textWillChange:` / `textDidChange:` (and the selection pair) to the `inputDelegate`, after unmarking any marked text. The view has no undo manager. Type-checked for iOS only: no Mac was available to run `text-demo` on the simulator.
-- [x] **TextInput, part 3: Android.** `io.cloudwalkerlabs.speck.SpeckEditText`, an `EditText` whose `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) forwards each `replace()` to Rust synchronously and lets it land only if the editor accepts it unchanged. The text stays on the Java side. Selection changes are proposed from `onSelectionChanged` and corrected at once; after a rejected or replaced edit, the input method's caret move is overridden by the editor's. Text with a `SPAN_COMPOSING` span is a composition, which ends when a batch edit finishes without one. App edits drop composing spans and restart input first. Run on a Samsung A32 with the Samsung keyboard. Found and fixed along the way, for every backend: when the filter corrected a committed composition, the caret landed after the corrected characters rather than after the whole commit ("z " upper-cased to "Z " left it before the space).
-- [x] **Android:** Slider (`SeekBar`, user changes through `NativeCallback`, now also an `OnSeekBarChangeListener`), ProgressIndicator (a horizontal determinate `ProgressBar`, or the default spinner) and Stack. Stack is a `SpeckLayout` running a new shared `StackLayout` rather than a `FrameLayout`, so AppKit and UIKit can share its sizing and placement: children overlap in component order, each at its fixed size or measured size (at most the stack's), placed by `Alignment`. Android has no placeholders left. A new `widgets-demo` example (slider driving a progress bar, a spinner, and a badge stepping through every stack alignment) runs on a Samsung A32. Found and fixed along the way: the AppKit progress bar never showed its value, and an inherent `new_bar(f64)` shadowed the trait's.
+- [x] **TextInput, part 2: UIKit.** A `KaleTextView` (`UITextView` subclass, its own delegate) with the part 1 contract. Edits are proposed in `textView:shouldChangeTextInRange:replacementText:`. UIKit has no hook before a selection change, so `textViewDidChangeSelection:` proposes the new selection and puts back the editor's choice at once. Marked text is a composition. Some input methods set it without asking the delegate, so the `setMarkedText:selectedRange:` override proposes any change the delegate didn't see, found with the new `Edit::between`. App edits are replayed through `replaceRange:withText:`, inside `textWillChange:` / `textDidChange:` (and the selection pair) to the `inputDelegate`, after unmarking any marked text. The view has no undo manager. Type-checked for iOS only: no Mac was available to run `text-demo` on the simulator.
+- [x] **TextInput, part 3: Android.** `io.cloudwalkerlabs.kale.KaleEditText`, an `EditText` whose `Editable` (a `SpannableStringBuilder` from `setEditableFactory`) forwards each `replace()` to Rust synchronously and lets it land only if the editor accepts it unchanged. The text stays on the Java side. Selection changes are proposed from `onSelectionChanged` and corrected at once; after a rejected or replaced edit, the input method's caret move is overridden by the editor's. Text with a `SPAN_COMPOSING` span is a composition, which ends when a batch edit finishes without one. App edits drop composing spans and restart input first. Run on a Samsung A32 with the Samsung keyboard. Found and fixed along the way, for every backend: when the filter corrected a committed composition, the caret landed after the corrected characters rather than after the whole commit ("z " upper-cased to "Z " left it before the space).
+- [x] **Android:** Slider (`SeekBar`, user changes through `NativeCallback`, now also an `OnSeekBarChangeListener`), ProgressIndicator (a horizontal determinate `ProgressBar`, or the default spinner) and Stack. Stack is a `KaleLayout` running a new shared `StackLayout` rather than a `FrameLayout`, so AppKit and UIKit can share its sizing and placement: children overlap in component order, each at its fixed size or measured size (at most the stack's), placed by `Alignment`. Android has no placeholders left. A new `widgets-demo` example (slider driving a progress bar, a spinner, and a badge stepping through every stack alignment) runs on a Samsung A32. Found and fixed along the way: the AppKit progress bar never showed its value, and an inherent `new_bar(f64)` shadowed the trait's.
 - [x] **Stack** on AppKit, UIKit and GTK, all on the shared `StackLayout`. AppKit and UIKit host it in a container view subclass (`layout` / `layoutSubviews`, `sizeThatFits:`, `intrinsicContentSize`; on AppKit an `NSControl`, like Flex, so a parent Flex measures it), and `invalidate_layout` now walks up through stacks as well as Flexes. GTK replaces the `Overlay`, which sized itself to no child and never removed one, with a widget subclass whose `measure` and `size_allocate` run the layout. No backend has placeholders left. `widgets-demo` runs with GTK under Xvfb (slider dragged, ±10, alignments stepped); AppKit and UIKit are type-checked only, as no Mac was available. Found and fixed along the way: the GTK slider bound its value before its range, so it started clamped to 0.
 
 ## Phase 3: Runtime and platform hardening
 
-- [x] Run the flex demo on the iOS simulator with `cargo speck run --target ios`. It builds, launches and lays out correctly; nothing needed fixing. Interaction (taps, rotation) is not yet checked by hand.
+- [x] Run the flex demo on the iOS simulator with `cargo kale run --target ios`. It builds, launches and lays out correctly; nothing needed fixing. Interaction (taps, rotation) is not yet checked by hand.
 - [x] **Apple runtime verification.** Ran `text-demo` and `widgets-demo` on macOS 27.2 AppKit and on the iPhone 17 simulator with iOS 26.4. In-process checks covered digit rejection, uppercase replacement, marked-text commit and caret placement, selection and app edits, slider and progress synchronization, the spinner, and every Stack alignment. Fixed a UIKit path where `insertText:` could bypass the editor filter. Physical-device verification stays in Phase 5.
 - [x] **Android Back.** `register_back_handler` uses the activity's `OnBackPressedDispatcher`, which connects to the platform dispatcher on supported versions. On the emulator, a handler consumed Back and a later Back fell through to native navigation.
 - [x] **Lifecycle and state survival.** All backends expose `APP_LIFECYCLE`. `app!(state = setup_state, view = setup_view)` keeps the state scope alive while Android recreates an Activity or UIKit reconnects a scene. Verified state retention on the Android emulator and by exercising the native scene callbacks on the iOS simulator.
@@ -105,10 +105,10 @@ Native interaction checks used `navigation-demo`:
   - [x] `Pressable` for native button behavior around custom row or card content.
 - [x] **Styling, theming and mobile insets** ([styling-and-insets.md](./styling-and-insets.md)):
   - [x] Semantic and explicit `Color`, `Label` color, font weight and ellipsis, and `Image` content fit.
-  - [x] Speck UI `COLOR_SCHEME` (Light/Dark) context signal in hosted views.
+  - [x] Kale `COLOR_SCHEME` (Light/Dark) context signal in hosted views.
   - [x] Native `Button` roles.
   - [x] `SurfaceStyle` for backgrounds, corners, borders, and opacity on Flex and Stack.
-  - [x] Speck UI `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
+  - [x] Kale `WINDOW_INSETS` (`safe_area` + `ime` keyboard overlap) and opt-in edge-to-edge `Window` mode.
 - [x] **Navigation, modals and multi-screen flows** ([navigation-and-modals.md](./navigation-and-modals.md)):
   - [x] Shared `HostedView` primitive (generalizing `ListRow`'s private-registry host) for mounting and disposing subtrees.
   - [x] App-owned `NavStack<R>` route state.
@@ -121,7 +121,7 @@ Native interaction checks used `navigation-demo`:
   - [x] Headless `MockPlatform` + `TestHarness` (`test-utils` feature) so app authors can unit-test components in `cargo test`.
 - [x] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
   - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
-  - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo speck`.
+  - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo kale`.
 
 ### JMAP app follow-ups
 
@@ -177,8 +177,8 @@ before adding new structural hosts.
 - [x] **Shared `CONTENT_BOUNDS` context signal.** Exposed `ContentBounds` and
   `CONTENT_BOUNDS` from `Window`, `NavigationStack`, and `TabView` hosts across
   AppKit (`MountHost` + `NSDefaultRunLoopMode`), UIKit (`RootView` + safe-area
-  bounds), Android (`SpeckWindowLayout` + `View.post`), GTK
-  (`SpeckViewportHost` + `glib::idle_add_local_once`), WinUI (`Border` +
+  bounds), Android (`KaleWindowLayout` + `View.post`), GTK
+  (`KaleViewportHost` + `glib::idle_add_local_once`), WinUI (`Border` +
   `SizeChanged` + `DispatcherQueue::TryEnqueue`), and `MockPlatform`
   (`TestHarness::set_content_bounds`). Deleted `demos/jmap-client/src/viewport.rs`
   and its macOS `objc2` dependencies so desktop, tablet, and mobile backends
@@ -215,7 +215,7 @@ before adding new structural hosts.
 **Wave 4 — Native drawer, Android Material bottom sheet, and adaptive recipes**
 
 - [x] **Android Material `BottomSheetDialog` host and sizing contract.** Added
-  `SpeckSheetContainer` (viewport-capped natural sizing for flex-growing
+  `KaleSheetContainer` (viewport-capped natural sizing for flex-growing
   scrollable sheets + `WindowInsetsCompat.Type.ime()` avoidance), switched
   Android vertical `ScrollView` to `NestedScrollView` for nested sheet drag,
   added `MaterialBottomSheetHost` (`BottomSheetDialog` when Material is on the
@@ -226,7 +226,7 @@ before adding new structural hosts.
   Material setup in [native-project-upgrades.md](./native-project-upgrades.md#material-components-and-bottom-sheets).
 - [x] **Leading-edge drawer and adaptive sidebar/split-view recipes.** Added
   `NavigationDrawer` (`DrawerPlatform`) across all five backends and
-  `MockPlatform`: Android `SpeckDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout`
+  `MockPlatform`: Android `KaleDrawerLayout` (`androidx.drawerlayout.widget.DrawerLayout`
   with `GravityCompat.START` RTL mirroring, focus containment, TalkBack isolation,
   Back priority ahead of `NavigationStack`, and focus restoration), WinUI 3
   leading-edge `Grid` overlay drawer, GTK 4 `Overlay` translated drawer, and AppKit/UIKit leading-edge
@@ -258,17 +258,17 @@ before adding new structural hosts.
 
 ## Phase 5: Distribution
 
-- [ ] Add a `cargo-speck` compatibility diagnostic so out-of-date generated
+- [ ] Add a `cargo-kale` compatibility diagnostic so out-of-date generated
   native projects (such as missing iOS vector asset catalogs) fail loudly
   instead of launching with blank icons. Keep the JMAP bundled SQLite simulator
   build as a smoke check for the iOS helper's Cargo host SDK, and verify WinUI
   debugger symbols for packages with both a desktop binary and a native library.
   [JMAP packaging evidence](../demos/jmap-client/gaps.md)
 
-- [x] **Upgradeable ejected native projects** ([native-project-upgrades.md](./native-project-upgrades.md)): Android `io.cloudwalkerlabs.speck.android.application` standalone host convention (#37), versioned iOS `cargo-speck speck ios-build` helper (#38), and desktop `speck_main` export + CMake GTK4 consumer contract validation (#39).
-- [ ] Publish a shared `Speck UI` CMake config package (`SpeckConfig.cmake`, `SpeckConfigVersion.cmake`, `speck.h`, `speck_add_crate` / `speck_install_crate`) for native GTK and Windows CMake hosts, implementing the `cdylib` and relocatable linkage contract validated in [native-project-upgrades.md](./native-project-upgrades.md) (#39).
-- [ ] Release packaging in `cargo speck` ([production-readiness.md](./production-readiness.md)): Android AAB + release signing + `android-lib` R8/ProGuard keep rules, iOS archive/export + real-device run, macOS `.app` bundling, and bundling `resources/` into mobile packages.
+- [x] **Upgradeable ejected native projects** ([native-project-upgrades.md](./native-project-upgrades.md)): Android `io.cloudwalkerlabs.kale.android.application` standalone host convention (#37), versioned iOS `cargo-kale kale ios-build` helper (#38), and desktop `kale_main` export + CMake GTK4 consumer contract validation (#39).
+- [ ] Publish a shared `Kale` CMake config package (`KaleConfig.cmake`, `KaleConfigVersion.cmake`, `kale.h`, `kale_add_crate` / `kale_install_crate`) for native GTK and Windows CMake hosts, implementing the `cdylib` and relocatable linkage contract validated in [native-project-upgrades.md](./native-project-upgrades.md) (#39).
+- [ ] Release packaging in `cargo kale` ([production-readiness.md](./production-readiness.md)): Android AAB + release signing + `android-lib` R8/ProGuard keep rules, iOS archive/export + real-device run, macOS `.app` bundling, and bundling `resources/` into mobile packages.
 - [ ] Publish `android-lib` and the Gradle plugin to Maven Central and the Gradle Plugin Portal.
-- [ ] Publish `speck-core`, `speck-resources`, `speck-ui-core`, `speck-ui`, `speck-resources-build`, and `cargo-speck` to crates.io.
+- [ ] Publish `kale-core`, `kale-resources`, `kale-ui-core`, `kale`, `kale-resources-build`, and `cargo-kale` to crates.io.
 - [ ] A second example app that exercises lists, text input and async resources. The flex demo no longer covers async resources after #6. `list-demo` covers lists and `text-demo` text input.
 - [ ] Expand `getting-started.md` into a short guide covering signals → components → layout → native escape hatch.

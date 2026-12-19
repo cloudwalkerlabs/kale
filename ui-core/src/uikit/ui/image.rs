@@ -1,19 +1,19 @@
 use super::flex::invalidate_layout;
 use crate::Prop;
 use crate::widgets::{self, Color, ContentFit, ImageCodec, NativeView, VectorAsset};
+use kale_core::{Signal, SignalExt};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSData, NSString};
 use objc2_ui_kit::{
     NSObjectUIAccessibility, UIImage, UIImageRenderingMode, UIImageView, UIView, UIViewContentMode,
 };
-use speck_core::{Signal, SignalExt};
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 
 pub type Image = NativeView<Retained<UIView>, Retained<UIImageView>>;
 
-struct SpeckImageViewIvars {
+struct KaleImageViewIvars {
     original_image: RefCell<Option<Retained<UIImage>>>,
     tinted: Cell<bool>,
 }
@@ -21,24 +21,24 @@ struct SpeckImageViewIvars {
 define_class!(
     #[unsafe(super(UIImageView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = SpeckImageViewIvars]
-    #[name = "SpeckUIImageView"]
-    struct SpeckImageView;
+    #[ivars = KaleImageViewIvars]
+    #[name = "KaleUIImageView"]
+    struct KaleImageView;
 );
 
 fn new_image_view() -> Retained<UIImageView> {
     let mtm = MainThreadMarker::new().expect("must be on main thread");
-    let view = SpeckImageView::alloc(mtm).set_ivars(SpeckImageViewIvars {
+    let view = KaleImageView::alloc(mtm).set_ivars(KaleImageViewIvars {
         original_image: RefCell::new(None),
         tinted: Cell::new(false),
     });
-    let view: Retained<SpeckImageView> = unsafe { msg_send![super(view), init] };
+    let view: Retained<KaleImageView> = unsafe { msg_send![super(view), init] };
     view.setContentMode(UIViewContentMode::ScaleAspectFit);
     view.into_super()
 }
 
 fn sync_rendering_mode(view: &UIImageView) {
-    let Some(image_view) = view.downcast_ref::<SpeckImageView>() else {
+    let Some(image_view) = view.downcast_ref::<KaleImageView>() else {
         return;
     };
     let tinted = image_view.ivars().tinted.get();
@@ -57,7 +57,7 @@ fn sync_rendering_mode(view: &UIImageView) {
 }
 
 fn set_original_image(view: &UIImageView, image: Option<Retained<UIImage>>) {
-    if let Some(image_view) = view.downcast_ref::<SpeckImageView>() {
+    if let Some(image_view) = view.downcast_ref::<KaleImageView>() {
         *image_view.ivars().original_image.borrow_mut() = image;
         sync_rendering_mode(view);
     } else {
@@ -103,7 +103,7 @@ static PROP_FIT: Prop<Image, Retained<UIImageView>, ContentFit> = Prop::new(|vie
 
 static PROP_TINT: Prop<Image, Retained<UIImageView>, Option<Color>> = Prop::new(|view, color| {
     let tinted = color.is_some();
-    if let Some(image_view) = view.downcast_ref::<SpeckImageView>() {
+    if let Some(image_view) = view.downcast_ref::<KaleImageView>() {
         image_view.ivars().tinted.set(tinted);
     }
     let ui_color = color.map(super::label::native_color);

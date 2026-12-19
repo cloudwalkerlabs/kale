@@ -1,7 +1,7 @@
 use crate::widgets::{Color, WithModifier};
-use speck_core::{Component, Signal};
+use kale_core::{Component, Signal};
 
-pub use speck_resources::VectorAsset;
+pub use kale_resources::VectorAsset;
 
 /// How a native image is drawn inside its allocated bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

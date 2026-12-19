@@ -1,15 +1,15 @@
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
+use kale_core::{SetupContext, StoredSignal};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSTabView, NSTabViewDelegate, NSTabViewItem};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use speck_core::{SetupContext, StoredSignal};
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckTabDelegate"]
+    #[name = "KaleTabDelegate"]
     #[ivars = StoredSignal<usize>]
     struct TabDelegate;
 

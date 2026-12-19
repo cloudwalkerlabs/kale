@@ -34,7 +34,7 @@ Public low-level hooks that are plain classes/interfaces (and so could be implem
 - Its purpose is shipping UI without an app-store release: combined with **Zipline** (Kotlin/JS in embedded QuickJS, updatable at runtime) and **Treehouse** (glue/lifecycle), the downloadable guest owns logic and structure while the host owns rendering.
 - Schema (`@Widget`, `@Property`, `@Children`, layout modifiers) drives codegen for guest composables, host widget interfaces and protocol serializers. Hosts implement every widget themselves; Redwood ships plumbing plus `redwood-layout` (Row/Column/Box with identical semantics per platform) and `redwood-lazylayout`.
 
-**Why we are not using it:** Redwood's guest side (Compose runtime as reactivity and diff engine) duplicates what our Rust core already does, and its serialized protocol is exactly the indirection this project avoids. One of our core strengths is direct hooks into native frameworks: synchronous calls both ways, subclassing native extension points (e.g. `SpeckTextStorage` subclassing `NSTextStorage`; `dex_class!` overriding `onMeasure`/`onLayout` on Android), and taking part in the real layout pass. React Native has historically been unable to do this because it never owns the real native objects.
+**Why we are not using it:** Redwood's guest side (Compose runtime as reactivity and diff engine) duplicates what our Rust core already does, and its serialized protocol is exactly the indirection this project avoids. One of our core strengths is direct hooks into native frameworks: synchronous calls both ways, subclassing native extension points (e.g. `KaleTextStorage` subclassing `NSTextStorage`; `dex_class!` overriding `onMeasure`/`onLayout` on Android), and taking part in the real layout pass. React Native has historically been unable to do this because it never owns the real native objects.
 
 **Worth borrowing from Redwood:** schema-plus-codegen per platform, and in particular how `redwood-layout` defines layout semantics that behave identically on Compose, Views and UIKit.
 
@@ -77,7 +77,7 @@ declare_jni_binding! {
 
 - `RNode` subclasses: one per widget, with state fields and `Content()`.
 - Container node: `children: SnapshotStateList<RNode>`, rendered with `key(child.id) { child.Content() }`.
-- Root: `SpeckRoot(scope)` for `setContent {}`, plus a composable to embed a Rust tree inside an existing Compose app.
+- Root: `KaleRoot(scope)` for `setContent {}`, plus a composable to embed a Rust tree inside an existing Compose app.
 
 **Rust** keeps all reactivity, tree structure (insert/remove/move on the children list) and, optionally, layout: a container node can use `Layout(content, measurePolicy)` with a `MeasurePolicy` that calls into the Rust flex engine (`flex_layout.rs`), keeping one layout engine across platforms inside the real Compose layout pass.
 
@@ -90,7 +90,7 @@ Since a prop binding on the Rust side is identical for either backend, the Views
 2. **Many Compose APIs are `suspend`** (`animateScrollToItem`, `scrollTo`); JNI cannot call them.
    *Bridge:* nodes capture `rememberCoroutineScope()` and expose plain methods such as `ListNode.scrollTo(index, animated, callbackId)` that launch the call and report completion to Rust.
 3. **Composable call sites need Kotlin.**
-   *Bridge:* hand-write the first 5–10 nodes; once the pattern settles, generate them from the existing descriptors via `speck-gradle-plugin`.
+   *Bridge:* hand-write the first 5–10 nodes; once the pattern settles, generate them from the existing descriptors via `kale-gradle-plugin`.
 4. **Writing state during composition.** Lazy list cells run Rust `setup` during composition; effects run immediately and could write state already read in the same composition (a backwards write, causing extra recomposition or loops).
    *Bridge:*
    ```kotlin
@@ -109,7 +109,7 @@ Issues 1 and 4 could shape the core API, not just the Android layer, so test the
 ## Interop in both directions
 
 - **Compose island in a Views tree:** `ComposeView` is a real `View`, so it can be a native child.
-- **Rust tree in a Compose app:** wrap the root with `AndroidView` (Views backend) or the `SpeckRoot` composable (Compose backend). Important for adoption, since most new Android apps are Compose apps.
+- **Rust tree in a Compose app:** wrap the root with `AndroidView` (Views backend) or the `KaleRoot` composable (Compose backend). Important for adoption, since most new Android apps are Compose apps.
 
 Risk to keep in mind: Views are in maintenance mode, and new Material components and some platform features land in Compose first or only.
 

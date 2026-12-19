@@ -1,5 +1,5 @@
 use crate::widgets::{CommonModifiers, Modifier, SizeSpec};
-use speck_core::Signal;
+use kale_core::Signal;
 use std::rc::Rc;
 use taffy::{
     AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, CoreStyle, Dimension,

@@ -3,11 +3,11 @@ use crate::Prop;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::secure_input::SecureModel;
 use crate::widgets::{self, NativeView, TextEditor};
+use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, sel};
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIControlEvents, UITextField, UITextInputTraits, UIView};
-use speck_core::Signal;
 use std::rc::Rc;
 
 pub type SecureInput = NativeView<Retained<UIView>, Retained<UITextField>>;

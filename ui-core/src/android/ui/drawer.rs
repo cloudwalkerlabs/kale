@@ -3,9 +3,9 @@ use crate::android::{JavaObject, java};
 use crate::widgets::{DrawerPlatform, NativeView, NavigationDrawer, mount_drawer_panes};
 use jni::Env;
 use jni::objects::JValue;
-use speck_core::{SetupContext, Signal};
+use kale_core::{SetupContext, Signal};
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckDrawerLayout";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleDrawerLayout";
 
 pub(crate) fn register_class(env: &mut Env) {
     crate::android::app::register(env, CLASS, &[]);
@@ -46,7 +46,7 @@ impl DrawerPlatform for super::platform::Android {
                 let layout = java::call_static_object(
                     CLASS,
                     "create",
-                    "(Landroid/app/Activity;Landroid/view/View;Landroid/view/View;FLio/cloudwalkerlabs/speck/NativeCallback;Lio/cloudwalkerlabs/speck/NativeCallback;)Lio/cloudwalkerlabs/speck/SpeckDrawerLayout;",
+                    "(Landroid/app/Activity;Landroid/view/View;Landroid/view/View;FLio/cloudwalkerlabs/kale/NativeCallback;Lio/cloudwalkerlabs/kale/NativeCallback;)Lio/cloudwalkerlabs/kale/KaleDrawerLayout;",
                     &[
                         JValue::Object(activity.as_obj()),
                         JValue::Object(content_view.as_obj()),
@@ -56,7 +56,7 @@ impl DrawerPlatform for super::platform::Android {
                         JValue::Object(on_closed.as_obj()),
                     ],
                 )
-                .expect("SpeckDrawerLayout.create returned null");
+                .expect("KaleDrawerLayout.create returned null");
 
                 // Register with modal Back priority so an open drawer on the
                 // visible screen closes before any NavigationStack pops,

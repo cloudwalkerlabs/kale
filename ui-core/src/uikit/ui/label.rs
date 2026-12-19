@@ -7,13 +7,13 @@ use crate::widgets::{
     HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, Modifier, NativeView, RichLabel,
     RichText, TextAlignment, WithModifier,
 };
+use kale_core::{Component, SetupContext, Signal};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_foundation::{NSRange, NSString};
 use objc2_ui_kit::{
     NSLineBreakMode, NSTextAlignment, UIColor, UIEdgeInsets, UIFont, UILabel, UITextView, UIView,
 };
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::Cell;
 use std::rc::Rc;
 

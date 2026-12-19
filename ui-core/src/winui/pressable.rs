@@ -1,9 +1,9 @@
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable};
+use kale_core::{Component, SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Xaml::{
     Automation::AutomationProperties, Controls::Button, Markup::XamlReader, ResourceDictionary,
 };
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use windows::Foundation::PropertyValue;
 use windows_core::{IInspectable, Interface};

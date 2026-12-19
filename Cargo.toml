@@ -3,8 +3,8 @@ resolver = "2"
 members = [
     "core",
     "ui-core",
-    "speck-ui",
-    "cargo-speck",
+    "kale",
+    "cargo-kale",
     "resources",
     "resources-build",
     "examples/flex-demo",
@@ -20,7 +20,7 @@ exclude = ["demos"]
 version = "0.1.0"
 
 [workspace.dependencies]
-speck_core = { path = "core", version = "0.1.0", package = "speck-core" }
-speck-resources = { path = "resources", version = "0.1.0" }
-speck-resources-build = { path = "resources-build", version = "0.1.0" }
-speck-ui-core = { path = "ui-core", version = "0.1.0" }
+kale_core = { path = "core", version = "0.1.0", package = "kale-core" }
+kale-resources = { path = "resources", version = "0.1.0" }
+kale-resources-build = { path = "resources-build", version = "0.1.0" }
+kale-ui-core = { path = "ui-core", version = "0.1.0" }

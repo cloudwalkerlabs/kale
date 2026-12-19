@@ -1,6 +1,6 @@
 # NavigationStack & TabView
 
-Speck UI provides two built-in navigation containers backed by native platform patterns:
+Kale provides two built-in navigation containers backed by native platform patterns:
 
 - **`NavigationStack`** — Push/pop screen stack driven by a reactive `NavStack<R>`.
 - **`TabView`** — Multi-tab container driven by a `StoredSignal<usize>`.
@@ -34,7 +34,7 @@ Your route stack is a plain Rust `enum` inside `NavStack<R>`. Platform back navi
 
 ```rust
 use std::rc::Rc;
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Route {
@@ -100,8 +100,8 @@ fn app_navigation(ctx: &mut SetupContext) {
 - `nav.push(route)` — Push a new screen onto the stack.
 - `nav.pop() -> Option<Rc<R>>` — Pop the top screen (never pops the root route; returns `None` if already at root).
 - `nav.replace_top(route)` — Replace the current top screen without adding to history.
-- `nav.routes() -> ReadStoredSignal<Rc<[Rc<R>]>>` — Speck UI snapshot of the full stack.
-- `nav.top() -> impl Signal<Value = Rc<R>>` — Speck UI current top route.
+- `nav.routes() -> ReadStoredSignal<Rc<[Rc<R>]>>` — Kale snapshot of the full stack.
+- `nav.top() -> impl Signal<Value = Rc<R>>` — Kale current top route.
 - `nav.can_pop() -> impl Signal<Value = bool>` — `true` when stack depth > 1.
 
 ### Native Navigation Bar & Toolbar Actions
@@ -187,7 +187,7 @@ ctx.child(
 );
 ```
 
-- **Back & dismissal priority:** On Android (`DrawerLayout` via `SpeckDrawerLayout`), an open `NavigationDrawer` registers its scoped back handler above any nested `NavigationStack`, so pressing Back closes the drawer before popping a pushed detail route. Scrim taps, swipe gestures (Android edge-swipe / UIKit swipe-to-close), and Escape (AppKit, GTK 4, WinUI 3) write `false` back to `open` once.
+- **Back & dismissal priority:** On Android (`DrawerLayout` via `KaleDrawerLayout`), an open `NavigationDrawer` registers its scoped back handler above any nested `NavigationStack`, so pressing Back closes the drawer before popping a pushed detail route. Scrim taps, swipe gestures (Android edge-swipe / UIKit swipe-to-close), and Escape (AppKit, GTK 4, WinUI 3) write `false` back to `open` once.
 - **RTL & accessibility:** All five backends mirror the drawer to the trailing edge under `LayoutDirection::Rtl`, isolate background content from pointer/focus/assistive-technology traversal while open, and restore focus to the trigger when dismissed.
 - **State preservation:** Both `drawer` and `content` subtrees stay mounted for the lifetime of the `NavigationDrawer` so edge-swipe gestures and drawer scroll position work seamlessly.
 
@@ -229,11 +229,11 @@ fn adaptive_mail_shell(ctx: &mut SetupContext, app: App) {
 When an app wants platform-specific split chrome (collapsible desktop sidebars, user-resizable dividers, or OS navigation panes) while still driving all panes from the same shared reactive signals:
 
 - **Apple (UIKit `UISplitViewController` / AppKit `NSSplitViewController`):**
-  Create the native split view controller in your scene/window host and mount each column's Speck UI subtree with `HostedView` (or `speck_ui_core::uikit::mount_view` / `speck_ui_core::appkit::mount_view`), passing the same `App` context signal (`provide_context` at root). Selection in the sidebar column updates the shared `folder` signal, and the detail column's `Show` / `NavigationStack` reacts immediately without rebuilding the sidebar.
+  Create the native split view controller in your scene/window host and mount each column's Kale subtree with `HostedView` (or `kale_ui_core::uikit::mount_view` / `kale_ui_core::appkit::mount_view`), passing the same `App` context signal (`provide_context` at root). Selection in the sidebar column updates the shared `folder` signal, and the detail column's `Show` / `NavigationStack` reacts immediately without rebuilding the sidebar.
 - **GTK 4 (`gtk4::Paned` or `AdwOverlaySplitView`):**
-  In a native GTK host (see [Native Views](../06-native/native-views.md)), place a `gtk4::Paned` (for a user-resizable desktop divider) or libadwaita's `AdwOverlaySplitView` (for automatic collapsed-to-overlay sidebar transitions) as the root widget, and attach Speck UI's sidebar and detail `gtk4::Widget`s to `start_child` / `end_child` (or `sidebar` / `content`) driven by the same `folder` and `selected` signals.
+  In a native GTK host (see [Native Views](../06-native/native-views.md)), place a `gtk4::Paned` (for a user-resizable desktop divider) or libadwaita's `AdwOverlaySplitView` (for automatic collapsed-to-overlay sidebar transitions) as the root widget, and attach Kale's sidebar and detail `gtk4::Widget`s to `start_child` / `end_child` (or `sidebar` / `content`) driven by the same `folder` and `selected` signals.
 - **WinUI 3 (`NavigationView`):**
-  For a Fluent 2 collapsible left pane with built-in compact/expanded adaptive display modes (`NavigationViewPaneDisplayMode::Auto`), host a `NavigationView` (via `speck_ui::platform::winui`) whose `MenuItems` bind to your shared folder signal and whose `Content` hosts the Speck UI message list + reader subtree. For an overlay-only leading drawer, `NavigationDrawer` provides a leading-edge `Grid` overlay with scrim and Escape dismissal.
+  For a Fluent 2 collapsible left pane with built-in compact/expanded adaptive display modes (`NavigationViewPaneDisplayMode::Auto`), host a `NavigationView` (via `kale::platform::winui`) whose `MenuItems` bind to your shared folder signal and whose `Content` hosts the Kale message list + reader subtree. For an overlay-only leading drawer, `NavigationDrawer` provides a leading-edge `Grid` overlay with scrim and Escape dismissal.
 - **Android (`DrawerLayout` + persistent pane):**
   On phones (`CONTENT_BOUNDS.width < 960`), `NavigationDrawer` mounts a native `androidx.drawerlayout.widget.DrawerLayout` with edge-swipe, scrim, TalkBack isolation, and Back priority. On tablets and foldables (`width >= 960`), the `Show` branch swaps to a persistent leading navigation rail/pane beside the list and reader using the same shared signals.
 

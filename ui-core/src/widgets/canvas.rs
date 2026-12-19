@@ -4,7 +4,7 @@
 //! canvas's top-left corner, `+x` right, and `+y` down across every backend.
 
 use crate::widgets::{Color, WithModifier};
-use speck_core::Component;
+use kale_core::Component;
 use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 

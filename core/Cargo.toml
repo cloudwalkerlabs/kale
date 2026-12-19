@@ -1,10 +1,10 @@
 [package]
-name = "speck-core"
+name = "kale-core"
 version.workspace = true
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/cloudwalkerlabs/reactive"
-description = "Fine-grained reactive runtime for Speck UI."
+description = "Fine-grained reactive runtime for Kale."
 
 [dependencies]
 futures = "0.3.32"

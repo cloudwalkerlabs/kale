@@ -1,45 +1,45 @@
 # Quick Start
 
-This guide gets you from zero to a running cross-platform Speck UI app in a few minutes.
+This guide gets you from zero to a running cross-platform Kale app in a few minutes.
 
-## 1. Install `cargo speck`
+## 1. Install `cargo kale`
 
-`cargo speck` is the CLI that scaffolds apps, generates platform projects (Gradle for Android, XcodeGen for iOS, `.app` bundles for macOS), and runs them on desktop, simulators, or devices.
+`cargo kale` is the CLI that scaffolds apps, generates platform projects (Gradle for Android, XcodeGen for iOS, `.app` bundles for macOS), and runs them on desktop, simulators, or devices.
 
 From a checkout of this repository:
 
 ```bash
-cargo install --path cargo-speck
-cargo speck doctor
+cargo install --path cargo-kale
+cargo kale doctor
 ```
 
-`cargo speck doctor` checks your installed toolchains (Rust targets, `cargo-ndk`, Android SDK/NDK, `xcodegen`, GTK 4 on Linux) and tells you how to install anything missing for the platforms you want to target.
+`cargo kale doctor` checks your installed toolchains (Rust targets, `cargo-ndk`, Android SDK/NDK, `xcodegen`, GTK 4 on Linux) and tells you how to install anything missing for the platforms you want to target.
 
-> **Note:** Until the crates and Android artifacts are published to crates.io / Maven Central, `cargo speck new` points new apps at your local framework checkout automatically.
+> **Note:** Until the crates and Android artifacts are published to crates.io / Maven Central, `cargo kale new` points new apps at your local framework checkout automatically.
 
 ## 2. Create a New App
 
 ```bash
-cargo speck new hello-speck
-cd hello-speck
+cargo kale new hello-kale
+cd hello-kale
 ```
 
 A new project has a minimal layout:
 
 ```text
-hello-speck/
-  Cargo.toml     # crate-type = ["rlib", "cdylib", "staticlib"] + [package.metadata.speck]
+hello-kale/
+  Cargo.toml     # crate-type = ["rlib", "cdylib", "staticlib"] + [package.metadata.kale]
   src/lib.rs     # your app code (shared by every platform)
-  src/main.rs    # tiny desktop entry point: fn main() { hello_speck::run() }
+  src/main.rs    # tiny desktop entry point: fn main() { hello_kale::run() }
   gen/           # generated Android/iOS host projects (gitignored)
 ```
 
 ## 3. Run It
 
 ```bash
-cargo speck run                    # current desktop: AppKit on macOS, GTK on Linux, WinUI on Windows
-cargo speck run --target android   # connected Android device or emulator
-cargo speck run --target ios       # iOS Simulator (macOS only)
+cargo kale run                    # current desktop: AppKit on macOS, GTK on Linux, WinUI on Windows
+cargo kale run --target android   # connected Android device or emulator
+cargo kale run --target ios       # iOS Simulator (macOS only)
 ```
 
 Pass `--device <serial-or-name>` if you have multiple devices or simulators attached.
@@ -49,9 +49,9 @@ Pass `--device <serial-or-name>` if you have multiple devices or simulators atta
 Open `src/lib.rs` and replace it with a small counter that demonstrates signals, derived closures, layout, and conditional rendering:
 
 ```rust
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     let count = ctx.create_signal(0_i32);
@@ -118,8 +118,8 @@ fn app(ctx: &mut SetupContext) {
 
 ### Walking Through the Code
 
-1. **`use speck_ui::prelude::*;`** imports the core reactive types (`SetupContext`, `StoredSignal`, `Signal`, `Show`, …), the current target's concrete widgets (`Window`, `Flex`, `Label`, `Button`, …), and the widget traits so builder methods resolve automatically.
-2. **`speck_ui::app!(app);`** generates the platform entry points: `pub fn run()` for desktop, `JNI_OnLoad` for Android, and `speck_main` for iOS/native hosts.
+1. **`use kale::prelude::*;`** imports the core reactive types (`SetupContext`, `StoredSignal`, `Signal`, `Show`, …), the current target's concrete widgets (`Window`, `Flex`, `Label`, `Button`, …), and the widget traits so builder methods resolve automatically.
+2. **`kale::app!(app);`** generates the platform entry points: `pub fn run()` for desktop, `JNI_OnLoad` for Android, and `kale_main` for iOS/native hosts.
 3. **`let count = ctx.create_signal(0_i32);`** allocates a reactive signal owned by the runtime. Cloning `count` is cheap (an `Rc` clone).
 4. **`Label::new(move || format!(...))`** passes a closure that implements `Signal<Value = String>`. Whenever `count` updates, only this label's text updates.
 5. **`count_reset.update_if_changes(0)`** skips notifying subscribers if `count` is already `0`.
@@ -127,20 +127,20 @@ fn app(ctx: &mut SetupContext) {
 
 ## 5. App Metadata in `Cargo.toml`
 
-Platform metadata lives under `[package.metadata.speck]` in `Cargo.toml`:
+Platform metadata lives under `[package.metadata.kale]` in `Cargo.toml`:
 
 ```toml
-[package.metadata.speck]
-name = "Hello Speck UI"
-identifier = "com.example.hello_speck"
+[package.metadata.kale]
+name = "Hello Kale"
+identifier = "com.example.hello_kale"
 icon = "assets/icon.png"
 
-[package.metadata.speck.android]
+[package.metadata.kale.android]
 min_sdk = 26
 target_sdk = 36
 permissions = ["android.permission.INTERNET"]
 
-[package.metadata.speck.ios]
+[package.metadata.kale.ios]
 deployment_target = "16.0"
 ```
 

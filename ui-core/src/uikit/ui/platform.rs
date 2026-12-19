@@ -16,9 +16,9 @@ use super::text_view::TextInput;
 use super::toggle::Toggle;
 use super::window::Window;
 use crate::widgets::{NativeViewRegistry, Platform};
+use kale_core::{ContextKey, SetupContext};
 use objc2::rc::Retained;
 use objc2_ui_kit::UIView;
-use speck_core::{ContextKey, SetupContext};
 use std::rc::Rc;
 
 pub struct UIKit;

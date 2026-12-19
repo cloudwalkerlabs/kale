@@ -1,6 +1,7 @@
 use super::controller_host::ControllerHost;
 use crate::apple::action_target::ActionTarget;
 use crate::widgets::{NativeView, NavBarAction, NavigationPlatform, NavigationStack, bind_routes};
+use kale_core::{SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -9,7 +10,6 @@ use objc2_ui_kit::{
     NSObjectUIAccessibility, UIBarButtonItem, UIBarButtonItemStyle, UIImage, UIImageRenderingMode,
     UINavigationController, UINavigationControllerDelegate, UIRectEdge, UIViewController,
 };
-use speck_core::{SetupContext, Signal};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -18,7 +18,7 @@ type DidShow = Box<dyn Fn(usize)>;
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckNavigationDelegate"]
+    #[name = "KaleNavigationDelegate"]
     #[ivars = DidShow]
     struct NavigationDelegate;
 

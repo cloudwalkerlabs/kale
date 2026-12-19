@@ -1,10 +1,10 @@
 use super::label::color_brush;
 use crate::widgets::{COLOR_SCHEME, surface::SurfaceSignal};
+use kale_core::{SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Xaml::{
     Controls::{Border, Panel},
     CornerRadius, Thickness,
 };
-use speck_core::{SetupContext, Signal};
 
 pub(super) fn bind(ctx: &SetupContext, panel: Panel, border: Border, style: SurfaceSignal) {
     let scheme = ctx.use_context(&COLOR_SCHEME);

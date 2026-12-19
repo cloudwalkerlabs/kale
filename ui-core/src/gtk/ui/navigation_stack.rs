@@ -5,7 +5,7 @@ use crate::widgets::{
 };
 use gtk4::accessible::AccessibleExtManual;
 use gtk4::prelude::*;
-use speck_core::{SetupContext, Signal};
+use kale_core::{SetupContext, Signal};
 
 fn make_bar_button(route_ctx: &SetupContext, action: NavBarAction) -> gtk4::Button {
     let button = gtk4::Button::new();

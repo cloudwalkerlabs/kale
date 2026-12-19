@@ -14,7 +14,7 @@
 //!
 //! See `docs/text-editing-research.md` for why the contract has this shape.
 
-use speck_core::{ReactiveScope, SetupContext, Signal, StoredSignal};
+use kale_core::{ReactiveScope, SetupContext, Signal, StoredSignal};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;

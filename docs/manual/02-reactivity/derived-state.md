@@ -1,6 +1,6 @@
 # Derived State & Memos
 
-Derived state is any value computed from one or more signals. Speck UI gives you two tools for this:
+Derived state is any value computed from one or more signals. Kale gives you two tools for this:
 
 1. **Derived closures** (`move || ...`) — lazy, uncached computations.
 2. **Memos** (`ctx.create_memo(...)`) — cached computations backed by a `ReadStoredSignal<T>`.
@@ -91,7 +91,7 @@ let remaining_count = ctx.create_memo({
 ctx.child(Label::new(move || format!("{} remaining", remaining_count.read())));
 ```
 
-When `tasks` updates, Speck UI executes effects in tree order during the next tick, updating `visible_tasks`, then `remaining_count`, then the `Label`.
+When `tasks` updates, Kale executes effects in tree order during the next tick, updating `visible_tasks`, then `remaining_count`, then the `Label`.
 
 ---
 

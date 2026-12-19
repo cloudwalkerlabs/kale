@@ -1,5 +1,6 @@
 use crate::widgets::ContentBounds;
 use crate::widgets::box_with_bounds::publication::PendingBounds;
+use kale_core::{SetupContext, StoredSignal};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -8,12 +9,11 @@ use objc2_foundation::NSDefaultRunLoopMode;
 #[cfg(target_os = "ios")]
 use objc2_foundation::NSRunLoopCommonModes;
 use objc2_foundation::{NSArray, NSObject, NSRunLoop};
-use speck_core::{SetupContext, StoredSignal};
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckBoxBoundsPublisher"]
+    #[name = "KaleBoxBoundsPublisher"]
     #[ivars = PendingBounds]
     pub(crate) struct BoundsPublisher;
 

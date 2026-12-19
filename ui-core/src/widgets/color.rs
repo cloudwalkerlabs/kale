@@ -33,7 +33,7 @@ pub enum ColorScheme {
 }
 
 /// Effective light or dark appearance of the enclosing native host.
-pub static COLOR_SCHEME: speck_core::ContextKey<ColorScheme> = speck_core::ContextKey::new();
+pub static COLOR_SCHEME: kale_core::ContextKey<ColorScheme> = kale_core::ContextKey::new();
 
 /// Black has at least as much contrast as white above this sRGB luminance.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]

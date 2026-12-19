@@ -1,4 +1,5 @@
 use crate::widgets::{COLOR_SCHEME, ColorScheme};
+use kale_core::{ContextKey, SetupContext, Signal, StoredSignal};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -7,7 +8,6 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
 };
-use speck_core::{ContextKey, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 
 pub(super) static APPEARANCE: ContextKey<Retained<NSAppearance>> = ContextKey::new();
@@ -44,7 +44,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Box<dyn Fn()>]
-    #[name = "SpeckAppearanceObserver"]
+    #[name = "KaleAppearanceObserver"]
     struct AppearanceObserver;
 
     unsafe impl NSObjectProtocol for AppearanceObserver {}

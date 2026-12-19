@@ -3,13 +3,13 @@ use crate::widgets::{
     mount_drawer_panes,
 };
 use gtk4::{gdk, glib, prelude::*};
-use speck_core::{SetupContext, Signal};
+use kale_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const MIN_SCRIM_WIDTH: i32 = 56;
 const SLIDE_DURATION_US: i64 = 180_000;
-const SCRIM_CSS: &str = ".speck-drawer-scrim { background-color: rgba(0, 0, 0, 0.36); }";
+const SCRIM_CSS: &str = ".kale-drawer-scrim { background-color: rgba(0, 0, 0, 0.36); }";
 
 /// Computes `(x, y, width, height)` for the drawer pane inside a host of size
 /// `(host_w, host_h)` at animation `progress` in `0.0..=1.0`.
@@ -123,7 +123,7 @@ impl DrawerPlatform for super::platform::Gtk {
                 overlay.set_child(Some(&content_view));
 
                 let scrim = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-                scrim.add_css_class("speck-drawer-scrim");
+                scrim.add_css_class("kale-drawer-scrim");
                 scrim.set_hexpand(true);
                 scrim.set_vexpand(true);
                 scrim.set_visible(false);

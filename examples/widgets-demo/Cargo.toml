@@ -9,19 +9,19 @@ publish = false
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-gtk = ["speck-ui/gtk"]
+gtk = ["kale/gtk"]
 
 [dependencies]
-speck-ui = { path = "../../speck-ui" }
-speck-resources = { path = "../../resources", features = ["reactive"] }
+kale = { path = "../../kale" }
+kale-resources = { path = "../../resources", features = ["reactive"] }
 tracing-subscriber = "0.3.23"
 
 [build-dependencies]
-speck-resources-build = { path = "../../resources-build" }
+kale-resources-build = { path = "../../resources-build" }
 
-[package.metadata.speck]
+[package.metadata.kale]
 name = "Widgets Demo"
 identifier = "io.cloudwalkerlabs.reactive.widgetsdemo"
 
-[package.metadata.speck.android]
+[package.metadata.kale.android]
 min_sdk = 26

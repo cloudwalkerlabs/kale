@@ -4,7 +4,7 @@
 //!
 //! ```rust,no_run
 //! fn main() {
-//!     speck_resources_build::generate("res", "strings").unwrap();
+//!     kale_resources_build::generate("res", "strings").unwrap();
 //! }
 //! ```
 //!
@@ -16,7 +16,7 @@
 //!
 //! This produces:
 //! - A `pub mod assets { … }` tree of typed `AssetDescriptor` constants.
-//! - A `pub mod strings { … }` of message structs implementing `speck_resources::Message`.
+//! - A `pub mod strings { … }` of message structs implementing `kale_resources::Message`.
 
 mod assets;
 mod i18n;

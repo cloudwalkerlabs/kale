@@ -1,9 +1,9 @@
 //! Minimal starter app demonstrating signals, derived closures, memos, `Show`,
 //! and basic flexbox layout.
 
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
-speck_ui::app!(app);
+kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
     let count = ctx.create_signal(0_i32);

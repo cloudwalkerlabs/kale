@@ -1,5 +1,5 @@
 use super::Platform;
-use speck_core::{Component, SetupContext, Signal, StoredSignal};
+use kale_core::{Component, SetupContext, Signal, StoredSignal};
 use std::marker::PhantomData;
 use std::rc::Rc;
 

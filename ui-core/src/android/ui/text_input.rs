@@ -1,4 +1,4 @@
-//! `TextInput` on Android: a `io.cloudwalkerlabs.speck.SpeckEditText` that projects a
+//! `TextInput` on Android: a `io.cloudwalkerlabs.kale.KaleEditText` that projects a
 //! [`TextEditor`].
 //!
 //! The view's `Editable` keeps the text on the Java side, so the text system
@@ -26,13 +26,13 @@ use crate::widgets::{
 use jni::objects::{JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned};
-use speck_core::{Component, SetupContext, Signal};
+use kale_core::{Component, SetupContext, Signal};
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::ops::Range;
 use std::rc::Rc;
 
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckEditText";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleEditText";
 
 pub struct TextInput {
     editor: TextEditor,

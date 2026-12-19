@@ -1,5 +1,5 @@
 use super::{Modifier, NavStack, Platform, VectorAsset, WithModifier};
-use speck_core::{BoxedComponent, Component, IntoSignal, SetupContext, Signal};
+use kale_core::{BoxedComponent, Component, IntoSignal, SetupContext, Signal};
 use std::marker::PhantomData;
 use std::rc::Rc;
 

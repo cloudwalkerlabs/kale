@@ -9,7 +9,7 @@ use crate::svg::{lint_android_vector_subset, parse_svg_dimensions};
 /// A validated SVG vector asset discovered under `res/`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscoveredVector {
-    /// Canonical native resource name (e.g. `"speck_icons_settings"`).
+    /// Canonical native resource name (e.g. `"kale_icons_settings"`).
     pub canonical_name: String,
     /// Path relative to the qualifier directory, using `/` separators
     /// (e.g. `"icons/settings.svg"`).
@@ -34,7 +34,7 @@ pub struct GeneratedAssets {
 
 /// One variant of a non-vector asset (a particular qualifier directory + file path).
 struct Variant {
-    /// Rust expression for `::speck_resources::QualifierSet { … }`.
+    /// Rust expression for `::kale_resources::QualifierSet { … }`.
     qualifier_expr: String,
     /// Path for `include_bytes!`, relative to `CARGO_MANIFEST_DIR`.
     /// e.g. `"res/xhdpi/icons/close.png"`
@@ -75,7 +75,7 @@ fn is_svg_path(path: &Path) -> bool {
 /// Enforces:
 /// - SVGs may only live in `default/` or `night/` (rejects density/locale qualifiers).
 /// - Every `night/` SVG must have a matching `default/` SVG.
-/// - No two relative paths may normalize to the same canonical `speck_*` name.
+/// - No two relative paths may normalize to the same canonical `kale_*` name.
 /// - Every SVG must have valid positive `viewBox` or `width`/`height` dimensions.
 pub fn discover_vectors(res_path: &Path) -> io::Result<Vec<DiscoveredVector>> {
     let (vectors, _) = discover_vectors_with_warnings(res_path)?;
@@ -440,7 +440,7 @@ fn emit_vector_const(name: &str, v: &VectorEntry, out: &mut String, depth: usize
 
     writeln!(
         out,
-        "{indent}pub const {name}: ::speck_resources::VectorAsset = ::speck_resources::VectorAsset {{"
+        "{indent}pub const {name}: ::kale_resources::VectorAsset = ::kale_resources::VectorAsset {{"
     )
     .unwrap();
     writeln!(out, "{i2}name: {:?},", v.canonical_name).unwrap();
@@ -544,14 +544,14 @@ fn emit_asset_const(name: &str, variants: &[Variant], out: &mut String, depth: u
 
     writeln!(
         out,
-        "{indent}pub static {name}: &::speck_resources::AssetDescriptor<::speck_resources::BinaryData> = \
-         &::speck_resources::AssetDescriptor {{"
+        "{indent}pub static {name}: &::kale_resources::AssetDescriptor<::kale_resources::BinaryData> = \
+         &::kale_resources::AssetDescriptor {{"
     )
     .unwrap();
 
     writeln!(
         out,
-        "{i2}default_variant: ::speck_resources::AssetVariant {{"
+        "{i2}default_variant: ::kale_resources::AssetVariant {{"
     )
     .unwrap();
     writeln!(out, "{i3}qualifiers: {},", default.qualifier_expr).unwrap();
@@ -565,7 +565,7 @@ fn emit_asset_const(name: &str, variants: &[Variant], out: &mut String, depth: u
 
     writeln!(out, "{i2}other_variants: ::std::borrow::Cow::Borrowed(&[").unwrap();
     for v in rest {
-        writeln!(out, "{i3}::speck_resources::AssetVariant {{").unwrap();
+        writeln!(out, "{i3}::kale_resources::AssetVariant {{").unwrap();
         writeln!(out, "{i3}    qualifiers: {},", v.qualifier_expr).unwrap();
         writeln!(
             out,
@@ -579,17 +579,17 @@ fn emit_asset_const(name: &str, variants: &[Variant], out: &mut String, depth: u
     writeln!(out, "{indent}}};").unwrap();
 }
 
-/// Build a `::speck_resources::BinaryData` expression for a given asset.
+/// Build a `::kale_resources::BinaryData` expression for a given asset.
 fn binary_data_expr(include_path: &str, dimensions: Option<(u32, u32)>) -> String {
     let bytes =
         format!("include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{include_path}\"))");
     match dimensions {
         Some((w, h)) => {
             format!(
-                "::speck_resources::BinaryData::Image {{ data: {bytes}, width: {w}, height: {h} }}"
+                "::kale_resources::BinaryData::Image {{ data: {bytes}, width: {w}, height: {h} }}"
             )
         }
-        None => format!("::speck_resources::BinaryData::Unknown({bytes})"),
+        None => format!("::kale_resources::BinaryData::Unknown({bytes})"),
     }
 }
 
@@ -605,7 +605,7 @@ fn read_image_dimensions(path: &Path) -> Option<(u32, u32)> {
 fn parse_qualifier_expr(dir_name: &str) -> Option<String> {
     if dir_name == "default" {
         return Some(
-            "::speck_resources::QualifierSet { locale: None, density: None, color_scheme: None }"
+            "::kale_resources::QualifierSet { locale: None, density: None, color_scheme: None }"
                 .into(),
         );
     }
@@ -618,31 +618,31 @@ fn parse_qualifier_expr(dir_name: &str) -> Option<String> {
     for token in dir_name.split('-') {
         match token {
             "ldpi" => {
-                density = "Some(::speck_resources::Density::Ldpi)".into();
+                density = "Some(::kale_resources::Density::Ldpi)".into();
                 matched = true;
             }
             "mdpi" => {
-                density = "Some(::speck_resources::Density::Mdpi)".into();
+                density = "Some(::kale_resources::Density::Mdpi)".into();
                 matched = true;
             }
             "hdpi" => {
-                density = "Some(::speck_resources::Density::Hdpi)".into();
+                density = "Some(::kale_resources::Density::Hdpi)".into();
                 matched = true;
             }
             "xhdpi" => {
-                density = "Some(::speck_resources::Density::Xhdpi)".into();
+                density = "Some(::kale_resources::Density::Xhdpi)".into();
                 matched = true;
             }
             "xxhdpi" => {
-                density = "Some(::speck_resources::Density::Xxhdpi)".into();
+                density = "Some(::kale_resources::Density::Xxhdpi)".into();
                 matched = true;
             }
             "xxxhdpi" => {
-                density = "Some(::speck_resources::Density::Xxxhdpi)".into();
+                density = "Some(::kale_resources::Density::Xxxhdpi)".into();
                 matched = true;
             }
             "night" => {
-                color_scheme = "Some(::speck_resources::ColorScheme::Dark)".into();
+                color_scheme = "Some(::kale_resources::ColorScheme::Dark)".into();
                 matched = true;
             }
             t => {
@@ -671,7 +671,7 @@ fn parse_qualifier_expr(dir_name: &str) -> Option<String> {
     };
 
     Some(format!(
-        "::speck_resources::QualifierSet {{ locale: {locale}, density: {density}, color_scheme: {color_scheme} }}"
+        "::kale_resources::QualifierSet {{ locale: {locale}, density: {density}, color_scheme: {color_scheme} }}"
     ))
 }
 
@@ -684,7 +684,7 @@ mod tests {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "speck_resources_build_{name}_{}_{id}",
+            "kale_resources_build_{name}_{}_{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -711,19 +711,16 @@ mod tests {
         let generated = gen_assets(&res, "res").unwrap();
         assert!(generated.warnings.is_empty());
         assert_eq!(generated.vectors.len(), 1);
-        assert_eq!(
-            generated.vectors[0].canonical_name,
-            "speck_icons_arrow_left"
-        );
+        assert_eq!(generated.vectors[0].canonical_name, "kale_icons_arrow_left");
         assert_eq!(generated.vectors[0].width, 24.0);
         assert_eq!(generated.vectors[0].height, 24.0);
         assert!(generated.vectors[0].dark_path.is_some());
         assert!(
             generated
                 .code
-                .contains("pub const ARROW_LEFT: ::speck_resources::VectorAsset")
+                .contains("pub const ARROW_LEFT: ::kale_resources::VectorAsset")
         );
-        assert!(generated.code.contains("\"speck_icons_arrow_left\""));
+        assert!(generated.code.contains("\"kale_icons_arrow_left\""));
         assert!(generated.code.contains("res/default/icons/arrow-left.svg"));
         assert!(generated.code.contains("res/night/icons/arrow-left.svg"));
 
@@ -780,7 +777,7 @@ mod tests {
 
         let err = gen_assets(&res, "res").err().unwrap();
         assert!(err.to_string().contains("collision"));
-        assert!(err.to_string().contains("speck_icons_star_filled"));
+        assert!(err.to_string().contains("kale_icons_star_filled"));
 
         let _ = fs::remove_dir_all(&res);
     }

@@ -12,7 +12,7 @@ use jni::objects::{JObject, JString, JValue};
 use jni::strings::JNIString;
 use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jint, jlong};
 use jni::{Env, EnvUnowned, JavaVM, NativeMethod};
-use speck_core::{ComponentId, ReactiveScope, SetupContext, StoredSignal};
+use kale_core::{ComponentId, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io::{PipeReader, PipeWriter, Read, Write};
@@ -142,7 +142,7 @@ pub fn mount_view(
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
         let locale = java::call_static_object(
-            "io/cloudwalkerlabs/speck/SpeckDialogs",
+            "io/cloudwalkerlabs/kale/KaleDialogs",
             "currentLocale",
             "()Ljava/lang/String;",
             &[],
@@ -158,7 +158,7 @@ pub fn mount_view(
         let rtl = java::with_env(|env| {
             let res = java::static_method(
                 env,
-                "io/cloudwalkerlabs/speck/SpeckDialogs",
+                "io/cloudwalkerlabs/kale/KaleDialogs",
                 "isRtl",
                 "(Landroid/app/Activity;)Z",
                 &[JValue::Object(activity.as_obj())],
@@ -196,7 +196,7 @@ struct ActivityBack {
     scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
 }
 
-static ACTIVITY_BACK: speck_core::ContextKey<Rc<ActivityBack>> = speck_core::ContextKey::new();
+static ACTIVITY_BACK: kale_core::ContextKey<Rc<ActivityBack>> = kale_core::ContextKey::new();
 
 thread_local! {
     static APP: OnceCell<Rc<AppState>> = const { OnceCell::new() };
@@ -206,8 +206,7 @@ thread_local! {
 pub(crate) fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
     if let Some(back) = ACTIVE_BACK.with(|active| active.borrow().upgrade()) {
         back.handler.replace(Some(Box::new(handler)));
-        back.activity
-            .call_void("enableSpeckBackHandler", "()V", &[]);
+        back.activity.call_void("enableKaleBackHandler", "()V", &[]);
     }
 }
 
@@ -218,8 +217,7 @@ pub(crate) fn register_scoped_back_handler(
     if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
         let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
         back.scoped.borrow_mut().push(handler.clone());
-        back.activity
-            .call_void("enableSpeckBackHandler", "()V", &[]);
+        back.activity.call_void("enableKaleBackHandler", "()V", &[]);
         ctx.on_cleanup(move || {
             back.scoped
                 .borrow_mut()
@@ -238,8 +236,7 @@ pub(crate) fn register_modal_back_handler(
     if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
         let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
         back.modal_scoped.borrow_mut().push(handler.clone());
-        back.activity
-            .call_void("enableSpeckBackHandler", "()V", &[]);
+        back.activity.call_void("enableKaleBackHandler", "()V", &[]);
         ctx.on_cleanup(move || {
             back.modal_scoped
                 .borrow_mut()
@@ -249,7 +246,7 @@ pub(crate) fn register_modal_back_handler(
 }
 
 /// Entry point for [`android_main!`](crate::android_main). Stores the app's
-/// setup function and registers the native methods of the `io.cloudwalkerlabs.speck`
+/// setup function and registers the native methods of the `io.cloudwalkerlabs.kale`
 /// Java classes.
 ///
 /// # Safety
@@ -275,7 +272,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
     vm.with_top_local_frame(|env| {
         register(
             env,
-            "io/cloudwalkerlabs/speck/SpeckActivity",
+            "io/cloudwalkerlabs/kale/KaleActivity",
             &[
                 ("nativeCreate", "()J", native_create as *mut c_void),
                 ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
@@ -339,7 +336,7 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
         let lifecycle = app.lifecycle.host(ctx);
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
         let locale = java::call_static_object(
-            "io/cloudwalkerlabs/speck/SpeckDialogs",
+            "io/cloudwalkerlabs/kale/KaleDialogs",
             "currentLocale",
             "()Ljava/lang/String;",
             &[],
@@ -355,7 +352,7 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
         let rtl = java::with_env(|env| {
             let res = java::static_method(
                 env,
-                "io/cloudwalkerlabs/speck/SpeckDialogs",
+                "io/cloudwalkerlabs/kale/KaleDialogs",
                 "isRtl",
                 "(Landroid/app/Activity;)Z",
                 &[JValue::Object(activity.as_obj())],
@@ -593,7 +590,7 @@ pub(crate) fn tick_now(scope: &ReactiveScope, waker: &Waker) {
 
 fn log(priority: c_int, message: &str) {
     if let Ok(text) = CString::new(message) {
-        unsafe { __android_log_write(priority, c"speck".as_ptr(), text.as_ptr()) };
+        unsafe { __android_log_write(priority, c"kale".as_ptr(), text.as_ptr()) };
     }
 }
 

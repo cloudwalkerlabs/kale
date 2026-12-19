@@ -1,6 +1,6 @@
 # Common Pitfalls & FAQ
 
-Most surprises when learning Speck UI come from bringing Virtual DOM habits into a fine-grained reactive runtime, or from Rust's ownership rules. Here are the most frequent pitfalls and how to avoid them.
+Most surprises when learning Kale come from bringing Virtual DOM habits into a fine-grained reactive runtime, or from Rust's ownership rules. Here are the most frequent pitfalls and how to avoid them.
 
 ---
 
@@ -87,7 +87,7 @@ sig.update_with(|val| {
 
 ## 5. "I called `sig.update(5)`, why didn't my effect run on the very next line?"
 
-**Cause:** Speck UI batches signal notifications into a **tick** scheduled on the platform main loop. `sig.read()` immediately returns `5`, but downstream effects execute on the upcoming tick.
+**Cause:** Kale batches signal notifications into a **tick** scheduled on the platform main loop. `sig.read()` immediately returns `5`, but downstream effects execute on the upcoming tick.
 
 In unit tests using [`TestHarness`](../05-app/testing.md), call `harness.tick()` after mutating a signal directly (interaction helpers like `harness.tap_button(...)` tick automatically).
 
@@ -95,21 +95,21 @@ In unit tests using [`TestHarness`](../05-app/testing.md), call `harness.tick()`
 
 ## 6. "My state disappeared when I rotated my Android device!"
 
-**Cause:** You used `speck_ui::app!(my_app)` and created long-lived signals inside `my_app`. Android recreates the `Activity` on rotation, re-running the view setup.
+**Cause:** You used `kale::app!(my_app)` and created long-lived signals inside `my_app`. Android recreates the `Activity` on rotation, re-running the view setup.
 
-**Fix:** Switch to `speck_ui::app!(state = setup_state, view = setup_view)` and provide long-lived state via context in `setup_state`. See [App Lifecycle & State Survival](../05-app/app-lifecycle.md).
+**Fix:** Switch to `kale::app!(state = setup_state, view = setup_view)` and provide long-lived state via context in `setup_state`. See [App Lifecycle & State Survival](../05-app/app-lifecycle.md).
 
 ---
 
 ## 7. "Tokio timers / `reqwest` panic with 'no reactor running'"
 
-**Cause:** The `tokio` feature on the `speck-ui` crate isn't enabled.
+**Cause:** The `tokio` feature on the `kale` crate isn't enabled.
 
 **Fix:** Enable it in `Cargo.toml`:
 ```toml
-speck-ui = { version = "...", features = ["tokio"] }
+kale = { version = "...", features = ["tokio"] }
 ```
-Speck UI will enter a multi-threaded Tokio runtime before `setup` runs.
+Kale will enter a multi-threaded Tokio runtime before `setup` runs.
 
 ---
 

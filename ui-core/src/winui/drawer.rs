@@ -3,6 +3,7 @@ use crate::widgets::{
     Color, DrawerPlatform, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavigationDrawer,
     mount_drawer_panes,
 };
+use kale_core::{SetupContext, Signal, StoredSignal};
 use naui_winui3::Microsoft::UI::Xaml::Automation::{
     AutomationProperties, IAutomationPropertiesStatics,
 };
@@ -14,7 +15,6 @@ use naui_winui3::Microsoft::UI::Xaml::{
     HorizontalAlignment, RoutedEventHandler, SizeChangedEventHandler, Thickness, VerticalAlignment,
     Visibility,
 };
-use speck_core::{SetupContext, Signal, StoredSignal};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;

@@ -1,9 +1,9 @@
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
+use kale_core::{SetupContext, StoredSignal};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
     NavigationView, NavigationViewBackButtonVisible, NavigationViewItem,
     NavigationViewPaneDisplayMode, NavigationViewSelectionChangedEventArgs,
 };
-use speck_core::{SetupContext, StoredSignal};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

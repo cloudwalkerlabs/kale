@@ -7,14 +7,14 @@ use crate::widgets::{
 use jni::objects::{JClass, JValue};
 use jni::sys::{jint, jlong};
 use jni::{Env, EnvUnowned};
-use speck_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
+use kale_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
 use std::ffi::c_void;
 use std::rc::Rc;
 
 /// On Android the window is the hosting activity: its content view and title.
 /// The initial size is ignored.
 pub type Window = CommonWindow<JavaObject>;
-const CLASS: &str = "io/cloudwalkerlabs/speck/SpeckWindowLayout";
+const CLASS: &str = "io/cloudwalkerlabs/kale/KaleWindowLayout";
 
 struct InsetsBinding {
     window_insets: Option<StoredSignal<WindowInsets>>,

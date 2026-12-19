@@ -3,11 +3,11 @@ use crate::apple::action_target::ActionTarget;
 use crate::widgets::pressable::available_space;
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
+use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSAccessibility, NSButton, NSEvent, NSView};
 use objc2_foundation::{NSPoint, NSSize, NSString};
-use speck_core::{Component, SetupContext, Signal};
 use std::cell::OnceCell;
 use taffy::Size;
 
@@ -17,7 +17,7 @@ define_class!(
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
     #[ivars = OnceCell<Retained<NSView>>]
-    #[name = "SpeckPressable"]
+    #[name = "KalePressable"]
     pub struct PressableButton;
 
     impl PressableButton {

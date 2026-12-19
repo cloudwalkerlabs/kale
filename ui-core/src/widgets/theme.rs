@@ -1,5 +1,5 @@
 use crate::widgets::{Color, FontWeight, SurfaceStyle};
-use speck_core::{BoxedComponent, Component, ContextKey, SetupContext, Signal};
+use kale_core::{BoxedComponent, Component, ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
 /// Semantic color roles supplied by a [`Theme`].
@@ -234,7 +234,7 @@ mod tests {
         Button, COLOR_SCHEME, ColorScheme, Flex, FlexDirection, FlexProps, Label, List,
         ListOrientation, NavStack, NavigationStack, Window,
     };
-    use speck_core::{IntoSignal, Show, StoredSignal};
+    use kale_core::{IntoSignal, Show, StoredSignal};
     use std::cell::{Cell, RefCell};
 
     fn light_brand_theme() -> Theme {

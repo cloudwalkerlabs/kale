@@ -1,6 +1,6 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
-use speck_ui::prelude::*;
+use kale::prelude::*;
 
 use crate::{
     Folder, Mail,
@@ -137,12 +137,13 @@ impl App {
                 let request = request?;
                 let sequence = request.sequence;
                 let fallback_store = request.store.clone();
-                let response = speck_ui::run_in_background(request.execute())
-                    .await
-                    .unwrap_or(Response {
-                        store: fallback_store,
-                        outcome: Outcome::Failed(Error::Storage, None),
-                    });
+                let response =
+                    kale::run_in_background(request.execute())
+                        .await
+                        .unwrap_or(Response {
+                            store: fallback_store,
+                            outcome: Outcome::Failed(Error::Storage, None),
+                        });
                 Some((sequence, response))
             });
         {
@@ -168,15 +169,15 @@ impl App {
         if self.directory.read().is_none() {
             self.directory.update(Some(config::directory(ctx)));
             #[cfg(debug_assertions)]
-            if std::env::var_os("SPECK_JMAP_COMPOSE").is_some() {
+            if std::env::var_os("KALE_JMAP_COMPOSE").is_some() {
                 self.screen.update_if_changes(Screen::Setup);
                 self.open_compose();
                 return;
             }
             #[cfg(debug_assertions)]
-            if std::env::var_os("SPECK_JMAP_SAMPLE").is_some() {
+            if std::env::var_os("KALE_JMAP_SAMPLE").is_some() {
                 self.mail.open_sample();
-                if let Ok(query) = std::env::var("SPECK_JMAP_SEARCH") {
+                if let Ok(query) = std::env::var("KALE_JMAP_SEARCH") {
                     self.mail.search.open.update_if_changes(true);
                     if !query.is_empty() {
                         self.mail.search.editor.set_text(&query);

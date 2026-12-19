@@ -5,6 +5,7 @@ use crate::widgets::{
     mount_drawer_panes,
 };
 use block2::RcBlock;
+use kale_core::{SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -14,7 +15,6 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGSize};
 use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSSize, NSString};
-use speck_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -39,13 +39,13 @@ struct DrawerIvars {
 define_class!(
     #[unsafe(super(NSControl))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckDrawerView"]
+    #[name = "KaleDrawerView"]
     #[ivars = DrawerIvars]
-    struct SpeckDrawerView;
+    struct KaleDrawerView;
 
-    unsafe impl NSObjectProtocol for SpeckDrawerView {}
+    unsafe impl NSObjectProtocol for KaleDrawerView {}
 
-    impl SpeckDrawerView {
+    impl KaleDrawerView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -132,7 +132,7 @@ define_class!(
     }
 );
 
-impl SpeckDrawerView {
+impl KaleDrawerView {
     fn new(
         content: Retained<NSView>,
         drawer: Retained<NSView>,
@@ -387,7 +387,7 @@ impl DrawerPlatform for super::platform::AppKit {
                 });
 
                 let view =
-                    SpeckDrawerView::new(content_view, drawer_view, drawer_width, on_dismiss, mtm);
+                    KaleDrawerView::new(content_view, drawer_view, drawer_width, on_dismiss, mtm);
 
                 if let Some(dir) = layout_dir {
                     let view = view.clone();
@@ -415,7 +415,7 @@ impl DrawerPlatform for super::platform::AppKit {
 
                 view
             },
-            |view: Retained<SpeckDrawerView>| view.into_super().into_super(),
+            |view: Retained<KaleDrawerView>| view.into_super().into_super(),
             |_, _| {},
             modifier,
             &super::VIEW_REGISTRY_KEY,

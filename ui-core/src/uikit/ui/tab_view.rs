@@ -1,17 +1,17 @@
 use super::controller_host::ControllerHost;
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
+use kale_core::{SetupContext, StoredSignal};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString};
 use objc2_ui_kit::{UIRectEdge, UITabBarController, UITabBarControllerDelegate, UIViewController};
-use speck_core::{SetupContext, StoredSignal};
 use std::cell::RefCell;
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "SpeckUIKitTabDelegate"]
+    #[name = "KaleUIKitTabDelegate"]
     #[ivars = StoredSignal<usize>]
     struct TabDelegate;
 
