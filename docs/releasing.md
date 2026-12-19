@@ -1,12 +1,13 @@
 # Releasing Kale UI
 
 Run **Bump Kale version** from the default branch in GitHub Actions and enter
-the new version (for example, `0.2.2`). The workflow updates the workspace
+the new version (for example, `0.3.1`). The workflow updates the workspace
 manifest and both lockfiles, checks that all six crates can be packaged, and
-pushes a version bump branch. Use the link in the run summary to open a PR,
-then review and merge it.
+opens a version bump PR. Follow the link in the run summary to review it.
+Select **Approve workflows to run** on the PR to start CI, then merge it
+once checks pass.
 
-Tag the merged commit with the same version, for example `v0.2.2`.
+Tag the merged commit with the same version, for example `v0.3.1`.
 **Publish Kale** takes the release version from the tag and checks it
 against Cargo. It can also be dispatched manually with the same tag selected.
 Local Gradle builds read the workspace version from the root `Cargo.toml`.
