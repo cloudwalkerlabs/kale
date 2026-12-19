@@ -7,16 +7,19 @@ opens a version bump PR. Follow the link in the run summary to review it.
 Select **Approve workflows to run** on the PR to start CI, then merge it
 once checks pass.
 
-Tag the merged commit with the same version, for example `v0.3.1`.
-**Publish Kale** takes the release version from the tag and checks it
-against Cargo. It can also be dispatched manually with the same tag selected.
-Local Gradle builds read the workspace version from the root `Cargo.toml`.
+Merging the version bump PR into `master` starts **Publish Kale** for the
+merge commit. The workflow checks the PR's version against Cargo. After
+the fresh Linux and Android app builds pass, it tags that commit (for
+example, `v0.3.1`) and creates the GitHub release with generated notes.
+Cargo and Gradle use the unprefixed workspace version (`0.3.1`).
+
+You can also publish from a manually created `vX.Y.Z` tag, either by
+pushing the tag or by selecting it when manually running **Publish Kale**.
 
 The workflow runs CI, publishes the Rust libraries to crates.io, publishes
 `android-lib` and `standalone-host` to Maven Central, and publishes the
-Android plugins to the Gradle Plugin Portal. It publishes `cargo-kale`
-once the Android artifacts are publicly available. Wait for the fresh
-Linux and Android app builds to pass before announcing the release.
+Android plugins to the Gradle Plugin Portal. It then publishes `cargo-kale`
+and builds a fresh app against the published packages.
 
 Configure the repository secret `CARGO_REGISTRY_TOKEN` with permission to
 publish all six crates, including creating them on the first release.
@@ -26,7 +29,7 @@ The Android publishing steps use `MAVEN_CENTRAL_USERNAME`,
 signing key requires them.
 
 If a registry needs more time to make a release available, wait for it to
-appear and rerun failed jobs on the original tag. Completed jobs stay
+appear and rerun failed jobs in the original workflow run. Completed jobs stay
 published, and crate publishing skips versions already uploaded from the
 same commit. If a Maven or Plugin Portal upload succeeded but its job
 failed, check that registry's deployment status before retrying the

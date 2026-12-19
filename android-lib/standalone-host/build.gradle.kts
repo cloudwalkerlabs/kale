@@ -9,6 +9,7 @@ version = rootProject.version
 android {
     namespace = "io.cloudwalkerlabs.kale.standalone"
     compileSdk = 36
+    enableKotlin = false
     defaultConfig { minSdk = 26 }
 }
 

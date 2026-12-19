@@ -9,6 +9,7 @@ apply(from = "../gradle/kale-version.gradle.kts")
 android {
     namespace = "io.cloudwalkerlabs.kale"
     compileSdk = 36
+    enableKotlin = false
 
     defaultConfig {
         minSdk = 26

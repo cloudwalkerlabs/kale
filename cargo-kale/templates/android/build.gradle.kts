@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "{{identifier}}"
+    enableKotlin = false
 {{compile_sdk}}
     defaultConfig {
         applicationId = "{{identifier}}"
