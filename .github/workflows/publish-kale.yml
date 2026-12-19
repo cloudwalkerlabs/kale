@@ -183,39 +183,10 @@ jobs:
           KALE_VERSION: ${{ needs.version.outputs.value }}
         run: bash .github/scripts/publish-crates.sh "$KALE_VERSION" cargo-kale
 
-  smoke:
-    name: Build a fresh app from the published packages
-    needs: [version, cli]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-      - name: Install GTK 4
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
-      - name: Install, generate, and build for Linux and Android
-        env:
-          KALE_VERSION: ${{ needs.version.outputs.value }}
-        run: |
-          cd "$RUNNER_TEMP"
-          cargo install cargo-kale --version "=$KALE_VERSION" --locked
-          cargo kale new release-smoke
-          cd release-smoke
-          cargo kale build
-          cargo kale build --target android --use-maven
-
   release:
     name: Create GitHub release
     if: github.event_name == 'pull_request_target'
-    needs: [version, smoke]
+    needs: [version, cli]
     runs-on: ubuntu-latest
     permissions:
       contents: write

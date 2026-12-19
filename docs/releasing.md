@@ -9,8 +9,8 @@ once checks pass.
 
 Merging the version bump PR into `master` starts **Publish Kale** for the
 merge commit. The workflow checks the PR's version against Cargo. After
-the fresh Linux and Android app builds pass, it tags that commit (for
-example, `v0.3.1`) and creates the GitHub release with generated notes.
+publishing the packages, it tags that commit (for example, `v0.3.1`) and
+creates the GitHub release with generated notes.
 Cargo and Gradle use the unprefixed workspace version (`0.3.1`).
 
 You can also publish from a manually created `vX.Y.Z` tag, either by
@@ -18,8 +18,7 @@ pushing the tag or by selecting it when manually running **Publish Kale**.
 
 The workflow runs CI, publishes the Rust libraries to crates.io, publishes
 `android-lib` and `standalone-host` to Maven Central, and publishes the
-Android plugins to the Gradle Plugin Portal. It then publishes `cargo-kale`
-and builds a fresh app against the published packages.
+Android plugins to the Gradle Plugin Portal. It publishes `cargo-kale` last.
 
 Configure the repository secret `CARGO_REGISTRY_TOKEN` with permission to
 publish all six crates, including creating them on the first release.
