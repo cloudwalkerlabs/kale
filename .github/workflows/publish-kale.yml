@@ -80,8 +80,8 @@ jobs:
     with:
       checkout-ref: ${{ needs.version.outputs.commit }}
 
-  rust:
-    name: Publish Rust libraries to crates.io
+  publish:
+    name: Publish Rust, Android, and Gradle artifacts
     needs: [version, ci]
     runs-on: ubuntu-latest
     steps:
@@ -89,28 +89,19 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
       - uses: dtolnay/rust-toolchain@stable
-      - name: Publish in dependency order
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Publish Rust libraries to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           KALE_VERSION: ${{ needs.version.outputs.value }}
         run: |
           bash .github/scripts/publish-crates.sh "$KALE_VERSION" \
             kale-core kale-resources-build kale-resources kale-ui-core kale
-
-  maven:
-    name: Publish Android libraries to Maven Central
-    needs: [version, rust]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.version.outputs.commit }}
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
-      - name: Publish android-lib and standalone-host
+      - name: Publish android-lib and standalone-host to Maven Central
         env:
           KALE_VERSION: ${{ needs.version.outputs.value }}
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
@@ -121,27 +112,13 @@ jobs:
         run: |
           cargo-kale/templates/android/gradlew -p android-lib \
             publishAndReleaseToMavenCentral -PkaleVersion="$KALE_VERSION"
-
-  maven-plugin:
-    name: Publish the Gradle plugins to Maven Central
-    needs: [version, maven]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.version.outputs.commit }}
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
-      - name: Test and validate the plugins
+      - name: Test and validate the Gradle plugins
         env:
           KALE_VERSION: ${{ needs.version.outputs.value }}
         run: |
           cargo-kale/templates/android/gradlew -p kale-gradle-plugin \
             test validatePlugins -PkaleVersion="$KALE_VERSION"
-      - name: Publish the implementation and both plugin markers
+      - name: Publish the Gradle plugins to Maven Central
         env:
           KALE_VERSION: ${{ needs.version.outputs.value }}
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
@@ -152,21 +129,7 @@ jobs:
         run: |
           cargo-kale/templates/android/gradlew -p kale-gradle-plugin \
             publishAndReleaseToMavenCentral -PkaleVersion="$KALE_VERSION"
-
-  gradle:
-    name: Publish the Gradle plugins to the Plugin Portal
-    needs: [version, maven-plugin]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.version.outputs.commit }}
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
-      - name: Publish both plugin IDs
+      - name: Publish the Gradle plugins to the Plugin Portal
         env:
           KALE_VERSION: ${{ needs.version.outputs.value }}
           GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
@@ -174,17 +137,7 @@ jobs:
         run: |
           cargo-kale/templates/android/gradlew -p kale-gradle-plugin \
             publishPlugins -PkaleVersion="$KALE_VERSION"
-
-  cli:
-    name: Publish cargo-kale to crates.io
-    needs: [version, maven-plugin]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.version.outputs.commit }}
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Publish the CLI
+      - name: Publish cargo-kale to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           KALE_VERSION: ${{ needs.version.outputs.value }}

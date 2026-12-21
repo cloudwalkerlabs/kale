@@ -21,8 +21,8 @@ env:
   RUSTDOCFLAGS: -D warnings
 
 jobs:
-  fmt:
-    name: rustfmt
+  linux:
+    name: test & check (linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -31,97 +31,46 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - run: cargo fmt --all --check
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-linux-android
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: Install GTK 4
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux
+      - name: test (linux)
+        run: cargo test --workspace --locked
+      - name: check kale-ui-core gtk
+        run: cargo check --target x86_64-unknown-linux-gnu -p kale-ui-core --features gtk
+      # ui-core can type-check its Apple backends from Linux. The Apple demos
+      # enable native logging through kale, whose C shim needs the Apple SDK.
+      - name: check kale-ui-core appkit
+        run: cargo check --target aarch64-apple-darwin -p kale-ui-core --features appkit
+      - name: check kale-ui-core uikit
+        run: cargo check --target aarch64-apple-ios -p kale-ui-core --features uikit
+      - name: check kale-ui-core android
+        run: cargo check --target aarch64-linux-android -p kale-ui-core --features android
+      - name: check demos android
+        run: cargo check --target aarch64-linux-android -p flex-demo -p list-demo -p text-demo -p widgets-demo
 
-  test:
-    name: test (linux)
-    runs-on: ubuntu-latest
+  macos:
+    name: check (macos & ios)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.checkout-ref }}
-      - name: Install GTK 4
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
-
-  # ui-core can type-check its Apple backends from Linux. The Apple demos
-  # enable native logging through kale, whose C shim needs the Apple SDK.
-  check:
-    name: check ${{ matrix.name }}
-    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: kale-ui-core gtk
-            target: x86_64-unknown-linux-gnu
-            args: -p kale-ui-core --features gtk
-            gtk: true
-          - name: kale-ui-core appkit
-            target: aarch64-apple-darwin
-            args: -p kale-ui-core --features appkit
-          - name: kale-ui-core uikit
-            target: aarch64-apple-ios
-            args: -p kale-ui-core --features uikit
-          - name: kale-ui-core android
-            target: aarch64-linux-android
-            args: -p kale-ui-core --features android
-          - name: flex-demo macos
-            target: aarch64-apple-darwin
-            args: -p flex-demo
-            runner: macos-latest
-          - name: flex-demo android
-            target: aarch64-linux-android
-            args: -p flex-demo
-          - name: list-demo macos
-            target: aarch64-apple-darwin
-            args: -p list-demo
-            runner: macos-latest
-          - name: list-demo android
-            target: aarch64-linux-android
-            args: -p list-demo
-          - name: list-demo ios
-            target: aarch64-apple-ios
-            args: -p list-demo
-            runner: macos-latest
-          - name: text-demo macos
-            target: aarch64-apple-darwin
-            args: -p text-demo
-            runner: macos-latest
-          - name: text-demo android
-            target: aarch64-linux-android
-            args: -p text-demo
-          - name: text-demo ios
-            target: aarch64-apple-ios
-            args: -p text-demo
-            runner: macos-latest
-          - name: widgets-demo macos
-            target: aarch64-apple-darwin
-            args: -p widgets-demo
-            runner: macos-latest
-          - name: widgets-demo android
-            target: aarch64-linux-android
-            args: -p widgets-demo
-          - name: widgets-demo ios
-            target: aarch64-apple-ios
-            args: -p widgets-demo
-            runner: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.checkout-ref }}
-      - name: Install GTK 4
-        if: matrix.gtk
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
-      - run: cargo check --target ${{ matrix.target }} ${{ matrix.args }}
+          key: macos
+      - name: check demos macos
+        run: cargo check --target aarch64-apple-darwin -p flex-demo -p list-demo -p text-demo -p widgets-demo
+      - name: check demos ios
+        run: cargo check --target aarch64-apple-ios -p list-demo -p text-demo -p widgets-demo
 
   # The Gradle side of Android: the plugin's unit tests, then a real APK build
   # of the demo through `cargo kale`, which exercises the generated project,
