@@ -169,3 +169,7 @@ When evaluating a new abstraction, ask:
 5. Does this make native layout participation clearer or more obscure?
 
 If a proposal improves syntax but weakens those properties, it is likely moving away from the framework's intended direction.
+
+## Related Decisions
+
+- [Packaging and Crate Layout Decision](./packaging-and-crate-layout.md) — native companion packaging via Cargo metadata and why Kale keeps its current crate boundaries for now.
