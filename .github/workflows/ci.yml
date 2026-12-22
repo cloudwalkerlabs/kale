@@ -56,7 +56,7 @@ jobs:
 
   macos:
     name: check (macos & ios)
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v5
         with:
