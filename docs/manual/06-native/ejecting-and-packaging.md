@@ -49,23 +49,32 @@ build_number = "1"
 
 ## Native Companions for Component Crates
 
-A component crate can declare an Android companion AAR in its own manifest:
+A component crate can declare companion artifacts in its own manifest:
 
 ```toml
 [package.metadata.kale.component]
 schema = 1
 android-maven = ["org.example:map-view:1.2.3"]
+
+[[package.metadata.kale.component.ios-swift-packages]]
+name = "MapViewCompanion"
+product = "MapViewCompanion"
+path = "../companion"
+# Or for a remote Swift package:
+# url = "https://github.com/example/MapViewCompanion.git"
+# version = "1.2.3"
 ```
 
-Use fixed Maven coordinates for artifacts published to a repository the app can resolve. Maven repositories, app permissions, and signing are host configuration.
+Use fixed Maven coordinates for Android artifacts published to a repository the app can resolve. For iOS Swift packages, specify either a crate-relative `path` or both `url` and a fixed `version` (mapped to XcodeGen's `exactVersion`); `name` defaults to `product` when omitted. Maven repositories, app permissions, and signing remain host configuration.
 
 Build tooling can query the selected app's companion artifacts without compiling its Rust code. Pass the same Cargo feature flags used by the build.
 
 ```sh
 cargo kale native-dependencies --package my-app --target aarch64-linux-android
+cargo kale native-dependencies --package my-app --target aarch64-apple-ios
 ```
 
-The JSON result has a `schema` field and an `android_maven` array. Each entry contains a `coordinate` and the Cargo package IDs in `packages` that declared it. Discovery follows normal dependencies for the selected app and target, including transitive dependencies. It reports incompatible declarations when multiple components request different versions of the same Maven module.
+The JSON result has a `schema` field, an `android_maven` array, and an `ios_swift_packages` array. Each entry includes the Cargo package IDs in `packages` that declared it. Discovery follows normal dependencies for the selected app and target, including transitive dependencies, and reports incompatible declarations when multiple components conflict. For generated iOS projects, `cargo kale generate ios` writes discovered Swift packages and product dependencies directly into `project.yml`.
 
 ---
 

@@ -15,14 +15,13 @@ cd examples/ios-component-probe
 build_dir=$(mktemp -d)
 ```
 
-Generate the host with Kale, then apply the overlay to add the companion product. Kale regenerates its base spec when preparing a generated project, so build the overlaid project directly with Xcode.
+Generate the host with Kale. Because `widget/Cargo.toml` declares its companion under `[package.metadata.kale.component.ios-swift-packages]`, `cargo kale generate ios` writes the Swift package and target dependency directly into `gen/ios/project.yml`:
 
 ```sh
 "$KALE_IOS_HELPER" kale generate ios
-cp component.yml gen/ios/component.yml
 (
   cd gen/ios
-  KALE_PROBE_PACKAGE_PATH=../../companion xcodegen generate --spec component.yml
+  xcodegen generate --spec project.yml
   xcodebuild -scheme KaleiOSComponentProbe -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$build_dir/generated" ARCHS=arm64 build
 )

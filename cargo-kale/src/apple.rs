@@ -263,6 +263,20 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
     );
     vars.insert("helper_version", HELPER_VERSION.into());
 
+    let manifest_path = project.crate_dir.join("Cargo.toml");
+    let swift_packages = if manifest_path.is_file() {
+        crate::native_dependencies::discover_ios_swift_packages(
+            &manifest_path,
+            &project.package,
+            "aarch64-apple-ios",
+        )?
+    } else {
+        Vec::new()
+    };
+    let (packages_yml, deps_yml) = format_swift_packages(&swift_packages, dir);
+    vars.insert("swift_packages", packages_yml);
+    vars.insert("swift_package_deps", deps_yml);
+
     let assets_dir = dir.join("Assets.xcassets");
     let appicon = assets_dir.join("AppIcon.appiconset");
     let has_icon = match project.icon()? {
@@ -350,6 +364,35 @@ pub fn build_archive(version: &str, package: &str) -> Result<()> {
         .args(archives)
         .arg("-output")
         .arg(destination.join(library)))
+}
+
+fn format_swift_packages(
+    deps: &[crate::native_dependencies::SwiftPackageDependency],
+    dir: &Path,
+) -> (String, String) {
+    if deps.is_empty() {
+        return (String::new(), String::new());
+    }
+    let mut packages = String::from("packages:\n");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut target_deps = String::new();
+    for dep in deps {
+        if seen.insert(dep.name.as_str()) {
+            packages.push_str(&format!("  {}:\n", dep.name));
+            if let Some(path) = &dep.path {
+                let rel = slash_path(&util::relative_path(dir, Path::new(path)));
+                packages.push_str(&format!("    path: \"{}\"\n", yaml_escape(&rel)));
+            } else if let (Some(url), Some(version)) = (&dep.url, &dep.version) {
+                packages.push_str(&format!("    url: \"{}\"\n", yaml_escape(url)));
+                packages.push_str(&format!("    exactVersion: \"{}\"\n", yaml_escape(version)));
+            }
+        }
+        target_deps.push_str(&format!(
+            "      - package: {}\n        product: {}\n",
+            dep.name, dep.product
+        ));
+    }
+    (packages, target_deps)
 }
 
 fn check_helper_version(required: &str) -> Result<()> {

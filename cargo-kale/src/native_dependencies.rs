@@ -4,7 +4,7 @@ use crate::{project::cargo, util::output};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SCHEMA: u32 = 1;
@@ -41,6 +41,8 @@ struct Package {
     id: String,
     name: String,
     version: String,
+    #[serde(default)]
+    manifest_path: PathBuf,
     metadata: serde_json::Value,
 }
 
@@ -56,24 +58,72 @@ struct Component {
     schema: u32,
     #[serde(default)]
     android_maven: Vec<String>,
+    #[serde(default)]
+    ios_swift_packages: Vec<SwiftPackageSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct SwiftPackageSpec {
+    name: Option<String>,
+    product: String,
+    path: Option<String>,
+    url: Option<String>,
+    version: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
-struct NativeDependencies {
-    schema: u32,
-    android_maven: Vec<MavenDependency>,
+pub(crate) struct NativeDependencies {
+    pub(crate) schema: u32,
+    pub(crate) android_maven: Vec<MavenDependency>,
+    pub(crate) ios_swift_packages: Vec<SwiftPackageDependency>,
 }
 
 #[derive(Debug, Serialize)]
-struct MavenDependency {
-    coordinate: String,
-    packages: BTreeSet<String>,
+pub(crate) struct MavenDependency {
+    pub(crate) coordinate: String,
+    pub(crate) packages: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SwiftPackageSource {
+    Path(String),
+    Remote { url: String, version: String },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SwiftPackageDependency {
+    pub(crate) name: String,
+    pub(crate) product: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
+    pub(crate) packages: BTreeSet<String>,
 }
 
 pub(crate) fn print(args: &Args) -> Result<()> {
     let output = discover(args)?;
     println!("{}", serde_json::to_string(&output)?);
     Ok(())
+}
+
+pub(crate) fn discover_ios_swift_packages(
+    manifest_path: &Path,
+    package: &str,
+    target: &str,
+) -> Result<Vec<SwiftPackageDependency>> {
+    let args = Args {
+        package: package.to_owned(),
+        manifest_path: Some(manifest_path.to_owned()),
+        target: target.to_owned(),
+        features: Vec::new(),
+        no_default_features: false,
+        all_features: false,
+    };
+    Ok(discover(&args)?.ios_swift_packages)
 }
 
 fn discover(args: &Args) -> Result<NativeDependencies> {
@@ -145,6 +195,9 @@ fn resolve(tree: &str, metadata: &CargoMetadata) -> Result<NativeDependencies> {
 
     let mut selected = BTreeSet::new();
     let mut modules: BTreeMap<(String, String), MavenDependency> = BTreeMap::new();
+    let mut swift_sources: BTreeMap<String, (SwiftPackageSource, BTreeSet<String>)> =
+        BTreeMap::new();
+    let mut swift_products: BTreeMap<(String, String), SwiftPackageDependency> = BTreeMap::new();
     for row in tree.lines() {
         let mut fields = row.split_whitespace();
         let name = fields.next();
@@ -218,12 +271,104 @@ fn resolve(tree: &str, metadata: &CargoMetadata) -> Result<NativeDependencies> {
             }
             dependency.packages.insert(package.id.clone());
         }
+
+        for spec in &component.ios_swift_packages {
+            let (name, product, source) = validate_swift_package(spec, &package.manifest_path)
+                .with_context(|| format!("invalid iOS Swift package in {}", package.id))?;
+            let (existing_source, existing_packages) = swift_sources
+                .entry(name.clone())
+                .or_insert_with(|| (source.clone(), BTreeSet::new()));
+            if *existing_source != source {
+                bail!(
+                    "conflicting Swift package declarations for {name}: {} from {}; {} from {}",
+                    format_swift_source(existing_source),
+                    existing_packages
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    format_swift_source(&source),
+                    package.id
+                );
+            }
+            existing_packages.insert(package.id.clone());
+
+            let (path, url, version) = match &source {
+                SwiftPackageSource::Path(path) => (Some(path.clone()), None, None),
+                SwiftPackageSource::Remote { url, version } => {
+                    (None, Some(url.clone()), Some(version.clone()))
+                }
+            };
+            let entry = swift_products
+                .entry((name.clone(), product.clone()))
+                .or_insert_with(|| SwiftPackageDependency {
+                    name,
+                    product,
+                    path,
+                    url,
+                    version,
+                    packages: BTreeSet::new(),
+                });
+            entry.packages.insert(package.id.clone());
+        }
     }
 
     Ok(NativeDependencies {
         schema: SCHEMA,
         android_maven: modules.into_values().collect(),
+        ios_swift_packages: swift_products.into_values().collect(),
     })
+}
+
+fn validate_swift_package(
+    spec: &SwiftPackageSpec,
+    manifest_path: &Path,
+) -> Result<(String, String, SwiftPackageSource)> {
+    let product = spec.product.as_str();
+    validate_swift_identifier("product", product)?;
+    let name = spec.name.as_deref().unwrap_or(product);
+    validate_swift_identifier("name", name)?;
+
+    let source = match (&spec.path, &spec.url, &spec.version) {
+        (Some(path), None, None) => {
+            if path.is_empty() {
+                bail!("Swift package path must not be empty");
+            }
+            let base = manifest_path.parent().unwrap_or_else(|| Path::new(""));
+            let resolved = base.join(path);
+            let resolved = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+            SwiftPackageSource::Path(resolved.to_string_lossy().into_owned())
+        }
+        (None, Some(url), Some(version)) => {
+            if url.is_empty() || version.is_empty() {
+                bail!("Swift package url and version must not be empty");
+            }
+            SwiftPackageSource::Remote {
+                url: url.clone(),
+                version: version.clone(),
+            }
+        }
+        _ => bail!("Swift package {name:?} must specify either `path` or both `url` and `version`"),
+    };
+    Ok((name.to_owned(), product.to_owned(), source))
+}
+
+fn validate_swift_identifier(field: &str, value: &str) -> Result<()> {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    {
+        return Ok(());
+    }
+    bail!("expected a valid Swift package {field}, got {value:?}");
+}
+
+fn format_swift_source(source: &SwiftPackageSource) -> String {
+    match source {
+        SwiftPackageSource::Path(path) => format!("path={path}"),
+        SwiftPackageSource::Remote { url, version } => format!("url={url} version={version}"),
+    }
 }
 
 fn maven_module(coordinate: &str) -> Result<(&str, &str)> {

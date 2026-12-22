@@ -207,3 +207,96 @@ second = { path = "../second" }
         "{error}"
     );
 }
+
+#[test]
+fn discovers_deduplicates_and_checks_conflicts_for_ios_swift_packages() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"app\", \"first\", \"second\"]\n",
+    );
+    fixture.package(
+        "app",
+        r#"
+[dependencies]
+first = { path = "../first" }
+second = { path = "../second" }
+"#,
+    );
+    fixture.write("companion/Package.swift", "// swift-tools-version: 5.9\n");
+    fixture.package(
+        "first",
+        r#"
+[package.metadata.kale.component]
+schema = 1
+
+[[package.metadata.kale.component.ios-swift-packages]]
+name = "Companion"
+product = "Companion"
+path = "../companion"
+"#,
+    );
+    fixture.package(
+        "second",
+        r#"
+[package.metadata.kale.component]
+schema = 1
+
+[[package.metadata.kale.component.ios-swift-packages]]
+product = "Companion"
+path = "../companion"
+"#,
+    );
+
+    let ios = "aarch64-apple-ios";
+    let result = json(fixture.dependencies(ios, &[]));
+    assert_eq!(result["schema"], 1);
+    let pkgs = result["ios_swift_packages"].as_array().unwrap();
+    assert_eq!(pkgs.len(), 1);
+    assert_eq!(pkgs[0]["name"], "Companion");
+    assert_eq!(pkgs[0]["product"], "Companion");
+    assert_eq!(pkgs[0]["packages"].as_array().unwrap().len(), 2);
+    assert!(std::path::Path::new(pkgs[0]["path"].as_str().unwrap()).ends_with("companion"));
+
+    // Conflict: same name, different source.
+    fixture.package(
+        "second",
+        r#"
+[package.metadata.kale.component]
+schema = 1
+
+[[package.metadata.kale.component.ios-swift-packages]]
+name = "Companion"
+product = "Companion"
+url = "https://example.com/Companion.git"
+version = "1.0.0"
+"#,
+    );
+    let output = fixture.dependencies(ios, &[]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("conflicting Swift package declarations for Companion")
+            && error.contains("/first")
+            && error.contains("/second"),
+        "{error}"
+    );
+
+    // Invalid: neither path nor url+version.
+    fixture.package(
+        "second",
+        r#"
+[package.metadata.kale.component]
+schema = 1
+
+[[package.metadata.kale.component.ios-swift-packages]]
+name = "Companion"
+product = "Companion"
+url = "https://example.com/Companion.git"
+"#,
+    );
+    let output = fixture.dependencies(ios, &[]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("must specify either"), "{error}");
+}

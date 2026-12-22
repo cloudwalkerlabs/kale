@@ -8,3 +8,11 @@ publish = false
 kale = { path = "../../../kale" }
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIView"] }
+
+[package.metadata.kale.component]
+schema = 1
+
+[[package.metadata.kale.component.ios-swift-packages]]
+name = "KaleProbeCompanion"
+product = "KaleProbeCompanion"
+path = "../companion"

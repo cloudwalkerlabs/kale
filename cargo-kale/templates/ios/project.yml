@@ -9,7 +9,7 @@ settings:
   base:
     MARKETING_VERSION: "{{version}}"
     CURRENT_PROJECT_VERSION: "{{build_number}}"
-targets:
+{{swift_packages}}targets:
   {{xcode_name}}:
     type: application
     platform: iOS
@@ -33,7 +33,7 @@ targets:
       - sdk: Foundation.framework
       - sdk: CoreFoundation.framework
       - sdk: QuartzCore.framework
-    preBuildScripts:
+{{swift_package_deps}}    preBuildScripts:
       - name: Build Rust
         script: |
           set -eu
