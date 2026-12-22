@@ -64,9 +64,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: macos
+      # Skip Swatinem/rust-cache on the self-hosted macOS runner: ~/.cargo already
+      # persists on disk, and rust-cache otherwise caches ~/.cargo/bin and hangs
+      # in its post step (prompting for credentials/permissions).
       - name: check demos macos
         run: cargo check --target aarch64-apple-darwin -p flex-demo -p list-demo -p text-demo -p widgets-demo
       - name: check demos ios
