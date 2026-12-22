@@ -256,7 +256,7 @@ path = "../companion"
     assert_eq!(pkgs[0]["name"], "Companion");
     assert_eq!(pkgs[0]["product"], "Companion");
     assert_eq!(pkgs[0]["packages"].as_array().unwrap().len(), 2);
-    assert!(pkgs[0]["path"].as_str().unwrap().ends_with("/companion"));
+    assert!(std::path::Path::new(pkgs[0]["path"].as_str().unwrap()).ends_with("companion"));
 
     // Conflict: same name, different source.
     fixture.package(
