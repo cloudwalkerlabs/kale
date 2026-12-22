@@ -68,4 +68,14 @@ cargo kale run -p widgets-demo
 To run the counter, follow the [quick start](docs/manual/01-welcome/getting-started.md)
 and paste the example into your new app's `src/lib.rs`.
 
+## Using with AI coding agents
+
+Kale UI ships open [Agent Skills](docs/agent-skills.md) (`kale-ui`, `kale-testing`,
+and `kale-native-interop`) for Claude Code, Codex, Cursor, Gemini CLI, and other
+compatible agents:
+
+```sh
+npx skills add cloudwalkerlabs/kale
+```
+
 [MIT license](LICENSE)

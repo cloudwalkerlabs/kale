@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "kale",
+  "version": "0.7.0",
+  "description": "Official Agent Skills for building, testing, and integrating native cross-platform Rust apps with Kale UI.",
+  "owner": {
+    "name": "Cloudwalker Labs"
+  },
+  "plugins": [
+    {
+      "name": "kale",
+      "description": "Kale UI skills for cross-platform app development, headless MockPlatform testing, and native view interop/packaging.",
+      "author": {
+        "name": "Cloudwalker Labs"
+      },
+      "category": "development",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/kale-ui",
+        "./skills/kale-testing",
+        "./skills/kale-native-interop"
+      ],
+      "homepage": "https://github.com/cloudwalkerlabs/kale"
+    }
+  ]
+}
