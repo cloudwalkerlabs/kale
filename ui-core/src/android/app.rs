@@ -290,6 +290,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
         super::callback::register_natives(env);
         super::ui::list::register_natives(env);
         super::ui::drawer::register_class(env);
+        super::ui::file_picker::register_class(env);
         super::ui::label::register_class(env);
         super::ui::overlay::register_class(env);
         super::ui::picker::register_class(env);

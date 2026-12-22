@@ -120,6 +120,12 @@ pub mod ui {
     pub type Window = <DefaultPlatform as Platform>::Window;
 }
 
+/// Creates a native file picker scoped to the calling component.
+#[cfg(any(target_os = "android", all(target_os = "macos", not(feature = "gtk"))))]
+pub fn use_file_picker(ctx: &core::SetupContext) -> widgets::FilePicker {
+    <DefaultPlatform as widgets::FilePickerPlatform>::file_picker(ctx)
+}
+
 /// Everything an app usually needs: the reactive runtime, the widget types of
 /// the current platform, and the widget traits (imported anonymously so their
 /// methods resolve without clashing with the type names).

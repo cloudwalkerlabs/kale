@@ -8,6 +8,7 @@ pub mod button;
 pub mod canvas;
 pub mod divider;
 pub(crate) mod drawer;
+pub(crate) mod file_picker;
 pub mod flex;
 pub mod image;
 pub mod label;

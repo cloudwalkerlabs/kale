@@ -11,6 +11,7 @@ mod common_modifiers;
 mod context_menu;
 mod divider;
 mod drawer;
+mod file_picker;
 mod flex;
 mod focus;
 mod hosted_view;
@@ -92,6 +93,7 @@ pub use divider::{Divider, DividerOrientation, NativeDivider};
 ))]
 pub(crate) use drawer::mount_drawer_panes;
 pub use drawer::{DEFAULT_DRAWER_WIDTH, DrawerPlatform, NavigationDrawer};
+pub use file_picker::{FilePickResult, FilePicker, FilePickerPlatform, PickedFile};
 pub use flex::*;
 pub use focus::FocusHandle;
 pub use hosted_view::HostedView;

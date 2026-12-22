@@ -12,6 +12,7 @@ members = [
     "examples/text-demo",
     "examples/widgets-demo",
     "examples/navigation-demo",
+    "examples/file-picker-demo",
     "examples/canvas-demo",
     "examples/ios-component-probe",
     "examples/ios-component-probe/widget",

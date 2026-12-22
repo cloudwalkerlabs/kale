@@ -1,0 +1,19 @@
+[package]
+name = "file-picker-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+gtk = ["kale/gtk"]
+
+[dependencies]
+kale = { path = "../../kale" }
+futures = "0.3.32"
+
+[package.metadata.kale]
+name = "File Picker Demo"
+identifier = "io.cloudwalkerlabs.kale.filepickerdemo"
