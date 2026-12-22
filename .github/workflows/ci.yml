@@ -34,6 +34,8 @@ jobs:
           targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-linux-android
       - name: rustfmt
         run: cargo fmt --all --check
+      - name: check agent skills
+        run: python3 tests/agent-skills/check.py
       - name: Install GTK 4
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev librsvg2-dev
       - uses: Swatinem/rust-cache@v2

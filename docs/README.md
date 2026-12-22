@@ -1,6 +1,7 @@
 # Docs
 
 - **[User Manual](./manual/README.md)**: complete concept-first guide to building apps with Kale UI (reactivity, widgets, layout, lists, navigation, lifecycle, testing, and native escape hatches)
+- [Agent Skills](./agent-skills.md): installing and maintaining Kale UI's skills for AI coding agents (`npx skills add cloudwalkerlabs/kale`)
 - [Getting Started](./getting-started.md): `cargo kale`, the `kale` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
