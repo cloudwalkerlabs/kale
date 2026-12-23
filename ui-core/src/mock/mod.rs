@@ -2424,6 +2424,227 @@ mod tests {
     }
 
     #[test]
+    fn font_family_defaults_overrides_and_reactive_updates() {
+        use crate::widgets::{FontFamily, TextStyle};
+
+        let family_slot: Rc<RefCell<Option<StoredSignal<FontFamily>>>> =
+            Rc::new(RefCell::new(None));
+        let style_slot: Rc<RefCell<Option<StoredSignal<TextStyle>>>> = Rc::new(RefCell::new(None));
+        let editor_slot: Rc<RefCell<Option<TextEditor>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let family_slot = family_slot.clone();
+            let style_slot = style_slot.clone();
+            let editor_slot = editor_slot.clone();
+            move |ctx| {
+                let live_family = ctx.create_signal(FontFamily::System);
+                let live_style = ctx.create_signal(TextStyle::default().monospace());
+                *family_slot.borrow_mut() = Some(live_family.clone());
+                *style_slot.borrow_mut() = Some(live_style.clone());
+
+                let default_input = TextEditor::new(ctx, "0O1lI");
+                let mono_input = TextEditor::new(ctx, "0O1lI");
+                let live_input = TextEditor::new(ctx, "0O1lI");
+                *editor_slot.borrow_mut() = Some(live_input.clone());
+
+                let default_pw = TextEditor::new(ctx, "secret");
+                let mono_pw = TextEditor::new(ctx, "secret");
+                let live_pw = TextEditor::new(ctx, "secret");
+
+                ctx.child(
+                    MockFlex::new(FlexProps::default().into_signal())
+                        .with_child(|_| MockLabel::new("default-label"))
+                        .with_child(|_| {
+                            MockLabel::new("mono-label").font_family(FontFamily::Monospace)
+                        })
+                        .with_child({
+                            let live_family = live_family.clone();
+                            move |_| MockLabel::new("live-label").font_family(live_family)
+                        })
+                        .with_child(move |_| MockLabel::new("styled-label").text_style(live_style))
+                        .with_child(|_| {
+                            let mut builder = RichText::builder();
+                            builder.push("rich-mono");
+                            MockLabel::rich(builder.build().into_signal())
+                                .font_family(FontFamily::Monospace)
+                        })
+                        .with_child(move |_| {
+                            MockTextInput::new(default_input).placeholder("default-input")
+                        })
+                        .with_child(move |_| {
+                            MockTextInput::new(mono_input)
+                                .placeholder("mono-input")
+                                .font_family(FontFamily::Monospace)
+                        })
+                        .with_child({
+                            let live_family = live_family.clone();
+                            move |_| {
+                                MockTextInput::new(live_input)
+                                    .placeholder("live-input")
+                                    .font_family(live_family)
+                            }
+                        })
+                        .with_child(move |_| {
+                            MockSecureInput::new(default_pw).placeholder("default-pw")
+                        })
+                        .with_child(move |_| {
+                            MockSecureInput::new(mono_pw)
+                                .placeholder("mono-pw")
+                                .font_family(FontFamily::Monospace)
+                        })
+                        .with_child(move |_| {
+                            MockSecureInput::new(live_pw)
+                                .placeholder("live-pw")
+                                .font_family(live_family)
+                        }),
+                );
+            }
+        });
+
+        let find = |kind: MockKind, match_text: &str| {
+            let mut found = Vec::new();
+            harness.root().visit_visible(&mut |view| {
+                let node = view.borrow();
+                if node.kind == kind && (node.text == match_text || node.detail == match_text) {
+                    found.push(view.clone());
+                }
+            });
+            assert_eq!(
+                found.len(),
+                1,
+                "expected 1 {kind:?} matching {match_text:?}"
+            );
+            found.remove(0)
+        };
+
+        // Defaults resolve to System without explicit prop.
+        let default_label = find(MockKind::Label, "default-label");
+        assert_eq!(default_label.borrow().font_family, None);
+        assert_eq!(
+            default_label.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        let default_input = find(MockKind::TextInput, "default-input");
+        assert_eq!(default_input.borrow().font_family, None);
+        assert_eq!(
+            default_input.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        let default_pw = find(MockKind::SecureInput, "default-pw");
+        assert_eq!(default_pw.borrow().font_family, None);
+        assert_eq!(
+            default_pw.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        // Explicit Monospace on Label, RichLabel, TextInput, SecureInput.
+        assert_eq!(
+            find(MockKind::Label, "mono-label")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            find(MockKind::Label, "rich-mono")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            find(MockKind::TextInput, "mono-input")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            find(MockKind::SecureInput, "mono-pw")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+
+        // TextStyle::default().monospace() sets size, weight, and Monospace.
+        let styled_label = find(MockKind::Label, "styled-label");
+        assert_eq!(styled_label.borrow().font_size, Some(14.0));
+        assert_eq!(styled_label.borrow().font_weight, Some(FontWeight::Regular));
+        assert_eq!(
+            styled_label.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+
+        // Reactive switching updates all 3 widgets in place and invalidates layout.
+        let live_label = find(MockKind::Label, "live-label");
+        let live_input = find(MockKind::TextInput, "live-input");
+        let live_pw = find(MockKind::SecureInput, "live-pw");
+        assert_eq!(
+            live_label.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+        assert_eq!(
+            live_input.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+        assert_eq!(live_pw.borrow().resolved_font_family(), FontFamily::System);
+
+        let label_inv = live_label.borrow().layout_invalidations;
+        let input_inv = live_input.borrow().layout_invalidations;
+        let pw_inv = live_pw.borrow().layout_invalidations;
+
+        // No-op update must not trigger redundant layout invalidations.
+        family_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(FontFamily::System);
+        harness.tick();
+        assert_eq!(live_label.borrow().layout_invalidations, label_inv);
+        assert_eq!(live_input.borrow().layout_invalidations, input_inv);
+        assert_eq!(live_pw.borrow().layout_invalidations, pw_inv);
+
+        // Switch System -> Monospace.
+        family_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(FontFamily::Monospace);
+        harness.tick();
+        assert_eq!(
+            live_label.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            live_input.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            live_pw.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(live_label.borrow().layout_invalidations, label_inv + 1);
+        assert_eq!(live_input.borrow().layout_invalidations, input_inv + 1);
+        assert_eq!(live_pw.borrow().layout_invalidations, pw_inv + 1);
+
+        // Editor state is preserved across font family switches.
+        assert_eq!(editor_slot.borrow().as_ref().unwrap().text(), "0O1lI");
+
+        // Switch TextStyle back to System via with_font_family.
+        let styled_inv = styled_label.borrow().layout_invalidations;
+        style_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(TextStyle::default().with_font_family(FontFamily::System));
+        harness.tick();
+        assert_eq!(
+            styled_label.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+        assert_eq!(styled_label.borrow().layout_invalidations, styled_inv + 1);
+    }
+
+    #[test]
     fn pressable_reacts_to_row_and_enabled_state() {
         let row = RefCell::new(None);
         let selection = RefCell::new(None);
@@ -3893,226 +4114,5 @@ mod tests {
         harness.tick();
         assert_eq!(harness.active_toast(), None);
         assert_eq!(controller.queued_len(), 0);
-    }
-
-    #[test]
-    fn font_family_defaults_overrides_and_reactive_updates() {
-        use crate::widgets::{FontFamily, TextStyle};
-
-        let family_slot: Rc<RefCell<Option<StoredSignal<FontFamily>>>> =
-            Rc::new(RefCell::new(None));
-        let style_slot: Rc<RefCell<Option<StoredSignal<TextStyle>>>> = Rc::new(RefCell::new(None));
-        let editor_slot: Rc<RefCell<Option<TextEditor>>> = Rc::new(RefCell::new(None));
-
-        let harness = TestHarness::new({
-            let family_slot = family_slot.clone();
-            let style_slot = style_slot.clone();
-            let editor_slot = editor_slot.clone();
-            move |ctx| {
-                let live_family = ctx.create_signal(FontFamily::System);
-                let live_style = ctx.create_signal(TextStyle::default().monospace());
-                *family_slot.borrow_mut() = Some(live_family.clone());
-                *style_slot.borrow_mut() = Some(live_style.clone());
-
-                let default_input = TextEditor::new(ctx, "0O1lI");
-                let mono_input = TextEditor::new(ctx, "0O1lI");
-                let live_input = TextEditor::new(ctx, "0O1lI");
-                *editor_slot.borrow_mut() = Some(live_input.clone());
-
-                let default_pw = TextEditor::new(ctx, "secret");
-                let mono_pw = TextEditor::new(ctx, "secret");
-                let live_pw = TextEditor::new(ctx, "secret");
-
-                ctx.child(
-                    MockFlex::new(FlexProps::default().into_signal())
-                        .with_child(|_| MockLabel::new("default-label"))
-                        .with_child(|_| {
-                            MockLabel::new("mono-label").font_family(FontFamily::Monospace)
-                        })
-                        .with_child({
-                            let live_family = live_family.clone();
-                            move |_| MockLabel::new("live-label").font_family(live_family)
-                        })
-                        .with_child(move |_| MockLabel::new("styled-label").text_style(live_style))
-                        .with_child(|_| {
-                            let mut builder = RichText::builder();
-                            builder.push("rich-mono");
-                            MockLabel::rich(builder.build().into_signal())
-                                .font_family(FontFamily::Monospace)
-                        })
-                        .with_child(move |_| {
-                            MockTextInput::new(default_input).placeholder("default-input")
-                        })
-                        .with_child(move |_| {
-                            MockTextInput::new(mono_input)
-                                .placeholder("mono-input")
-                                .font_family(FontFamily::Monospace)
-                        })
-                        .with_child({
-                            let live_family = live_family.clone();
-                            move |_| {
-                                MockTextInput::new(live_input)
-                                    .placeholder("live-input")
-                                    .font_family(live_family)
-                            }
-                        })
-                        .with_child(move |_| {
-                            MockSecureInput::new(default_pw).placeholder("default-pw")
-                        })
-                        .with_child(move |_| {
-                            MockSecureInput::new(mono_pw)
-                                .placeholder("mono-pw")
-                                .font_family(FontFamily::Monospace)
-                        })
-                        .with_child(move |_| {
-                            MockSecureInput::new(live_pw)
-                                .placeholder("live-pw")
-                                .font_family(live_family)
-                        }),
-                );
-            }
-        });
-
-        let find = |kind: MockKind, match_text: &str| {
-            let mut found = Vec::new();
-            harness.root().visit_visible(&mut |view| {
-                let node = view.borrow();
-                if node.kind == kind && (node.text == match_text || node.detail == match_text) {
-                    found.push(view.clone());
-                }
-            });
-            assert_eq!(
-                found.len(),
-                1,
-                "expected 1 {kind:?} matching {match_text:?}"
-            );
-            found.remove(0)
-        };
-
-        // Defaults resolve to System without explicit prop.
-        let default_label = find(MockKind::Label, "default-label");
-        assert_eq!(default_label.borrow().font_family, None);
-        assert_eq!(
-            default_label.borrow().resolved_font_family(),
-            FontFamily::System
-        );
-
-        let default_input = find(MockKind::TextInput, "default-input");
-        assert_eq!(default_input.borrow().font_family, None);
-        assert_eq!(
-            default_input.borrow().resolved_font_family(),
-            FontFamily::System
-        );
-
-        let default_pw = find(MockKind::SecureInput, "default-pw");
-        assert_eq!(default_pw.borrow().font_family, None);
-        assert_eq!(
-            default_pw.borrow().resolved_font_family(),
-            FontFamily::System
-        );
-
-        // Explicit Monospace on Label, RichLabel, TextInput, SecureInput.
-        assert_eq!(
-            find(MockKind::Label, "mono-label")
-                .borrow()
-                .resolved_font_family(),
-            FontFamily::Monospace
-        );
-        assert_eq!(
-            find(MockKind::Label, "rich-mono")
-                .borrow()
-                .resolved_font_family(),
-            FontFamily::Monospace
-        );
-        assert_eq!(
-            find(MockKind::TextInput, "mono-input")
-                .borrow()
-                .resolved_font_family(),
-            FontFamily::Monospace
-        );
-        assert_eq!(
-            find(MockKind::SecureInput, "mono-pw")
-                .borrow()
-                .resolved_font_family(),
-            FontFamily::Monospace
-        );
-
-        // TextStyle::default().monospace() sets size, weight, and Monospace.
-        let styled_label = find(MockKind::Label, "styled-label");
-        assert_eq!(styled_label.borrow().font_size, Some(14.0));
-        assert_eq!(styled_label.borrow().font_weight, Some(FontWeight::Regular));
-        assert_eq!(
-            styled_label.borrow().resolved_font_family(),
-            FontFamily::Monospace
-        );
-
-        // Reactive switching updates all 3 widgets in place and invalidates layout.
-        let live_label = find(MockKind::Label, "live-label");
-        let live_input = find(MockKind::TextInput, "live-input");
-        let live_pw = find(MockKind::SecureInput, "live-pw");
-        assert_eq!(
-            live_label.borrow().resolved_font_family(),
-            FontFamily::System
-        );
-        assert_eq!(
-            live_input.borrow().resolved_font_family(),
-            FontFamily::System
-        );
-        assert_eq!(live_pw.borrow().resolved_font_family(), FontFamily::System);
-
-        let label_inv = live_label.borrow().layout_invalidations;
-        let input_inv = live_input.borrow().layout_invalidations;
-        let pw_inv = live_pw.borrow().layout_invalidations;
-
-        // No-op update must not trigger redundant layout invalidations.
-        family_slot
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .update(FontFamily::System);
-        harness.tick();
-        assert_eq!(live_label.borrow().layout_invalidations, label_inv);
-        assert_eq!(live_input.borrow().layout_invalidations, input_inv);
-        assert_eq!(live_pw.borrow().layout_invalidations, pw_inv);
-
-        // Switch System -> Monospace.
-        family_slot
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .update(FontFamily::Monospace);
-        harness.tick();
-        assert_eq!(
-            live_label.borrow().resolved_font_family(),
-            FontFamily::Monospace
-        );
-        assert_eq!(
-            live_input.borrow().resolved_font_family(),
-            FontFamily::Monospace
-        );
-        assert_eq!(
-            live_pw.borrow().resolved_font_family(),
-            FontFamily::Monospace
-        );
-        assert_eq!(live_label.borrow().layout_invalidations, label_inv + 1);
-        assert_eq!(live_input.borrow().layout_invalidations, input_inv + 1);
-        assert_eq!(live_pw.borrow().layout_invalidations, pw_inv + 1);
-
-        // Editor state is preserved across font family switches.
-        assert_eq!(editor_slot.borrow().as_ref().unwrap().text(), "0O1lI");
-
-        // Switch TextStyle back to System via with_font_family.
-        let styled_inv = styled_label.borrow().layout_invalidations;
-        style_slot
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .update(TextStyle::default().with_font_family(FontFamily::System));
-        harness.tick();
-        assert_eq!(
-            styled_label.borrow().resolved_font_family(),
-            FontFamily::System
-        );
-        assert_eq!(styled_label.borrow().layout_invalidations, styled_inv + 1);
     }
 }
