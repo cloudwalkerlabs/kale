@@ -206,6 +206,10 @@ impl Component for Button {
             role,
             accent,
         } = *self;
+        let (view, icon) = match icon {
+            Some(icon) => (view, Some((title, icon))),
+            None => (view.bind_first(PROP_TITLE, title), None),
+        };
         let button = view.setup_in_component(ctx);
         let mut uses_custom_accent = false;
         match role {
@@ -246,7 +250,7 @@ impl Component for Button {
             ButtonRole::Default => {}
         }
 
-        if let Some(icon) = icon {
+        if let Some((title, icon)) = icon {
             let activity = ctx.use_context(&ACTIVITY);
             let color_scheme = ctx.use_context(&COLOR_SCHEME);
             let px_per_dp = activity.as_ref().map(|a| density(&a.read())).unwrap_or(1.0);
@@ -324,8 +328,6 @@ impl Component for Button {
                 }
                 request_layout(&button_for_content.0);
             });
-        } else {
-            PROP_TITLE.bind(ctx, button, title);
         }
     }
 }

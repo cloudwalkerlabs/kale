@@ -150,8 +150,12 @@ impl Component for Button {
             accent,
             enabled,
         } = *self;
+        let (view, icon) = match icon {
+            Some(icon) => (view, Some((title, icon))),
+            None => (view.bind_first(PROP_TITLE, title), None),
+        };
         let button = view.setup_in_component(ctx);
-        if let Some(icon) = icon {
+        if let Some((title, icon)) = icon {
             let button_for_content = button.clone();
             let layout_dir = ctx.use_context(&LAYOUT_DIRECTION);
             ctx.create_effect(move |_, _| {
@@ -168,8 +172,6 @@ impl Component for Button {
                 apply_icon_insets(&button_for_content, has_title, rtl);
                 invalidate_layout(&button_for_content);
             });
-        } else {
-            PROP_TITLE.bind(ctx, button.clone(), title);
         }
         let mut dims_on_disable = false;
         match role {

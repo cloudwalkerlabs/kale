@@ -86,6 +86,10 @@ impl Component for Button {
             role,
             accent,
         } = *self;
+        let (view, icon) = match icon {
+            Some(icon) => (view, Some((title, icon))),
+            None => (view.bind_first(PROP_LABEL, title), None),
+        };
         let button = view.setup_in_component(ctx);
         for class in ["suggested-action", "destructive-action", "flat"] {
             button.remove_css_class(class);
@@ -105,7 +109,7 @@ impl Component for Button {
                 bind_primary_accent(&button, ctx, move || theme.read().colors.accent);
             }
         }
-        if let Some(icon) = icon {
+        if let Some((title, icon)) = icon {
             let content_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
             content_box.set_halign(gtk4::Align::Center);
             content_box.set_valign(gtk4::Align::Center);
@@ -144,8 +148,6 @@ impl Component for Button {
                 }
                 button_for_content.queue_resize();
             });
-        } else {
-            PROP_LABEL.bind(ctx, button, title);
         }
     }
 }

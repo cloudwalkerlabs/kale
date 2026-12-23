@@ -60,9 +60,13 @@ impl Component for Button {
             role,
             accent,
         } = *self;
+        let (view, icon) = match icon {
+            Some(icon) => (view, Some((title, icon))),
+            None => (view.bind_first(PROP_TITLE, title), None),
+        };
         let button = view.setup_in_component(ctx);
         button.setBordered(role != ButtonRole::Plain);
-        if let Some(icon) = icon {
+        if let Some((title, icon)) = icon {
             button.setImageHugsTitle(true);
             button.setImageScaling(NSImageScaling::ScaleProportionallyDown);
             let button_for_content = button.clone();
@@ -91,8 +95,6 @@ impl Component for Button {
                 }
                 invalidate_layout(&button_for_content);
             });
-        } else {
-            PROP_TITLE.bind(ctx, button.clone(), title);
         }
         match role {
             ButtonRole::Primary => {

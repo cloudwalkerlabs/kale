@@ -204,6 +204,10 @@ impl Component for Button {
             role,
             accent,
         } = *self;
+        let (view, icon) = match icon {
+            Some(icon) => (view, Some((title, icon))),
+            None => (view.bind_first(PROP_CONTENT, title), None),
+        };
         let button = view.setup_in_component(ctx);
         let theme = use_theme(ctx);
         match role {
@@ -241,7 +245,7 @@ impl Component for Button {
             PROP_ENABLED.bind(ctx, button.clone(), enabled);
         }
 
-        if let Some(icon) = icon {
+        if let Some((title, icon)) = icon {
             let panel = StackPanel::new().expect("failed to create WinUI Button icon StackPanel");
             super::ignore_error(panel.SetOrientation(Orientation::Horizontal));
             super::ignore_error(panel.SetHorizontalAlignment(HorizontalAlignment::Center));
@@ -317,8 +321,6 @@ impl Component for Button {
                 }
                 super::ignore_error(button_for_content.InvalidateMeasure());
             });
-        } else {
-            PROP_CONTENT.bind(ctx, button, title);
         }
     }
 }
