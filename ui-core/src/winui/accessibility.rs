@@ -49,6 +49,25 @@ impl NativeAccessibility for UIElement {
             super::ignore_error(AutomationProperties::SetLevel(&view, level));
         });
     }
+
+    fn bind_tooltip(ctx: &SetupContext, view: Self, value: Rc<dyn Signal<Value = String>>) {
+        use naui_winui3::Microsoft::UI::Xaml::Controls::ToolTipService;
+        use windows::Foundation::PropertyValue;
+
+        ctx.create_effect(move |_, previous: Option<String>| {
+            let text = value.read();
+            if previous.as_deref() != Some(text.as_str()) {
+                if text.is_empty() {
+                    if let Ok(prop) = ToolTipService::ToolTipProperty() {
+                        super::ignore_error(view.ClearValue(&prop));
+                    }
+                } else if let Ok(tip) = PropertyValue::CreateString(&super::hstring(&text)) {
+                    super::ignore_error(ToolTipService::SetToolTip(&view, &tip));
+                }
+            }
+            text
+        });
+    }
 }
 
 // The current naui-winui3 projection omits Microsoft.UI.Xaml.Automation.Peers.

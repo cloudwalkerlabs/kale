@@ -1,4 +1,4 @@
-use crate::widgets::{Color, WithModifier};
+use crate::widgets::{Color, VectorAsset, WithModifier};
 use kale_core::{Component, Signal};
 
 /// Visual emphasis for a native button.
@@ -14,6 +14,15 @@ pub enum ButtonRole {
 pub trait Button: Component + WithModifier + Sized + 'static {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self;
 
+    /// Displays a bundled vector icon on the button, tinted to match the
+    /// button's foreground across normal, hover, pressed, and disabled states.
+    ///
+    /// When the button's title is empty (`""`), the button renders in compact
+    /// icon-only mode. Pair icon-only buttons with
+    /// [`Accessibility::label`](crate::widgets::Accessibility::label) and
+    /// [`CommonModifiers::tooltip`](crate::widgets::CommonModifiers::tooltip).
+    fn icon(self, asset: impl Signal<Value = VectorAsset> + 'static) -> Self;
+
     fn enabled(self, value: impl Signal<Value = bool> + 'static) -> Self;
 
     fn role(self, role: ButtonRole) -> Self;
@@ -23,4 +32,29 @@ pub trait Button: Component + WithModifier + Sized + 'static {
     /// Overrides [`Theme::colors.accent`](crate::widgets::Theme) when set.
     /// Other roles keep their native treatment.
     fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self;
+}
+
+/// Scales a [`VectorAsset`]'s intrinsic dimensions to fit within `target`
+/// logical pixels while preserving its aspect ratio.
+#[cfg_attr(
+    not(any(
+        test,
+        feature = "appkit",
+        feature = "uikit",
+        feature = "android",
+        feature = "gtk",
+        feature = "winui",
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn button_icon_size(asset: VectorAsset, target: f32) -> (f32, f32) {
+    if asset.width > 0.0 && asset.height > 0.0 {
+        let scale = target / asset.width.max(asset.height);
+        (
+            (asset.width * scale).max(1.0),
+            (asset.height * scale).max(1.0),
+        )
+    } else {
+        (target, target)
+    }
 }

@@ -150,6 +150,12 @@ pub trait CommonModifiers {
 
     fn accessibility(self, value: impl Signal<Value = Accessibility> + 'static) -> Self;
     fn get_accessibility(&self) -> Option<std::rc::Rc<dyn Signal<Value = Accessibility>>>;
+
+    /// Attaches a native hover tooltip on desktop platforms (AppKit, GTK 4,
+    /// WinUI 3). Empty strings clear the tooltip. No-op on mobile platforms.
+    /// Updating the tooltip signal does not trigger relayout.
+    fn tooltip(self, text: impl Signal<Value = String> + 'static) -> Self;
+    fn get_tooltip(&self) -> Option<std::rc::Rc<dyn Signal<Value = String>>>;
 }
 
 fn merge_size_pair(
@@ -170,6 +176,8 @@ static MIN_SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> = ModifierKey::with_merg
 static MAX_SIZES_KEY: ModifierKey<(SizeSpec, SizeSpec)> = ModifierKey::with_merger(merge_size_pair);
 
 static ACCESSIBILITY_KEY: ModifierKey<Accessibility> = ModifierKey::new();
+
+static TOOLTIP_KEY: ModifierKey<String> = ModifierKey::new();
 
 impl CommonModifiers for Modifier {
     fn paddings(self, edge_insets: impl Signal<Value = EdgeInsets> + 'static) -> Self {
@@ -242,5 +250,13 @@ impl CommonModifiers for Modifier {
 
     fn get_accessibility(&self) -> Option<std::rc::Rc<dyn Signal<Value = Accessibility>>> {
         self.get(&ACCESSIBILITY_KEY)
+    }
+
+    fn tooltip(self, text: impl Signal<Value = String> + 'static) -> Self {
+        self.with(&TOOLTIP_KEY, text)
+    }
+
+    fn get_tooltip(&self) -> Option<std::rc::Rc<dyn Signal<Value = String>>> {
+        self.get(&TOOLTIP_KEY)
     }
 }

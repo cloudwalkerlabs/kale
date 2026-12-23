@@ -316,6 +316,7 @@ impl Component for GtkTextInputWidget {
         } = *self;
 
         let accessibility = modifier.get_accessibility();
+        let tooltip = modifier.get_tooltip();
         let (text_view, _host) = NativeView::from_parts(
             move |_| {
                 let view = gtk4::TextView::new();
@@ -340,6 +341,9 @@ impl Component for GtkTextInputWidget {
         .setup_in_component(ctx);
         if !single_line && let Some(accessibility) = accessibility {
             gtk4::Widget::bind_accessibility(ctx, text_view.clone().upcast(), accessibility);
+        }
+        if !single_line && let Some(tooltip) = tooltip {
+            gtk4::Widget::bind_tooltip(ctx, text_view.clone().upcast(), tooltip);
         }
 
         if keyboard != KeyboardType::Default {

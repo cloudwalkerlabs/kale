@@ -40,6 +40,7 @@ where
 
         let native_view = create(ctx);
         let accessibility = modifier.get_accessibility();
+        let tooltip = modifier.get_tooltip();
         let registry = ctx.use_context(registry_key);
 
         if let Some(registry) = registry.read() {
@@ -51,6 +52,10 @@ where
 
         if let Some(accessibility) = accessibility {
             BN::bind_accessibility(ctx, to_base(native_view.clone()), accessibility);
+        }
+
+        if let Some(tooltip) = tooltip {
+            BN::bind_tooltip(ctx, to_base(native_view.clone()), tooltip);
         }
 
         for binder in prop_binders {

@@ -38,6 +38,17 @@ impl NativeAccessibility for gtk4::Widget {
             view.update_state(&[gtk4::accessible::State::Hidden(a11y.hidden)]);
         });
     }
+
+    fn bind_tooltip(ctx: &SetupContext, view: Self, value: Rc<dyn Signal<Value = String>>) {
+        ctx.create_effect(move |_, previous: Option<String>| {
+            let text = value.read();
+            if previous.as_deref() != Some(text.as_str()) {
+                let tip = (!text.is_empty()).then_some(text.as_str());
+                view.set_tooltip_text(tip);
+            }
+            text
+        });
+    }
 }
 
 pub(super) fn announce(widget: &gtk4::Widget, text: &str) {

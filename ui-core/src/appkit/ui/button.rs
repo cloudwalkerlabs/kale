@@ -1,15 +1,22 @@
 use super::flex::invalidate_layout;
 use crate::apple::action_target::ActionTarget;
-use crate::widgets::{ButtonRole, Color, Modifier, NativeView, WithModifier, use_theme};
+use crate::widgets::{
+    ButtonRole, COLOR_SCHEME, Color, ColorScheme, Modifier, NativeView, VectorAsset, WithModifier,
+    button_icon_size, use_theme,
+};
 use crate::{Prop, apple_view_props, widgets};
 use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::{ClassType, sel};
-use objc2_app_kit::{NSButton, NSColor, NSView};
-use objc2_foundation::{MainThreadMarker, NSString};
+use objc2_app_kit::{NSButton, NSCellImagePosition, NSColor, NSImageScaling, NSView};
+use objc2_foundation::{MainThreadMarker, NSSize, NSString};
+
+const BUTTON_ICON_PT: f32 = 16.0;
 
 pub struct Button {
     view: NativeView<Retained<NSView>, Retained<NSButton>>,
+    title: Box<dyn Signal<Value = String>>,
+    icon: Option<Box<dyn Signal<Value = VectorAsset>>>,
     role: ButtonRole,
     accent: Option<Box<dyn Signal<Value = Color>>>,
 }
@@ -46,9 +53,47 @@ impl WithModifier for Button {
 
 impl Component for Button {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { view, role, accent } = *self;
+        let Self {
+            view,
+            title,
+            icon,
+            role,
+            accent,
+        } = *self;
         let button = view.setup_in_component(ctx);
         button.setBordered(role != ButtonRole::Plain);
+        if let Some(icon) = icon {
+            button.setImageHugsTitle(true);
+            button.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+            let button_for_content = button.clone();
+            let color_scheme = ctx.use_context(&COLOR_SCHEME);
+            ctx.create_effect(move |_, _| {
+                let text = title.read();
+                let asset = icon.read();
+                let scheme = color_scheme
+                    .as_ref()
+                    .map(Signal::read)
+                    .unwrap_or(ColorScheme::Light);
+                button_for_content.setTitle(&NSString::from_str(&text));
+                if let Some(image) = super::image_view::load_vector_image(asset, scheme) {
+                    let (w, h) = button_icon_size(asset, BUTTON_ICON_PT);
+                    image.setSize(NSSize::new(w as f64, h as f64));
+                    image.setTemplate(true);
+                    button_for_content.setImage(Some(&image));
+                    button_for_content.setImagePosition(if text.is_empty() {
+                        NSCellImagePosition::ImageOnly
+                    } else {
+                        NSCellImagePosition::ImageLeading
+                    });
+                } else {
+                    button_for_content.setImage(None);
+                    button_for_content.setImagePosition(NSCellImagePosition::NoImage);
+                }
+                invalidate_layout(&button_for_content);
+            });
+        } else {
+            PROP_TITLE.bind(ctx, button.clone(), title);
+        }
         match role {
             ButtonRole::Primary => {
                 if let Some(accent) = accent {
@@ -100,11 +145,17 @@ impl widgets::Button for Button {
                 move |_, _| {},
                 Default::default(),
                 &super::VIEW_REGISTRY_KEY,
-            )
-            .bind(PROP_TITLE, title),
+            ),
+            title: Box::new(title),
+            icon: None,
             role: ButtonRole::Default,
             accent: None,
         }
+    }
+
+    fn icon(mut self, asset: impl Signal<Value = VectorAsset> + 'static) -> Self {
+        self.icon = Some(Box::new(asset));
+        self
     }
 
     fn role(mut self, role: ButtonRole) -> Self {

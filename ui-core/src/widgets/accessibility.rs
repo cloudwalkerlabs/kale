@@ -58,7 +58,7 @@ impl Signal for Accessibility {
 }
 
 /// Platform hook invoked by [`crate::widgets::NativeView`] when a view carries
-/// an [`Accessibility`] modifier.
+/// an [`Accessibility`] or tooltip modifier.
 pub trait NativeAccessibility: Sized {
     fn bind_accessibility(
         _ctx: &SetupContext,
@@ -66,6 +66,10 @@ pub trait NativeAccessibility: Sized {
         _value: Rc<dyn Signal<Value = Accessibility>>,
     ) {
     }
+
+    /// Binds a desktop hover tooltip without triggering layout invalidation.
+    /// Defaults to a no-op on mobile and synthetic test views.
+    fn bind_tooltip(_ctx: &SetupContext, _view: Self, _value: Rc<dyn Signal<Value = String>>) {}
 }
 
 impl NativeAccessibility for () {}

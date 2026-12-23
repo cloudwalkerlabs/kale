@@ -1,16 +1,21 @@
+use super::image_view::VectorPaintable;
 use crate::Prop;
 use crate::widgets::{
-    self, ButtonRole, Color, Modifier, NativeView, WithModifier, contrasting_foreground,
-    shade_color, use_theme,
+    self, ButtonRole, COLOR_SCHEME, Color, ColorScheme, Modifier, NativeView, VectorAsset,
+    WithModifier, button_icon_size, contrasting_foreground, shade_color, use_theme,
 };
 use glib::object::Cast;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
-use gtk4::prelude::{ButtonExt, WidgetExt};
+use gtk4::prelude::{BoxExt, ButtonExt, WidgetExt};
 use kale_core::{Component, SetupContext, Signal};
+
+const BUTTON_ICON_PX: f32 = 16.0;
 
 pub struct Button {
     view: NativeView<gtk4::Widget, gtk4::Button>,
+    title: Box<dyn Signal<Value = String>>,
+    icon: Option<Box<dyn Signal<Value = VectorAsset>>>,
     role: ButtonRole,
     accent: Option<Box<dyn Signal<Value = Color>>>,
 }
@@ -74,7 +79,13 @@ impl WithModifier for Button {
 
 impl Component for Button {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { view, role, accent } = *self;
+        let Self {
+            view,
+            title,
+            icon,
+            role,
+            accent,
+        } = *self;
         let button = view.setup_in_component(ctx);
         for class in ["suggested-action", "destructive-action", "flat"] {
             button.remove_css_class(class);
@@ -94,6 +105,48 @@ impl Component for Button {
                 bind_primary_accent(&button, ctx, move || theme.read().colors.accent);
             }
         }
+        if let Some(icon) = icon {
+            let content_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            content_box.set_halign(gtk4::Align::Center);
+            content_box.set_valign(gtk4::Align::Center);
+
+            // `VectorPaintable` implements `gtk4::SymbolicPaintable`, so `gtk4::Image`
+            // tints it automatically with the button's live CSS foreground color across
+            // normal, hover, pressed, disabled, suggested/destructive, and dark/light states.
+            let paintable = VectorPaintable::new();
+            let image = gtk4::Image::from_paintable(Some(&paintable));
+            image.set_pixel_size(BUTTON_ICON_PX as i32);
+
+            let label = gtk4::Label::new(None);
+            content_box.append(&image);
+            content_box.append(&label);
+            button.set_child(Some(&content_box));
+
+            let scheme_signal = ctx.use_context(&COLOR_SCHEME);
+            let button_for_content = button.clone();
+            ctx.create_effect(move |_, _| {
+                let text = title.read();
+                let asset = icon.read();
+                let scheme = scheme_signal
+                    .as_ref()
+                    .map(Signal::read)
+                    .unwrap_or(ColorScheme::Light);
+                let (w, h) = button_icon_size(asset, BUTTON_ICON_PX);
+                image.set_pixel_size(w.max(h).round() as i32);
+                paintable.set_asset(asset, scheme);
+                let has_title = !text.is_empty();
+                label.set_text(&text);
+                label.set_visible(has_title);
+                if has_title {
+                    button_for_content.remove_css_class("image-button");
+                } else {
+                    button_for_content.add_css_class("image-button");
+                }
+                button_for_content.queue_resize();
+            });
+        } else {
+            PROP_LABEL.bind(ctx, button, title);
+        }
     }
 }
 
@@ -110,11 +163,17 @@ impl widgets::Button for Button {
                 |_, _| {},
                 Default::default(),
                 &super::VIEW_REGISTRY_KEY,
-            )
-            .bind(PROP_LABEL, title),
+            ),
+            title: Box::new(title),
+            icon: None,
             role: ButtonRole::Default,
             accent: None,
         }
+    }
+
+    fn icon(mut self, asset: impl Signal<Value = VectorAsset> + 'static) -> Self {
+        self.icon = Some(Box::new(asset));
+        self
     }
 
     fn role(mut self, role: ButtonRole) -> Self {
