@@ -112,7 +112,11 @@ final class KaleFilePicker {
         callback = completion;
     }
 
-    private void onResult(ActivityResult result) {
+    void setLauncher(ActivityResultLauncher<Intent> launcher) {
+        this.launcher = launcher;
+    }
+
+    void onResult(ActivityResult result) {
         // Let the registry finish dispatching before unregistering this key.
         mainExecutor.execute(this::unregister);
         if (callback == null) {
@@ -194,12 +198,12 @@ final class KaleFilePicker {
     }
 
     void abandon() {
+        // Leave the launcher registered so onResult() drains any in-flight
+        // ActivityResult instead of letting ActivityResultRegistry persist it
+        // under this one-use UUID key.
         if (callback != null) {
             callback.release();
             callback = null;
-        }
-        if (launcher != null) {
-            mainExecutor.execute(this::unregister);
         }
     }
 

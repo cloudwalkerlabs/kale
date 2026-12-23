@@ -4,6 +4,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
+import android.app.Activity;
+import android.content.Intent;
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContract;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.app.ActivityOptionsCompat;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Queue;
@@ -178,6 +185,48 @@ public final class KaleFilePickerTest {
         assertEquals(0, source.queryCalls);
         assertEquals(0, completion.runs);
         assertEquals(1, completion.releases);
+    }
+
+    @Test
+    public void abandonLeavesLauncherRegisteredUntilOnResultDrainsIt() {
+        ManualExecutor main = new ManualExecutor();
+        ManualExecutor worker = new ManualExecutor();
+        RecordingCompletion completion = new RecordingCompletion();
+        int[] unregisterCalls = new int[] {0};
+        ActivityResultLauncher<Intent> launcher = new ActivityResultLauncher<Intent>() {
+            @Override
+            public void launch(Intent input, ActivityOptionsCompat options) {}
+
+            @Override
+            public void unregister() {
+                unregisterCalls[0]++;
+            }
+
+            @Override
+            public ActivityResultContract<Intent, ?> getContract() {
+                return new ActivityResultContracts.StartActivityForResult();
+            }
+        };
+
+        KaleFilePicker picker = new KaleFilePicker(null, main, worker);
+        picker.setCallback(completion);
+        picker.setLauncher(launcher);
+
+        picker.abandon();
+        assertEquals(0, completion.runs);
+        assertEquals(1, completion.releases);
+        assertEquals(0, main.pendingCount());
+        assertEquals(0, unregisterCalls[0]);
+
+        picker.onResult(new ActivityResult(Activity.RESULT_CANCELED, null));
+        assertEquals(0, completion.runs);
+        assertEquals(1, completion.releases);
+        assertEquals(0, worker.pendingCount());
+        assertEquals(1, main.pendingCount());
+        assertEquals(0, unregisterCalls[0]);
+
+        main.runNext();
+        assertEquals(1, unregisterCalls[0]);
     }
 
     @Test
