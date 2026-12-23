@@ -22,8 +22,8 @@
 use crate::encoding::{byte_to_codepoint, codepoint_to_byte};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    CommonModifiers, Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeAccessibility,
-    NativeView, ReturnKey, Selection, TextEditor, TextInput, WithModifier,
+    CommonModifiers, Edit, EditOrigin, FocusHandle, FontFamily, KeyboardType, Modifier,
+    NativeAccessibility, NativeView, ReturnKey, Selection, TextEditor, TextInput, WithModifier,
 };
 use gtk4::prelude::*;
 use kale_core::{Component, SetupContext, Signal};
@@ -33,6 +33,7 @@ use std::rc::{Rc, Weak};
 pub struct GtkTextInputWidget {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    font_family: Option<Box<dyn Signal<Value = FontFamily>>>,
     color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
@@ -303,6 +304,7 @@ impl Component for GtkTextInputWidget {
         let Self {
             editor,
             font_size,
+            font_family,
             color,
             placeholder_color,
             focus,
@@ -446,7 +448,7 @@ impl Component for GtkTextInputWidget {
             });
         }
 
-        if let Some(placeholder) = placeholder {
+        let placeholder_label = placeholder.map(|placeholder| {
             let label = gtk4::Label::new(None);
             label.set_can_target(false);
             if let Some(placeholder_color) = placeholder_color {
@@ -474,13 +476,15 @@ impl Component for GtkTextInputWidget {
             }
             text_view.add_overlay(&label, text_view.left_margin(), text_view.top_margin());
             let editor = shared.editor.clone();
+            let label_for_effect = label.clone();
             ctx.create_effect(move |_, _| {
                 let value = placeholder.read();
                 let empty = editor.with_state(|state| state.text.is_empty());
-                label.set_label(&value);
-                label.set_visible(empty && !value.is_empty());
+                label_for_effect.set_label(&value);
+                label_for_effect.set_visible(empty && !value.is_empty());
             });
-        }
+            label
+        });
 
         let weak = Rc::downgrade(&shared);
         let upgrade = move || Weak::upgrade(&weak);
@@ -658,11 +662,44 @@ impl Component for GtkTextInputWidget {
             text_view
                 .style_context()
                 .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            if let Some(label) = &placeholder_label {
+                #[allow(deprecated)]
+                label
+                    .style_context()
+                    .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
             ctx.create_effect(move |_, _| {
                 provider.load_from_string(&format!(
-                    "textview {{ font-size: {}pt; }}",
+                    "textview, label {{ font-size: {}pt; }}",
                     font_size.read()
                 ));
+            });
+        }
+
+        if let Some(font_family) = font_family {
+            let provider = gtk4::CssProvider::new();
+            #[allow(deprecated)]
+            text_view
+                .style_context()
+                .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            if let Some(label) = &placeholder_label {
+                #[allow(deprecated)]
+                label
+                    .style_context()
+                    .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let family = font_family.read();
+                if prev != Some(family) {
+                    let css = match family {
+                        FontFamily::System => "",
+                        FontFamily::Monospace => {
+                            "textview, textview text, label { font-family: monospace; }"
+                        }
+                    };
+                    provider.load_from_string(css);
+                }
+                family
             });
         }
     }
@@ -690,6 +727,7 @@ impl TextInput for GtkTextInputWidget {
         Self {
             editor,
             font_size: None,
+            font_family: None,
             color: None,
             placeholder_color: None,
             focus: None,
@@ -740,6 +778,11 @@ impl TextInput for GtkTextInputWidget {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size = Some(Box::new(size));
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.font_family = Some(Box::new(family));
         self
     }
 

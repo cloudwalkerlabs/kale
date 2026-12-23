@@ -1,11 +1,10 @@
 use super::flex::invalidate_layout;
 use crate::Prop;
 use crate::widgets::Color;
-use crate::widgets::FontWeight;
 use crate::widgets::rich_text_options::{ResolvedRichLabelStyle, RichLabelOptions};
 use crate::widgets::{
-    HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, Modifier, NativeView, RichLabel,
-    RichText, TextAlignment, WithModifier,
+    FontFamily, FontWeight, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, Modifier,
+    NativeView, RichLabel, RichText, TextAlignment, WithModifier,
 };
 use kale_core::{Component, SetupContext, Signal};
 use objc2::MainThreadMarker;
@@ -20,6 +19,7 @@ use std::rc::Rc;
 struct FontState {
     size: Cell<Option<f64>>,
     weight: Cell<FontWeight>,
+    family: Cell<FontFamily>,
 }
 
 impl FontState {
@@ -27,12 +27,13 @@ impl FontState {
         Self {
             size: Cell::new(None),
             weight: Cell::new(FontWeight::Regular),
+            family: Cell::new(FontFamily::System),
         }
     }
 
     fn current_font(&self) -> Retained<UIFont> {
         let size = self.size.get().unwrap_or_else(UIFont::systemFontSize);
-        rich_font(size, self.weight.get())
+        rich_font(size, self.weight.get(), self.family.get())
     }
 }
 
@@ -231,6 +232,11 @@ static PROP_WEIGHT: Prop<Label, NativeLabel, FontWeight> = Prop::new(|view, weig
     view.apply_font();
 });
 
+static PROP_FONT_FAMILY: Prop<Label, NativeLabel, FontFamily> = Prop::new(|view, family| {
+    view.font.family.set(family);
+    view.apply_font();
+});
+
 static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, selectable| {
     if let NativeLabelKind::Selectable(tv) = &view.kind {
         if !selectable {
@@ -328,6 +334,10 @@ impl crate::widgets::Label for Label {
             .bind_theme_default("font_weight", |view, ctx, theme| {
                 PROP_WEIGHT
                     .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+            })
+            .bind_theme_default("font_family", |view, ctx, theme| {
+                PROP_FONT_FAMILY
+                    .bind_if_changed(ctx, view, move || theme.read().typography.body.font_family);
             });
         label
     }
@@ -370,6 +380,17 @@ impl crate::widgets::Label for Label {
         }
         self.view = self.view.bind_keyed("font_size", move |view, ctx| {
             PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
+        });
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.font_family = Some(Box::new(family));
+            return self;
+        }
+        self.view = self.view.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
         });
         self
     }
@@ -431,7 +452,8 @@ fn apply_rich_text(
     paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
 
     let size = style.font_size.unwrap_or_else(|| UIFont::systemFontSize());
-    let base = rich_font(size, style.font_weight.unwrap_or_default());
+    let family = style.font_family.unwrap_or_default();
+    let base = rich_font(size, style.font_weight.unwrap_or_default(), family);
     let color = style.color.map_or_else(UIColor::labelColor, native_color);
     unsafe {
         attributed.addAttribute_value_range(NSFontAttributeName, &base, full);
@@ -441,7 +463,7 @@ fn apply_rich_text(
             if run.weight.is_some() || run.italic {
                 let mut font = run
                     .weight
-                    .map_or_else(|| base.clone(), |weight| rich_font(size, weight));
+                    .map_or_else(|| base.clone(), |weight| rich_font(size, weight, family));
                 if run.italic {
                     let descriptor = font.fontDescriptor();
                     let traits =
@@ -491,7 +513,7 @@ fn apply_rich_text(
     PROP_MAX_LINES.call(view, style.max_lines);
 }
 
-fn rich_font(size: f64, weight: FontWeight) -> Retained<UIFont> {
+pub(super) fn rich_font(size: f64, weight: FontWeight, family: FontFamily) -> Retained<UIFont> {
     use objc2_ui_kit::{
         UIFontWeightBold, UIFontWeightMedium, UIFontWeightRegular, UIFontWeightSemibold,
     };
@@ -504,7 +526,10 @@ fn rich_font(size: f64, weight: FontWeight) -> Retained<UIFont> {
             FontWeight::Bold => UIFontWeightBold,
         }
     };
-    UIFont::systemFontOfSize_weight(size, weight)
+    match family {
+        FontFamily::System => UIFont::systemFontOfSize_weight(size, weight),
+        FontFamily::Monospace => UIFont::monospacedSystemFontOfSize_weight(size, weight),
+    }
 }
 
 pub(super) fn native_color(color: Color) -> Retained<objc2_ui_kit::UIColor> {

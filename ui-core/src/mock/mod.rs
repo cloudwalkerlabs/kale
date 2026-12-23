@@ -8,16 +8,17 @@ use crate::widgets::{
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
     ColorScheme, CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu,
     ContextMenuPlatform, Divider, DividerOrientation, DrawCommand, DrawContext, DrawerPlatform,
-    Edit, FocusHandle, FontWeight, HostedView, Image, ImageCodec, KeyShortcut, LAYOUT_DIRECTION,
-    LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems, ListOrientation,
-    ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider, NativePressable,
-    NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer, NavigationPlatform,
-    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
-    ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput,
-    Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, StackWithBounds, SurfaceStyle,
-    TabPlatform, TabView, TextAlignment, TextEditor, TextInput, ToastController, ToastHost,
-    ToastPlatform, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier, bind_routes,
-    bind_sheet, bind_tabs, mount_drawer_panes, provide_toast, row_content, row_factory,
+    Edit, FocusHandle, FontFamily, FontWeight, HostedView, Image, ImageCodec, KeyShortcut,
+    LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems,
+    ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider,
+    NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer,
+    NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator,
+    RecordingDrawContext, ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection,
+    ScrollView, SecureInput, Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack,
+    StackWithBounds, SurfaceStyle, TabPlatform, TabView, TextAlignment, TextEditor, TextInput,
+    ToastController, ToastHost, ToastPlatform, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets,
+    WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, provide_toast,
+    row_content, row_factory,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -82,6 +83,7 @@ pub struct MockNode {
     pub placeholder_color: Option<Color>,
     pub font_size: Option<f64>,
     pub font_weight: Option<FontWeight>,
+    pub font_family: Option<FontFamily>,
     pub button_role: ButtonRole,
     pub button_accent: Option<Color>,
     pub vector_asset: Option<VectorAsset>,
@@ -135,6 +137,7 @@ impl MockNode {
             placeholder_color: None,
             font_size: None,
             font_weight: None,
+            font_family: None,
             button_role: ButtonRole::Default,
             button_accent: None,
             vector_asset: None,
@@ -163,6 +166,12 @@ impl MockNode {
             drawer_width: None,
             dismiss_drawer: None,
         }
+    }
+
+    /// Returns the effective font family for this view, defaulting to
+    /// [`FontFamily::System`] when neither an explicit prop nor a theme set one.
+    pub fn resolved_font_family(&self) -> FontFamily {
+        self.font_family.unwrap_or_default()
     }
 }
 
@@ -353,9 +362,61 @@ macro_rules! mock_view_type {
 
 mock_view_type!(MockLabel);
 
+impl MockLabel {
+    fn base(
+        update: impl FnMut(&mut MockView, &ReactiveScope) + 'static,
+    ) -> NativeView<MockView, MockView> {
+        NativeView::from_parts(
+            |_| MockView::new(MockKind::Label),
+            |v| v,
+            update,
+            Modifier::default(),
+            &VIEW_REGISTRY_KEY,
+        )
+        .bind_theme_default("color", |view, ctx, theme| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().color = Some(theme.read().colors.text_primary);
+            });
+        })
+        .bind_theme_default("font_size", |view, ctx, theme| {
+            ctx.create_effect(move |_, prev: Option<f64>| {
+                let size = theme.read().typography.body.font_size;
+                if prev != Some(size) {
+                    let mut node = view.borrow_mut();
+                    node.font_size = Some(size);
+                    node.layout_invalidations += 1;
+                }
+                size
+            });
+        })
+        .bind_theme_default("font_weight", |view, ctx, theme| {
+            ctx.create_effect(move |_, prev: Option<FontWeight>| {
+                let weight = theme.read().typography.body.font_weight;
+                if prev != Some(weight) {
+                    let mut node = view.borrow_mut();
+                    node.font_weight = Some(weight);
+                    node.layout_invalidations += 1;
+                }
+                weight
+            });
+        })
+        .bind_theme_default("font_family", |view, ctx, theme| {
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let family = theme.read().typography.body.font_family;
+                if prev != Some(family) {
+                    let mut node = view.borrow_mut();
+                    node.font_family = Some(family);
+                    node.layout_invalidations += 1;
+                }
+                family
+            });
+        })
+    }
+}
+
 impl RichLabel for MockLabel {
     fn rich(text: impl Signal<Value = RichText> + 'static) -> Self {
-        Self(Self::new(String::new()).0.bind_setup(move |view, ctx| {
+        Self(Self::base(|_, _| {}).bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, previous: Option<RichText>| {
                 let content = text.read();
                 if previous.as_ref() != Some(&content) {
@@ -372,42 +433,7 @@ impl RichLabel for MockLabel {
 
 impl Label for MockLabel {
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
-        Self(
-            NativeView::from_parts(
-                |_| MockView::new(MockKind::Label),
-                |v| v,
-                move |v, _| v.borrow_mut().text = text.read(),
-                Modifier::default(),
-                &VIEW_REGISTRY_KEY,
-            )
-            .bind_theme_default("color", |view, ctx, theme| {
-                ctx.create_effect(move |_, _| {
-                    view.borrow_mut().color = Some(theme.read().colors.text_primary);
-                });
-            })
-            .bind_theme_default("font_size", |view, ctx, theme| {
-                ctx.create_effect(move |_, prev: Option<f64>| {
-                    let size = theme.read().typography.body.font_size;
-                    if prev != Some(size) {
-                        let mut node = view.borrow_mut();
-                        node.font_size = Some(size);
-                        node.layout_invalidations += 1;
-                    }
-                    size
-                });
-            })
-            .bind_theme_default("font_weight", |view, ctx, theme| {
-                ctx.create_effect(move |_, prev: Option<FontWeight>| {
-                    let weight = theme.read().typography.body.font_weight;
-                    if prev != Some(weight) {
-                        let mut node = view.borrow_mut();
-                        node.font_weight = Some(weight);
-                        node.layout_invalidations += 1;
-                    }
-                    weight
-                });
-            }),
-        )
+        Self(Self::base(move |v, _| v.borrow_mut().text = text.read()))
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
@@ -447,6 +473,20 @@ impl Label for MockLabel {
                 if prev != Some(next) {
                     let mut node = view.borrow_mut();
                     node.font_weight = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
+            });
+        }))
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        Self(self.0.bind_keyed("font_family", move |view, ctx| {
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let next = family.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_family = Some(next);
                     node.layout_invalidations += 1;
                 }
                 next
@@ -776,6 +816,20 @@ impl TextInput for MockTextInput {
         }))
     }
 
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        Self(self.0.bind_keyed("font_family", move |view, ctx| {
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let next = family.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_family = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
+            });
+        }))
+    }
+
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
         Self(self.0.bind_keyed("color", move |view, ctx| {
             ctx.create_effect(move |_, _| {
@@ -870,6 +924,20 @@ impl SecureInput for MockSecureInput {
         Self(self.0.bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, _| {
                 view.borrow_mut().detail = placeholder.read();
+            });
+        }))
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        Self(self.0.bind_keyed("font_family", move |view, ctx| {
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let next = family.read();
+                if prev != Some(next) {
+                    let mut node = view.borrow_mut();
+                    node.font_family = Some(next);
+                    node.layout_invalidations += 1;
+                }
+                next
             });
         }))
     }
@@ -3825,5 +3893,226 @@ mod tests {
         harness.tick();
         assert_eq!(harness.active_toast(), None);
         assert_eq!(controller.queued_len(), 0);
+    }
+
+    #[test]
+    fn font_family_defaults_overrides_and_reactive_updates() {
+        use crate::widgets::{FontFamily, TextStyle};
+
+        let family_slot: Rc<RefCell<Option<StoredSignal<FontFamily>>>> =
+            Rc::new(RefCell::new(None));
+        let style_slot: Rc<RefCell<Option<StoredSignal<TextStyle>>>> = Rc::new(RefCell::new(None));
+        let editor_slot: Rc<RefCell<Option<TextEditor>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let family_slot = family_slot.clone();
+            let style_slot = style_slot.clone();
+            let editor_slot = editor_slot.clone();
+            move |ctx| {
+                let live_family = ctx.create_signal(FontFamily::System);
+                let live_style = ctx.create_signal(TextStyle::default().monospace());
+                *family_slot.borrow_mut() = Some(live_family.clone());
+                *style_slot.borrow_mut() = Some(live_style.clone());
+
+                let default_input = TextEditor::new(ctx, "0O1lI");
+                let mono_input = TextEditor::new(ctx, "0O1lI");
+                let live_input = TextEditor::new(ctx, "0O1lI");
+                *editor_slot.borrow_mut() = Some(live_input.clone());
+
+                let default_pw = TextEditor::new(ctx, "secret");
+                let mono_pw = TextEditor::new(ctx, "secret");
+                let live_pw = TextEditor::new(ctx, "secret");
+
+                ctx.child(
+                    MockFlex::new(FlexProps::default().into_signal())
+                        .with_child(|_| MockLabel::new("default-label"))
+                        .with_child(|_| {
+                            MockLabel::new("mono-label").font_family(FontFamily::Monospace)
+                        })
+                        .with_child({
+                            let live_family = live_family.clone();
+                            move |_| MockLabel::new("live-label").font_family(live_family)
+                        })
+                        .with_child(move |_| MockLabel::new("styled-label").text_style(live_style))
+                        .with_child(|_| {
+                            let mut builder = RichText::builder();
+                            builder.push("rich-mono");
+                            MockLabel::rich(builder.build().into_signal())
+                                .font_family(FontFamily::Monospace)
+                        })
+                        .with_child(move |_| {
+                            MockTextInput::new(default_input).placeholder("default-input")
+                        })
+                        .with_child(move |_| {
+                            MockTextInput::new(mono_input)
+                                .placeholder("mono-input")
+                                .font_family(FontFamily::Monospace)
+                        })
+                        .with_child({
+                            let live_family = live_family.clone();
+                            move |_| {
+                                MockTextInput::new(live_input)
+                                    .placeholder("live-input")
+                                    .font_family(live_family)
+                            }
+                        })
+                        .with_child(move |_| {
+                            MockSecureInput::new(default_pw).placeholder("default-pw")
+                        })
+                        .with_child(move |_| {
+                            MockSecureInput::new(mono_pw)
+                                .placeholder("mono-pw")
+                                .font_family(FontFamily::Monospace)
+                        })
+                        .with_child(move |_| {
+                            MockSecureInput::new(live_pw)
+                                .placeholder("live-pw")
+                                .font_family(live_family)
+                        }),
+                );
+            }
+        });
+
+        let find = |kind: MockKind, match_text: &str| {
+            let mut found = Vec::new();
+            harness.root().visit_visible(&mut |view| {
+                let node = view.borrow();
+                if node.kind == kind && (node.text == match_text || node.detail == match_text) {
+                    found.push(view.clone());
+                }
+            });
+            assert_eq!(
+                found.len(),
+                1,
+                "expected 1 {kind:?} matching {match_text:?}"
+            );
+            found.remove(0)
+        };
+
+        // Defaults resolve to System without explicit prop.
+        let default_label = find(MockKind::Label, "default-label");
+        assert_eq!(default_label.borrow().font_family, None);
+        assert_eq!(
+            default_label.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        let default_input = find(MockKind::TextInput, "default-input");
+        assert_eq!(default_input.borrow().font_family, None);
+        assert_eq!(
+            default_input.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        let default_pw = find(MockKind::SecureInput, "default-pw");
+        assert_eq!(default_pw.borrow().font_family, None);
+        assert_eq!(
+            default_pw.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        // Explicit Monospace on Label, RichLabel, TextInput, SecureInput.
+        assert_eq!(
+            find(MockKind::Label, "mono-label")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            find(MockKind::Label, "rich-mono")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            find(MockKind::TextInput, "mono-input")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            find(MockKind::SecureInput, "mono-pw")
+                .borrow()
+                .resolved_font_family(),
+            FontFamily::Monospace
+        );
+
+        // TextStyle::default().monospace() sets size, weight, and Monospace.
+        let styled_label = find(MockKind::Label, "styled-label");
+        assert_eq!(styled_label.borrow().font_size, Some(14.0));
+        assert_eq!(styled_label.borrow().font_weight, Some(FontWeight::Regular));
+        assert_eq!(
+            styled_label.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+
+        // Reactive switching updates all 3 widgets in place and invalidates layout.
+        let live_label = find(MockKind::Label, "live-label");
+        let live_input = find(MockKind::TextInput, "live-input");
+        let live_pw = find(MockKind::SecureInput, "live-pw");
+        assert_eq!(
+            live_label.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+        assert_eq!(
+            live_input.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+        assert_eq!(live_pw.borrow().resolved_font_family(), FontFamily::System);
+
+        let label_inv = live_label.borrow().layout_invalidations;
+        let input_inv = live_input.borrow().layout_invalidations;
+        let pw_inv = live_pw.borrow().layout_invalidations;
+
+        // No-op update must not trigger redundant layout invalidations.
+        family_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(FontFamily::System);
+        harness.tick();
+        assert_eq!(live_label.borrow().layout_invalidations, label_inv);
+        assert_eq!(live_input.borrow().layout_invalidations, input_inv);
+        assert_eq!(live_pw.borrow().layout_invalidations, pw_inv);
+
+        // Switch System -> Monospace.
+        family_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(FontFamily::Monospace);
+        harness.tick();
+        assert_eq!(
+            live_label.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            live_input.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            live_pw.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(live_label.borrow().layout_invalidations, label_inv + 1);
+        assert_eq!(live_input.borrow().layout_invalidations, input_inv + 1);
+        assert_eq!(live_pw.borrow().layout_invalidations, pw_inv + 1);
+
+        // Editor state is preserved across font family switches.
+        assert_eq!(editor_slot.borrow().as_ref().unwrap().text(), "0O1lI");
+
+        // Switch TextStyle back to System via with_font_family.
+        let styled_inv = styled_label.borrow().layout_invalidations;
+        style_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(TextStyle::default().with_font_family(FontFamily::System));
+        harness.tick();
+        assert_eq!(
+            styled_label.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+        assert_eq!(styled_label.borrow().layout_invalidations, styled_inv + 1);
     }
 }

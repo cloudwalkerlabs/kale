@@ -1,4 +1,4 @@
-use crate::widgets::{Color, FontWeight, SurfaceStyle};
+use crate::widgets::{Color, FontFamily, FontWeight, SurfaceStyle};
 use kale_core::{BoxedComponent, Component, ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
@@ -50,11 +50,44 @@ impl Default for ThemeColors {
     }
 }
 
-/// Text style token (logical point size and weight).
+/// Text style token (logical point size, weight, and typeface family).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
     pub font_size: f64,
     pub font_weight: FontWeight,
+    pub font_family: FontFamily,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_size: 14.0,
+            font_weight: FontWeight::Regular,
+            font_family: FontFamily::System,
+        }
+    }
+}
+
+impl TextStyle {
+    /// Returns a copy of this style using [`FontFamily::Monospace`].
+    pub const fn monospace(mut self) -> Self {
+        self.font_family = FontFamily::Monospace;
+        self
+    }
+
+    /// Returns a copy of this style with the given `font_family`.
+    pub const fn with_font_family(mut self, font_family: FontFamily) -> Self {
+        self.font_family = font_family;
+        self
+    }
+}
+
+impl Signal for TextStyle {
+    type Value = Self;
+
+    fn read(&self) -> Self {
+        *self
+    }
 }
 
 /// Typography roles supplied by a [`Theme`].
@@ -70,10 +103,12 @@ impl Default for ThemeTypography {
             body: TextStyle {
                 font_size: 14.0,
                 font_weight: FontWeight::Regular,
+                font_family: FontFamily::System,
             },
             heading: TextStyle {
                 font_size: 20.0,
                 font_weight: FontWeight::Bold,
+                font_family: FontFamily::System,
             },
         }
     }
@@ -795,13 +830,83 @@ mod tests {
         // Font-size update keeps identity and triggers layout invalidation for wrapping text.
         let mut larger = dark.clone();
         larger.typography.body.font_size = 18.0;
-        theme_slot.borrow().as_ref().unwrap().update(larger);
+        theme_slot.borrow().as_ref().unwrap().update(larger.clone());
         harness.tick();
 
         let body_larger = find_by_kind_and_text(&root, MockKind::Label, "body");
         assert!(body == body_larger);
         assert_eq!(body_larger.borrow().font_size, Some(18.0));
+        assert_eq!(body_larger.borrow().font_family, Some(FontFamily::System));
         assert!(body_larger.borrow().layout_invalidations > invalidations_before);
+
+        // Font-family update in theme propagates to themed labels and invalidates layout.
+        let before_family = body_larger.borrow().layout_invalidations;
+        let mut mono = larger;
+        mono.typography.body.font_family = FontFamily::Monospace;
+        theme_slot.borrow().as_ref().unwrap().update(mono);
+        harness.tick();
+
+        assert_eq!(
+            body_larger.borrow().font_family,
+            Some(FontFamily::Monospace)
+        );
+        assert!(body_larger.borrow().layout_invalidations > before_family);
+        assert_eq!(unthemed.borrow().font_family, None);
+    }
+
+    #[test]
+    fn label_explicit_font_family_overrides_theme_default() {
+        use crate::mock::MockKind;
+
+        let theme_slot = Rc::new(RefCell::new(None::<StoredSignal<Theme>>));
+        let theme_ref = Rc::clone(&theme_slot);
+
+        let harness = TestHarness::new(move |ctx| {
+            let theme = ctx.create_signal(light_brand_theme());
+            *theme_ref.borrow_mut() = Some(theme.clone());
+
+            ctx.child(ThemeProvider::new(theme, move |_| {
+                col()
+                    .with_child(|_| MockLabel::new("themed"))
+                    .with_child(|_| {
+                        MockLabel::new("pinned_mono").font_family(FontFamily::Monospace)
+                    })
+                    .with_child(|_| MockLabel::new("pinned_sys").font_family(FontFamily::System))
+            }));
+        });
+
+        let root = harness.root();
+        let themed = find_by_kind_and_text(&root, MockKind::Label, "themed");
+        let pinned_mono = find_by_kind_and_text(&root, MockKind::Label, "pinned_mono");
+        let pinned_sys = find_by_kind_and_text(&root, MockKind::Label, "pinned_sys");
+
+        assert_eq!(themed.borrow().resolved_font_family(), FontFamily::System);
+        assert_eq!(
+            pinned_mono.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            pinned_sys.borrow().resolved_font_family(),
+            FontFamily::System
+        );
+
+        let mut mono_theme = light_brand_theme();
+        mono_theme.typography.body = mono_theme.typography.body.monospace();
+        theme_slot.borrow().as_ref().unwrap().update(mono_theme);
+        harness.tick();
+
+        assert_eq!(
+            themed.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            pinned_mono.borrow().resolved_font_family(),
+            FontFamily::Monospace
+        );
+        assert_eq!(
+            pinned_sys.borrow().resolved_font_family(),
+            FontFamily::System
+        );
     }
 
     #[test]

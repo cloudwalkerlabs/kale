@@ -1,12 +1,14 @@
 use super::flex::invalidate_layout;
 use crate::Prop;
 use crate::widgets::secure_input::SecureModel;
-use crate::widgets::{self, NativeView, TextEditor};
+use crate::widgets::{self, FontFamily, FontWeight, NativeView, TextEditor};
 use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSControlTextEditingDelegate, NSSecureTextField, NSTextFieldDelegate, NSView};
+use objc2_app_kit::{
+    NSControlTextEditingDelegate, NSFont, NSSecureTextField, NSTextFieldDelegate, NSView,
+};
 use objc2_foundation::{NSNotification, NSObjectProtocol, NSString};
 
 pub type SecureInput = NativeView<Retained<NSView>, Retained<PasswordField>>;
@@ -51,6 +53,16 @@ static PLACEHOLDER: Prop<SecureInput, Retained<PasswordField>, String> = Prop::n
     invalidate_layout(view);
 });
 
+static PROP_FONT_FAMILY: Prop<SecureInput, Retained<PasswordField>, FontFamily> =
+    Prop::new(|view, family| {
+        let size = view
+            .font()
+            .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
+        let font = super::label::rich_font(size, FontWeight::Regular, family);
+        view.setFont(Some(&font));
+        invalidate_layout(view);
+    });
+
 impl widgets::SecureInput for SecureInput {
     fn new(editor: TextEditor) -> Self {
         NativeView::from_parts(
@@ -79,5 +91,11 @@ impl widgets::SecureInput for SecureInput {
 
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
         self.bind(PLACEHOLDER, placeholder)
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
+        })
     }
 }

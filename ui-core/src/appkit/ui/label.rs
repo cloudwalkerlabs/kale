@@ -1,19 +1,68 @@
 use super::flex::invalidate_layout;
+use crate::Prop;
 use crate::widgets::Color;
-use crate::widgets::FontWeight;
 use crate::widgets::rich_text_options::RichLabelOptions;
 use crate::widgets::{
-    HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, Modifier, NativeView, RichLabel,
-    RichText, TextAlignment, WithModifier,
+    FontFamily, FontWeight, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, Modifier,
+    NativeView, RichLabel, RichText, TextAlignment, WithModifier,
 };
-use crate::{Prop, apple_view_props};
 use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSFont, NSTextAlignment, NSTextField, NSView};
 use objc2_foundation::NSString;
+use std::cell::Cell;
+use std::rc::Rc;
 
-type LabelView = NativeView<Retained<NSView>, Retained<NSTextField>>;
+struct FontState {
+    size: Cell<Option<f64>>,
+    weight: Cell<FontWeight>,
+    family: Cell<FontFamily>,
+}
+
+impl FontState {
+    fn new() -> Self {
+        Self {
+            size: Cell::new(None),
+            weight: Cell::new(FontWeight::Regular),
+            family: Cell::new(FontFamily::System),
+        }
+    }
+
+    fn current_font(&self, field: &NSTextField) -> Retained<NSFont> {
+        let size = self.size.get().unwrap_or_else(|| {
+            field
+                .font()
+                .map_or_else(NSFont::systemFontSize, |font| font.pointSize())
+        });
+        rich_font(size, self.weight.get(), self.family.get())
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeLabel {
+    field: Retained<NSTextField>,
+    font: Rc<FontState>,
+}
+
+impl NativeLabel {
+    fn new(mtm: MainThreadMarker) -> Self {
+        let field = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
+        field.setSelectable(false);
+        Self {
+            field,
+            font: Rc::new(FontState::new()),
+        }
+    }
+
+    fn apply_font(&self) {
+        let font = self.font.current_font(&self.field);
+        self.field.setFont(Some(&font));
+        invalidate_layout(&self.field);
+    }
+}
+
+type LabelView = NativeView<Retained<NSView>, NativeLabel>;
 
 pub struct Label {
     view: LabelView,
@@ -25,11 +74,9 @@ impl Label {
         NativeView::from_parts(
             |_| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
-                let label = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
-                label.setSelectable(false);
-                label
+                NativeLabel::new(mtm)
             },
-            |n| n.into_super().into_super(),
+            |n| n.field.into_super().into_super(),
             |_, _| {},
             Modifier::default(),
             &super::VIEW_REGISTRY_KEY,
@@ -49,13 +96,15 @@ impl Component for Label {
         if let Some(options) = self.rich.take() {
             self.view = self.view.bind_setup(move |view, ctx| {
                 let base_size = view
+                    .field
                     .font()
                     .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
                 let base_color = view
+                    .field
                     .textColor()
                     .unwrap_or_else(objc2_app_kit::NSColor::labelColor);
                 options.bind(ctx, Some(base_size), move |content, style, same_text| {
-                    apply_rich_text(&view, &content, style, &base_color, same_text);
+                    apply_rich_text(&view.field, &content, style, &base_color, same_text);
                 });
             });
         }
@@ -72,58 +121,53 @@ impl RichLabel for Label {
     }
 }
 
-apple_view_props! {
-    Label on NSTextField {
-        alignment: NSTextAlignment;
-    }
-}
-
-pub static PROP_STRINGVALUE: Prop<Label, Retained<NSTextField>, String> =
-    Prop::new(|view, text| {
-        view.setStringValue(&NSString::from_str(&text));
-        invalidate_layout(view);
+pub static PROP_ALIGNMENT: Prop<Label, NativeLabel, NSTextAlignment> =
+    Prop::new(|view, alignment| {
+        view.field.setAlignment(alignment);
     });
 
-pub static PROP_FONT_SIZE: Prop<Label, Retained<NSTextField>, f64> = Prop::new(|view, size| {
-    let font = view
-        .font()
-        .and_then(|font| NSFont::fontWithDescriptor_size(&font.fontDescriptor(), size))
-        .unwrap_or_else(|| NSFont::systemFontOfSize(size));
-    view.setFont(Some(&font));
-    invalidate_layout(view);
+pub static PROP_STRINGVALUE: Prop<Label, NativeLabel, String> = Prop::new(|view, text| {
+    view.field.setStringValue(&NSString::from_str(&text));
+    invalidate_layout(&view.field);
 });
 
-static PROP_COLOR: Prop<Label, Retained<NSTextField>, Color> = Prop::new(|view, color| {
-    view.setTextColor(Some(&native_color(color)));
+pub static PROP_FONT_SIZE: Prop<Label, NativeLabel, f64> = Prop::new(|view, size| {
+    view.font.size.set(Some(size));
+    view.apply_font();
 });
 
-static PROP_MAX_LINES: Prop<Label, Retained<NSTextField>, Option<usize>> =
-    Prop::new(|view, lines| {
-        use objc2_app_kit::NSLineBreakMode;
-        view.setMaximumNumberOfLines(
-            lines.map_or(0, |lines| lines.clamp(1, isize::MAX as usize) as isize),
-        );
-        view.setLineBreakMode(if lines.is_some() {
-            NSLineBreakMode::ByTruncatingTail
-        } else {
-            NSLineBreakMode::ByWordWrapping
-        });
-        invalidate_layout(view);
+static PROP_COLOR: Prop<Label, NativeLabel, Color> = Prop::new(|view, color| {
+    view.field.setTextColor(Some(&native_color(color)));
+});
+
+static PROP_MAX_LINES: Prop<Label, NativeLabel, Option<usize>> = Prop::new(|view, lines| {
+    use objc2_app_kit::NSLineBreakMode;
+    view.field.setMaximumNumberOfLines(
+        lines.map_or(0, |lines| lines.clamp(1, isize::MAX as usize) as isize),
+    );
+    view.field.setLineBreakMode(if lines.is_some() {
+        NSLineBreakMode::ByTruncatingTail
+    } else {
+        NSLineBreakMode::ByWordWrapping
     });
-
-static PROP_WEIGHT: Prop<Label, Retained<NSTextField>, FontWeight> = Prop::new(|view, weight| {
-    let size = view
-        .font()
-        .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
-    view.setFont(Some(&rich_font(size, weight)));
-    invalidate_layout(view);
+    invalidate_layout(&view.field);
 });
 
-static PROP_SELECTABLE: Prop<Label, Retained<NSTextField>, bool> = Prop::new(|view, selectable| {
+static PROP_WEIGHT: Prop<Label, NativeLabel, FontWeight> = Prop::new(|view, weight| {
+    view.font.weight.set(weight);
+    view.apply_font();
+});
+
+static PROP_FONT_FAMILY: Prop<Label, NativeLabel, FontFamily> = Prop::new(|view, family| {
+    view.font.family.set(family);
+    view.apply_font();
+});
+
+static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, selectable| {
     if !selectable {
-        view.abortEditing();
+        view.field.abortEditing();
     }
-    view.setSelectable(selectable);
+    view.field.setSelectable(selectable);
 });
 
 impl crate::widgets::Label for Label {
@@ -147,10 +191,12 @@ impl crate::widgets::Label for Label {
         let mut label = Self::new(move || text.read().text);
         label.view = label.view.bind_setup(move |view, ctx| {
             let pending = Rc::new(RefCell::new(String::new()));
-            let post = after_native_callback(view.mtm(), {
+            let post = after_native_callback(view.field.mtm(), {
                 let pending = pending.clone();
                 move || {
-                    let Some(window) = view.window() else { return };
+                    let Some(window) = view.field.window() else {
+                        return;
+                    };
                     let text = NSString::from_str(&pending.borrow());
                     let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);
                     // The notification takes a string and a numeric priority.
@@ -204,6 +250,10 @@ impl crate::widgets::Label for Label {
             .bind_theme_default("font_weight", |view, ctx, theme| {
                 PROP_WEIGHT
                     .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+            })
+            .bind_theme_default("font_family", |view, ctx, theme| {
+                PROP_FONT_FAMILY
+                    .bind_if_changed(ctx, view, move || theme.read().typography.body.font_family);
             });
         Self { view, rich: None }
     }
@@ -246,6 +296,17 @@ impl crate::widgets::Label for Label {
         }
         self.view = self.view.bind_keyed("font_size", move |view, ctx| {
             PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
+        });
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.font_family = Some(Box::new(family));
+            return self;
+        }
+        self.view = self.view.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
         });
         self
     }
@@ -306,7 +367,8 @@ fn apply_rich_text(
     });
     paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
     let size = style.font_size.unwrap_or_else(|| NSFont::systemFontSize());
-    let base_font = rich_font(size, style.font_weight.unwrap_or_default());
+    let family = style.font_family.unwrap_or_default();
+    let base_font = rich_font(size, style.font_weight.unwrap_or_default(), family);
     let color = style.color.map(native_color);
     unsafe {
         attributed.addAttribute_value_range(NSFontAttributeName, &base_font, full);
@@ -318,9 +380,10 @@ fn apply_rich_text(
         attributed.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, full);
         for (range, run) in crate::apple::rich_text::utf16_runs(content) {
             if run.weight.is_some() || run.italic {
-                let mut font = run
-                    .weight
-                    .map_or_else(|| base_font.clone(), |weight| rich_font(size, weight));
+                let mut font = run.weight.map_or_else(
+                    || base_font.clone(),
+                    |weight| rich_font(size, weight, family),
+                );
                 if run.italic {
                     font = NSFontManager::sharedFontManager(view.mtm())
                         .convertFont_toHaveTrait(&font, NSFontTraitMask::ItalicFontMask);
@@ -372,7 +435,7 @@ fn apply_rich_text(
     invalidate_layout(view);
 }
 
-pub(super) fn rich_font(size: f64, weight: FontWeight) -> Retained<NSFont> {
+pub(super) fn rich_font(size: f64, weight: FontWeight, family: FontFamily) -> Retained<NSFont> {
     use objc2_app_kit::{
         NSFontWeightBold, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
     };
@@ -385,7 +448,10 @@ pub(super) fn rich_font(size: f64, weight: FontWeight) -> Retained<NSFont> {
             FontWeight::Bold => NSFontWeightBold,
         }
     };
-    NSFont::systemFontOfSize_weight(size, native)
+    match family {
+        FontFamily::System => NSFont::systemFontOfSize_weight(size, native),
+        FontFamily::Monospace => NSFont::monospacedSystemFontOfSize_weight(size, native),
+    }
 }
 
 pub(super) fn native_color(color: Color) -> Retained<objc2_app_kit::NSColor> {

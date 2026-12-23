@@ -1,4 +1,4 @@
-use crate::widgets::{Color, HorizontalAlignment, LayoutDirection, WithModifier};
+use crate::widgets::{Color, HorizontalAlignment, LayoutDirection, TextStyle, WithModifier};
 use kale_core::{Component, Signal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,24 @@ pub enum FontWeight {
     Bold = 700,
 }
 
+/// Typeface family used for text rendering.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FontFamily {
+    /// The platform's default UI typeface.
+    #[default]
+    System,
+    /// The platform's built-in system monospace typeface.
+    Monospace,
+}
+
+impl Signal for FontFamily {
+    type Value = Self;
+
+    fn read(&self) -> Self {
+        *self
+    }
+}
+
 /// One status update. Change the revision for each new event, even when its
 /// visible text matches the previous event. Empty text clears the label.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,6 +73,17 @@ pub trait Label: Component + WithModifier + Sized + 'static {
     fn max_lines(self, lines: impl Signal<Value = Option<usize>> + 'static) -> Self;
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self;
     fn font_weight(self, weight: impl Signal<Value = FontWeight> + 'static) -> Self;
+    /// Selects the typeface family (`System` or `Monospace`).
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self;
+    /// Applies a [`TextStyle`]'s size, weight, and font family together.
+    fn text_style(self, style: impl Signal<Value = TextStyle> + 'static) -> Self {
+        let style = std::rc::Rc::new(style);
+        let size = style.clone();
+        let weight = style.clone();
+        self.font_size(move || size.read().font_size)
+            .font_weight(move || weight.read().font_weight)
+            .font_family(move || style.read().font_family)
+    }
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self;
     /// Allows the user to select and copy text natively.
     /// Defaults to `false` to preserve lightweight label behavior.

@@ -1,6 +1,6 @@
 use crate::Prop;
 use crate::widgets::secure_input::SecureModel;
-use crate::widgets::{self, NativeView, TextEditor};
+use crate::widgets::{self, FontFamily, NativeView, TextEditor};
 use gtk4::prelude::*;
 use kale_core::Signal;
 use std::rc::Rc;
@@ -37,5 +37,33 @@ impl widgets::SecureInput for SecureInput {
 
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
         self.bind(PLACEHOLDER, placeholder)
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.bind_keyed("font_family", move |view, ctx| {
+            let provider = gtk4::CssProvider::new();
+            #[allow(deprecated)]
+            view.style_context()
+                .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            if let Some(child) = view.first_child() {
+                #[allow(deprecated)]
+                child
+                    .style_context()
+                    .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let next = family.read();
+                if prev != Some(next) {
+                    let css = match next {
+                        FontFamily::System => "",
+                        FontFamily::Monospace => {
+                            "entry, passwordentry, text { font-family: monospace; }"
+                        }
+                    };
+                    provider.load_from_string(css);
+                }
+                next
+            });
+        })
     }
 }

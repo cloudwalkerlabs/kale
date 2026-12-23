@@ -3,11 +3,11 @@
 use crate::Prop;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::{
-    self, Edit, EditOrigin, FocusHandle, NativeView, ReturnKey, Selection, TextEditor,
+    self, Edit, EditOrigin, FocusHandle, FontFamily, NativeView, ReturnKey, Selection, TextEditor,
 };
 use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::Controls::{
-    TextBox, TextChangedEventArgs, TextChangedEventHandler, TextCompositionEndedEventArgs,
+    Control, TextBox, TextChangedEventArgs, TextChangedEventHandler, TextCompositionEndedEventArgs,
     TextCompositionStartedEventArgs,
 };
 use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
@@ -24,6 +24,20 @@ pub type TextInput = NativeView<super::NativeViewHandle, TextBox>;
 
 pub static PROP_FONT_SIZE: Prop<TextInput, TextBox, f64> = Prop::new(|textbox, size| {
     super::ignore_error(textbox.SetFontSize(size));
+    super::ignore_error(textbox.InvalidateMeasure());
+});
+
+static PROP_FONT_FAMILY: Prop<TextInput, TextBox, FontFamily> = Prop::new(|textbox, family| {
+    if let Ok(prop) = Control::FontFamilyProperty() {
+        match family {
+            FontFamily::System => super::ignore_error(textbox.ClearValue(&prop)),
+            FontFamily::Monospace => {
+                if let Ok(font) = super::label::monospace_font_family() {
+                    super::ignore_error(textbox.SetValue(&prop, &font));
+                }
+            }
+        }
+    }
     super::ignore_error(textbox.InvalidateMeasure());
 });
 
@@ -437,6 +451,12 @@ impl widgets::TextInput for TextInput {
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.bind(PROP_FONT_SIZE, size)
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
+        })
     }
 
     fn color(self, color: impl Signal<Value = crate::widgets::Color> + 'static) -> Self {
