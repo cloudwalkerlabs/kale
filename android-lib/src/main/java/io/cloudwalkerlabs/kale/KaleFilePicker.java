@@ -17,21 +17,74 @@ import androidx.activity.result.contract.ActivityResultContracts;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Single-use bridge between the host activity's result registry and Rust. */
 final class KaleFilePicker {
+    static final String DEFAULT_DISPLAY_NAME = "Selected document";
+
+    private static final ExecutorService METADATA_EXECUTOR =
+            Executors.newCachedThreadPool(runnable -> {
+                Thread thread = new Thread(runnable, "kale-file-picker-metadata");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    interface Completion {
+        void run();
+
+        void release();
+    }
+
+    interface Descriptor {
+        int fd();
+
+        void checkError() throws IOException;
+
+        void close() throws IOException;
+    }
+
+    interface DocumentSource {
+        String queryDisplayName();
+
+        Descriptor open() throws IOException;
+    }
+
     private ActivityResultLauncher<Intent> launcher;
-    private NativeCallback callback;
+    private Completion callback;
     private Document document;
     private String error;
     private final ContentResolver resolver;
+    private final Executor mainExecutor;
+    private final Executor metadataExecutor;
 
     KaleFilePicker(Activity activity) {
-        resolver = activity.getApplicationContext().getContentResolver();
+        this(
+                activity.getApplicationContext().getContentResolver(),
+                new Handler(Looper.getMainLooper())::post,
+                METADATA_EXECUTOR);
+    }
+
+    KaleFilePicker(ContentResolver resolver, Executor mainExecutor, Executor metadataExecutor) {
+        this.resolver = resolver;
+        this.mainExecutor = mainExecutor;
+        this.metadataExecutor = metadataExecutor;
     }
 
     String launch(Activity activity, NativeCallback completion) {
-        callback = completion;
+        setCallback(new Completion() {
+            @Override
+            public void run() {
+                completion.run();
+            }
+
+            @Override
+            public void release() {
+                completion.release();
+            }
+        });
         if (!(activity instanceof ActivityResultRegistryOwner)) {
             abandon();
             return "The host activity must provide an ActivityResultRegistry";
@@ -55,26 +108,78 @@ final class KaleFilePicker {
         }
     }
 
+    void setCallback(Completion completion) {
+        callback = completion;
+    }
+
     private void onResult(ActivityResult result) {
-        NativeCallback completion = callback;
-        callback = null;
         // Let the registry finish dispatching before unregistering this key.
-        new Handler(Looper.getMainLooper()).post(this::unregister);
+        mainExecutor.execute(this::unregister);
+        if (callback == null) {
+            return;
+        }
+        if (result.getResultCode() == Activity.RESULT_OK) {
+            Intent data = result.getData();
+            Uri uri = data == null ? null : data.getData();
+            if (uri == null) {
+                finishWithError("The Android document picker returned no URI");
+            } else {
+                resolveDocument(new ContentResolverSource(resolver, uri));
+            }
+        } else if (result.getResultCode() == Activity.RESULT_CANCELED) {
+            finishNow();
+        } else {
+            finishWithError("Unexpected Android document picker result");
+        }
+    }
+
+    void resolveDocument(DocumentSource source) {
+        if (callback == null) {
+            return;
+        }
+        try {
+            metadataExecutor.execute(() -> {
+                String name = DEFAULT_DISPLAY_NAME;
+                try {
+                    String resolvedName = source.queryDisplayName();
+                    if (resolvedName != null && !resolvedName.isEmpty()) {
+                        name = resolvedName;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Some document providers expose a stream without metadata.
+                } finally {
+                    Document resolved = new Document(source, name);
+                    mainExecutor.execute(() -> finishWithDocument(resolved));
+                }
+            });
+        } catch (RuntimeException ignored) {
+            finishWithDocument(new Document(source, DEFAULT_DISPLAY_NAME));
+        }
+    }
+
+    private void finishWithDocument(Document resolved) {
+        if (callback == null) {
+            return;
+        }
+        document = resolved;
+        finishNow();
+    }
+
+    private void finishWithError(String message) {
+        if (callback == null) {
+            return;
+        }
+        error = message;
+        finishNow();
+    }
+
+    private void finishNow() {
+        Completion completion = callback;
+        callback = null;
         if (completion == null) {
             return;
         }
         try {
-            if (result.getResultCode() == Activity.RESULT_OK) {
-                Intent data = result.getData();
-                Uri uri = data == null ? null : data.getData();
-                if (uri == null) {
-                    error = "The Android document picker returned no URI";
-                } else {
-                    document = new Document(resolver, uri);
-                }
-            } else if (result.getResultCode() != Activity.RESULT_CANCELED) {
-                error = "Unexpected Android document picker result";
-            }
             completion.run();
         } finally {
             completion.release();
@@ -93,6 +198,9 @@ final class KaleFilePicker {
             callback.release();
             callback = null;
         }
+        if (launcher != null) {
+            mainExecutor.execute(this::unregister);
+        }
     }
 
     Document document() {
@@ -103,16 +211,24 @@ final class KaleFilePicker {
         return error;
     }
 
-    static final class Document {
+    private static String formatException(Throwable exception) {
+        String message = exception.getMessage();
+        return (message == null || message.isEmpty())
+                ? exception.getClass().getSimpleName()
+                : message;
+    }
+
+    private static final class ContentResolverSource implements DocumentSource {
         private final ContentResolver resolver;
         private final Uri uri;
 
-        Document(ContentResolver resolver, Uri uri) {
+        ContentResolverSource(ContentResolver resolver, Uri uri) {
             this.resolver = resolver;
             this.uri = uri;
         }
 
-        String displayName() {
+        @Override
+        public String queryDisplayName() {
             try (Cursor cursor = resolver.query(
                     uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
                 if (cursor != null && cursor.moveToFirst()) {
@@ -127,15 +243,96 @@ final class KaleFilePicker {
             } catch (RuntimeException ignored) {
                 // Some document providers expose a stream without metadata.
             }
-            return "Selected document";
+            return DEFAULT_DISPLAY_NAME;
         }
 
-        int openFd() throws IOException {
-            try (ParcelFileDescriptor file = resolver.openFileDescriptor(uri, "r")) {
-                if (file == null) {
-                    throw new IOException("The document provider returned no descriptor");
+        @Override
+        public Descriptor open() throws IOException {
+            ParcelFileDescriptor file = resolver.openFileDescriptor(uri, "r");
+            if (file == null) {
+                throw new IOException("The document provider returned no descriptor");
+            }
+            try {
+                return new ParcelDescriptor(file);
+            } catch (RuntimeException exception) {
+                try {
+                    file.close();
+                } catch (IOException | RuntimeException suppressed) {
+                    exception.addSuppressed(suppressed);
                 }
-                return file.detachFd();
+                throw exception;
+            }
+        }
+    }
+
+    private static final class ParcelDescriptor implements Descriptor {
+        private final ParcelFileDescriptor file;
+        private final int fd;
+
+        ParcelDescriptor(ParcelFileDescriptor file) {
+            this.file = file;
+            this.fd = file.getFd();
+        }
+
+        @Override
+        public int fd() {
+            return fd;
+        }
+
+        @Override
+        public void checkError() throws IOException {
+            file.checkError();
+        }
+
+        @Override
+        public void close() throws IOException {
+            file.close();
+        }
+    }
+
+    static final class Document {
+        private final DocumentSource source;
+        private final String displayName;
+
+        Document(DocumentSource source, String displayName) {
+            this.source = source;
+            this.displayName = displayName;
+        }
+
+        String displayName() {
+            return displayName;
+        }
+
+        OpenDocument open() throws IOException {
+            return new OpenDocument(source.open());
+        }
+    }
+
+    static final class OpenDocument {
+        private final Descriptor descriptor;
+
+        OpenDocument(Descriptor descriptor) {
+            this.descriptor = descriptor;
+        }
+
+        int fd() {
+            return descriptor.fd();
+        }
+
+        String checkError() {
+            try {
+                descriptor.checkError();
+                return null;
+            } catch (IOException | RuntimeException exception) {
+                return formatException(exception);
+            }
+        }
+
+        void close() {
+            try {
+                descriptor.close();
+            } catch (IOException | RuntimeException ignored) {
+                // Rust Drop cannot propagate close errors.
             }
         }
     }
