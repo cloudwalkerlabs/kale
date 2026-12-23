@@ -90,6 +90,7 @@ struct Ivars {
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
     placeholder: RefCell<Option<Retained<NSString>>>,
     placeholder_color: RefCell<Option<Retained<NSColor>>>,
+    placeholder_font: RefCell<Option<Retained<NSFont>>>,
     reveal_selection: OnceCell<Rc<dyn Fn()>>,
 }
 
@@ -120,7 +121,13 @@ define_class!(
                     .borrow()
                     .clone()
                     .unwrap_or_else(NSColor::placeholderTextColor);
-                let font = self.font().unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
+                let font = self
+                    .ivars()
+                    .placeholder_font
+                    .borrow()
+                    .clone()
+                    .or_else(|| self.font())
+                    .unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
                 let attrs = unsafe {
                     NSDictionary::from_slices(
                         &[NSForegroundColorAttributeName, NSFontAttributeName],
@@ -777,6 +784,16 @@ impl Component for TextInput {
             let current = (content, size, family, color);
             let update_runs =
                 shared.formatting_dirty.replace(false) || projected.as_ref() != Some(&current);
+            if projected
+                .as_ref()
+                .is_none_or(|(_, old_size, old_family, _)| {
+                    *old_size != size || *old_family != family
+                })
+            {
+                *view.ivars().placeholder_font.borrow_mut() =
+                    Some(super::label::rich_font(size, FontWeight::Regular, family));
+                view.setNeedsDisplay(true);
+            }
             view.show_formatting(&current.0, typing, size, family, color, update_runs);
             view.setInsertionPointColor(Some(&super::label::native_color(color)));
             projected = Some(current);
