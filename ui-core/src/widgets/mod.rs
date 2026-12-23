@@ -74,7 +74,6 @@ pub use alert::{Alert, AlertAction, AlertActionRole, AlertPlatform};
 pub use box_with_bounds::{BoxWithBounds, StackWithBounds};
 
 #[cfg(any(
-    test,
     feature = "appkit",
     feature = "uikit",
     feature = "android",

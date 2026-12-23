@@ -58,3 +58,28 @@ pub(crate) fn button_icon_size(asset: VectorAsset, target: f32) -> (f32, f32) {
         (target, target)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(width: f32, height: f32) -> VectorAsset {
+        VectorAsset {
+            name: "kale_test_icon",
+            width,
+            height,
+            light_bytes: None,
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        }
+    }
+
+    #[test]
+    fn button_icon_size_scales_preserving_aspect_ratio() {
+        assert_eq!(button_icon_size(asset(24.0, 24.0), 16.0), (16.0, 16.0));
+        assert_eq!(button_icon_size(asset(32.0, 16.0), 16.0), (16.0, 8.0));
+        assert_eq!(button_icon_size(asset(12.0, 24.0), 16.0), (8.0, 16.0));
+        assert_eq!(button_icon_size(asset(0.0, 0.0), 16.0), (16.0, 16.0));
+    }
+}
