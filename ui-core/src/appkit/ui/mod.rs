@@ -9,6 +9,7 @@ pub mod button;
 pub mod canvas;
 pub mod divider;
 mod drawer;
+mod file_picker;
 pub mod flex;
 pub mod image_codec;
 pub mod image_view;

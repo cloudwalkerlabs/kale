@@ -419,6 +419,7 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             let host = host.clone();
             move || host.removeFromSuperview()
         });
+        super::file_picker::provide_host(ctx, &host);
         setup(ctx);
         ctx.create_effect(move |_, _| {
             host.set_content(current_view.read().map(|(view, modifier)| {
@@ -538,6 +539,7 @@ impl Component for Window {
         let host = MountHost::with_constraints(mtm, rect, true);
         host.setAutoresizesSubviews(false);
         window.setContentView(Some(&host));
+        super::file_picker::provide_host(ctx, &host);
         if let Some(content_layout_guide) = window
             .contentLayoutGuide()
             .and_then(|guide| guide.downcast::<NSLayoutGuide>().ok())
