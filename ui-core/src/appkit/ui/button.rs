@@ -11,7 +11,7 @@ use objc2::{ClassType, sel};
 use objc2_app_kit::{NSButton, NSCellImagePosition, NSColor, NSImageScaling, NSView};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
-const BUTTON_ICON_PT: f32 = 16.0;
+const BUTTON_ICON_PT: f32 = 14.0;
 
 pub struct Button {
     view: NativeView<Retained<NSView>, Retained<NSButton>>,
@@ -64,7 +64,7 @@ impl Component for Button {
         button.setBordered(role != ButtonRole::Plain);
         if let Some(icon) = icon {
             button.setImageHugsTitle(true);
-            button.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+            button.setImageScaling(NSImageScaling::ScaleProportionallyDown);
             let button_for_content = button.clone();
             let color_scheme = ctx.use_context(&COLOR_SCHEME);
             ctx.create_effect(move |_, _| {
