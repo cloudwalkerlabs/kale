@@ -73,6 +73,14 @@ pub use accessibility::{Accessibility, AccessibilityRole, NativeAccessibility};
 pub use alert::{Alert, AlertAction, AlertActionRole, AlertPlatform};
 pub use box_with_bounds::{BoxWithBounds, StackWithBounds};
 
+#[cfg(any(
+    feature = "appkit",
+    feature = "uikit",
+    feature = "android",
+    feature = "gtk",
+    feature = "winui",
+))]
+pub(crate) use button::button_icon_size;
 pub use button::{Button, ButtonRole};
 pub use canvas::{
     Canvas, CanvasSize, DrawCommand, DrawContext, LineCap, LineJoin, Path, PathSegment, Point,

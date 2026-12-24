@@ -162,6 +162,10 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let alignment = ctx.create_signal(4usize);
     let checked = ctx.create_signal(false);
     let toggle_events = ctx.create_signal(0usize);
+    let sync_count = ctx.create_signal(0usize);
+    let starred = ctx.create_signal(false);
+    let locked = ctx.create_signal(false);
+    let last_action = ctx.create_signal("Ready".to_string());
     let color_scheme = ctx.use_context(&COLOR_SCHEME);
     let toast = use_toast(ctx);
     if let Some(toast) = &toast {
@@ -189,19 +193,246 @@ fn widgets_demo(ctx: &mut SetupContext) {
     let column = FlexProps {
         direction: FlexDirection::Column,
         align_items: AlignItems::Stretch,
-        gap: FlexUnit::Absolute(12),
+        gap: FlexUnit::Absolute(10),
         ..Default::default()
     };
     let row = FlexProps {
         direction: FlexDirection::Row,
         align_items: AlignItems::Center,
-        gap: FlexUnit::Absolute(12),
+        gap: FlexUnit::Absolute(10),
+        ..Default::default()
+    };
+    let compact_row = FlexProps {
+        direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        gap: FlexUnit::Absolute(8),
         ..Default::default()
     };
 
     ctx.child(Flex::new(column.into_signal()).with_child(move |_| {
         Flex::new(column.into_signal())
-            .modifier(Modifier::new().paddings(EdgeInsets::all(16)))
+            .modifier(Modifier::new().paddings(EdgeInsets::all(14)))
+            .with_child({
+                let sync_count = sync_count.clone();
+                let starred = starred.clone();
+                let locked = locked.clone();
+                let last_action = last_action.clone();
+                move |_| {
+                    Flex::new(
+                        FlexProps {
+                            direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            gap: FlexUnit::Absolute(8),
+                            ..Default::default()
+                        }
+                        .into_signal(),
+                    )
+                    .modifier(Modifier::new().paddings(EdgeInsets::all(10)))
+                    .surface_style(
+                        SurfaceStyle {
+                            background: Some(Color::SecondaryBackground),
+                            corner_radius: 10.0,
+                            border: Some((1.0, Color::Separator)),
+                            ..Default::default()
+                        }
+                        .into_signal(),
+                    )
+                    .with_child({
+                        let last_action = last_action.clone();
+                        let sync_count = sync_count.clone();
+                        let locked = locked.clone();
+                        move |_| {
+                            Label::new(move || {
+                                let vault = if locked.read() { "Locked" } else { "Unlocked" };
+                                format!(
+                                    "Actions & Tooltips · {} · Syncs: {} · {vault}",
+                                    last_action.read(),
+                                    sync_count.read()
+                                )
+                            })
+                            .font_size(13.0)
+                            .font_weight(FontWeight::Semibold.into_signal())
+                        }
+                    })
+                    .with_child({
+                        let sync_count = sync_count.clone();
+                        let starred = starred.clone();
+                        let last_action = last_action.clone();
+                        move |_| {
+                            Flex::new(compact_row.into_signal())
+                                .with_child({
+                                    let last_action = last_action.clone();
+                                    move |_| {
+                                        Button::new("Copy", move || {
+                                            last_action.update("Copied".to_string());
+                                        })
+                                        .icon(assets::icons::COPY)
+                                        .modifier(
+                                            Modifier::new().tooltip("Copy password to clipboard"),
+                                        )
+                                    }
+                                })
+                                .with_child({
+                                    let sync_count = sync_count.clone();
+                                    let last_action = last_action.clone();
+                                    move |_| {
+                                        let sync_tip = sync_count.clone();
+                                        let sync_tap = sync_count.clone();
+                                        Button::new("Sync Now", move || {
+                                            let next = sync_tap.read() + 1;
+                                            sync_tap.update(next);
+                                            last_action.update(format!("Synced #{next}"));
+                                        })
+                                        .icon(assets::icons::SYNC)
+                                        .role(ButtonRole::Primary)
+                                        .modifier(
+                                            Modifier::new().tooltip(move || {
+                                                format!(
+                                                    "Synchronize vault ({} completed)",
+                                                    sync_tip.read()
+                                                )
+                                            }),
+                                        )
+                                    }
+                                })
+                                .with_child({
+                                    let starred = starred.clone();
+                                    let last_action = last_action.clone();
+                                    move |_| {
+                                        let star_title = starred.clone();
+                                        let star_icon = starred.clone();
+                                        let star_tip = starred.clone();
+                                        let star_tap = starred.clone();
+                                        Button::new(
+                                            move || {
+                                                if star_title.read() {
+                                                    "Starred".to_string()
+                                                } else {
+                                                    "Star".to_string()
+                                                }
+                                            },
+                                            move || {
+                                                let next = !star_tap.read();
+                                                star_tap.update(next);
+                                                last_action.update(if next {
+                                                    "Starred".to_string()
+                                                } else {
+                                                    "Unstarred".to_string()
+                                                });
+                                            },
+                                        )
+                                        .icon(move || {
+                                            if star_icon.read() {
+                                                assets::icons::STAR_FILLED
+                                            } else {
+                                                assets::icons::STAR
+                                            }
+                                        })
+                                        .modifier(
+                                            Modifier::new().tooltip(move || {
+                                                if star_tip.read() {
+                                                    "Remove from favorites".to_string()
+                                                } else {
+                                                    "Mark as favorite".to_string()
+                                                }
+                                            }),
+                                        )
+                                    }
+                                })
+                        }
+                    })
+                    .with_child({
+                        let locked = locked.clone();
+                        let last_action = last_action.clone();
+                        move |_| {
+                            Flex::new(compact_row.into_signal())
+                                .with_child({
+                                    let locked = locked.clone();
+                                    let last_action = last_action.clone();
+                                    move |_| {
+                                        let lock_tip = locked.clone();
+                                        let lock_tap = locked.clone();
+                                        Button::new("", move || {
+                                            let next = !lock_tap.read();
+                                            lock_tap.update(next);
+                                            last_action.update(if next {
+                                                "Vault locked".to_string()
+                                            } else {
+                                                "Vault unlocked".to_string()
+                                            });
+                                        })
+                                        .icon(assets::icons::LOCK)
+                                        .modifier(
+                                            Modifier::new()
+                                                .accessibility(
+                                                    Accessibility::new().label("Lock vault"),
+                                                )
+                                                .tooltip(move || {
+                                                    if lock_tip.read() {
+                                                        "Unlock vault".to_string()
+                                                    } else {
+                                                        "Lock vault".to_string()
+                                                    }
+                                                }),
+                                        )
+                                    }
+                                })
+                                .with_child({
+                                    let last_action = last_action.clone();
+                                    move |_| {
+                                        Button::new("", move || {
+                                            last_action.update("Search opened".to_string());
+                                        })
+                                        .icon(assets::icons::SEARCH)
+                                        .modifier(
+                                            Modifier::new()
+                                                .accessibility(
+                                                    Accessibility::new().label("Search entries"),
+                                                )
+                                                .tooltip("Search entries"),
+                                        )
+                                    }
+                                })
+                                .with_child({
+                                    let last_action = last_action.clone();
+                                    move |_| {
+                                        Button::new("", move || {
+                                            last_action.update("Settings opened".to_string());
+                                        })
+                                        .icon(assets::icons::SETTINGS)
+                                        .role(ButtonRole::Plain)
+                                        .modifier(
+                                            Modifier::new()
+                                                .accessibility(
+                                                    Accessibility::new().label("Settings"),
+                                                )
+                                                .tooltip("Open settings"),
+                                        )
+                                    }
+                                })
+                                .with_child(|_| {
+                                    Button::new("", || {})
+                                        .icon(assets::icons::COPY)
+                                        .enabled(false)
+                                        .modifier(
+                                            Modifier::new()
+                                                .accessibility(
+                                                    Accessibility::new().label("Copy unavailable"),
+                                                )
+                                                .tooltip("Copy unavailable"),
+                                        )
+                                })
+                                .with_child(|_| {
+                                    Button::new("Disabled", || {})
+                                        .icon(assets::icons::SYNC)
+                                        .role(ButtonRole::Primary)
+                                        .enabled(false)
+                                        .modifier(Modifier::new().tooltip("Sync disabled"))
+                                })
+                        }
+                    })
+                }
+            })
             .with_child({
                 let value = value.clone();
                 move |_| {

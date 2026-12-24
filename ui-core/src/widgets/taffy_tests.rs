@@ -1266,3 +1266,60 @@ fn max_width_clamps_child_contribution_to_parent_intrinsic_width() {
     );
     assert_eq!(nested_measured.size.width, 496.0);
 }
+
+#[test]
+fn updating_tooltip_modifier_does_not_trigger_taffy_relayout() {
+    use std::cell::Cell;
+    use std::task::{Context, Waker};
+
+    let mut h = Harness::new(row());
+    let tooltip = h.root.create_signal("Initial tooltip".to_string());
+    let width = h.root.create_signal(80usize);
+    let invalidations = Rc::new(Cell::new(0usize));
+    let tracker = h.root.create_fn_tracking({
+        let invalidations = Rc::clone(&invalidations);
+        move || invalidations.set(invalidations.get() + 1)
+    });
+
+    let child = h.new_component();
+    h.insert(
+        &child,
+        FakeView::fixed(1, 40.0, 24.0),
+        Modifier::new()
+            .width(width.clone())
+            .tooltip(tooltip.clone()),
+    );
+
+    tracker.run_tracking(|| {
+        h.tree.compute_layout(
+            RunMode::PerformLayout,
+            Size {
+                width: Some(200.0),
+                height: Some(100.0),
+            },
+            Size {
+                width: AvailableSpace::Definite(200.0),
+                height: AvailableSpace::Definite(100.0),
+            },
+            RequestedAxis::Both,
+        );
+    });
+
+    let scope = h.root.scope();
+    let mut cx = Context::from_waker(Waker::noop());
+
+    // Updating the tooltip signal must not dirty layout tracking.
+    tooltip.update("Updated tooltip".to_string());
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 0);
+
+    // Clearing the tooltip via empty string also must not dirty layout tracking.
+    tooltip.update(String::new());
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 0);
+
+    // By contrast, updating a layout modifier DOES trigger relayout.
+    width.update(120usize);
+    scope.tick(&mut cx);
+    assert_eq!(invalidations.get(), 1);
+}

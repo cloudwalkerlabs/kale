@@ -1,21 +1,31 @@
 use crate::Prop;
 use crate::widgets::{
-    self, ButtonRole, Color, Modifier, NativeView, WithModifier, contrasting_foreground,
-    shade_color, use_theme,
+    self, ButtonRole, COLOR_SCHEME, Color, ColorScheme, Modifier, NativeView, VectorAsset,
+    WithModifier, button_icon_size, contrasting_foreground, shade_color, use_theme,
 };
 use kale_core::{Component, SetupContext, Signal};
-use naui_winui3::Microsoft::UI::Xaml::Controls::{Button as XamlButton, Control, TextBlock};
+use naui_winui3::Microsoft::UI::Xaml::Controls::{
+    Button as XamlButton, Control, Image as XamlImage, Orientation, StackPanel, TextBlock,
+};
+use naui_winui3::Microsoft::UI::Xaml::Media::{Brush, Stretch};
 use naui_winui3::Microsoft::UI::Xaml::{
-    Application, Media::Brush, ResourceDictionary, RoutedEventArgs, RoutedEventHandler, Style,
+    Application, HorizontalAlignment, ResourceDictionary, RoutedEventArgs, RoutedEventHandler,
+    Style, Thickness, VerticalAlignment, Visibility,
 };
 use std::cell::RefCell;
+use std::rc::Rc;
 use windows::Foundation::PropertyValue;
 use windows_core::{IInspectable, Interface};
 
+const BUTTON_ICON_PX: f32 = 16.0;
+
 pub struct Button {
     view: NativeView<super::NativeViewHandle, XamlButton>,
+    title: Box<dyn Signal<Value = String>>,
+    icon: Option<Box<dyn Signal<Value = VectorAsset>>>,
+    enabled: Option<Rc<dyn Signal<Value = bool>>>,
     role: ButtonRole,
-    accent: Option<Box<dyn Signal<Value = Color>>>,
+    accent: Option<Rc<dyn Signal<Value = Color>>>,
 }
 
 impl Button {
@@ -186,17 +196,29 @@ impl WithModifier for Button {
 
 impl Component for Button {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
-        let Self { view, role, accent } = *self;
+        let Self {
+            view,
+            title,
+            icon,
+            enabled,
+            role,
+            accent,
+        } = *self;
+        let (view, icon) = match icon {
+            Some(icon) => (view, Some((title, icon))),
+            None => (view.bind_first(PROP_CONTENT, title), None),
+        };
         let button = view.setup_in_component(ctx);
+        let theme = use_theme(ctx);
         match role {
             ButtonRole::Primary => {
                 apply_style(&button, "AccentButtonStyle");
-                if let Some(accent) = accent {
+                if let Some(accent) = accent.clone() {
                     let button = button.clone();
                     ctx.create_effect(move |_, had_override: Option<bool>| {
                         apply_primary_accent(&button, accent.read(), had_override.unwrap_or(false))
                     });
-                } else if let Some(theme) = use_theme(ctx) {
+                } else if let Some(theme) = theme.clone() {
                     let button = button.clone();
                     ctx.create_effect(move |_, had_override: Option<bool>| {
                         apply_primary_accent(
@@ -212,8 +234,93 @@ impl Component for Button {
                 if let Ok(brush) = super::label::color_brush(Color::Destructive) {
                     super::ignore_error(button.SetBackground(&brush));
                 }
+                if let Ok(fg) = super::label::color_brush(Color::OnAccent) {
+                    super::ignore_error(button.SetForeground(&fg));
+                }
             }
             ButtonRole::Default => {}
+        }
+
+        if let Some(enabled) = enabled.clone() {
+            PROP_ENABLED.bind(ctx, button.clone(), enabled);
+        }
+
+        if let Some((title, icon)) = icon {
+            let panel = StackPanel::new().expect("failed to create WinUI Button icon StackPanel");
+            super::ignore_error(panel.SetOrientation(Orientation::Horizontal));
+            super::ignore_error(panel.SetHorizontalAlignment(HorizontalAlignment::Center));
+            super::ignore_error(panel.SetVerticalAlignment(VerticalAlignment::Center));
+
+            let img = XamlImage::new().expect("failed to create WinUI Button icon Image");
+            super::ignore_error(img.SetStretch(Stretch::Uniform));
+            super::ignore_error(img.SetVerticalAlignment(VerticalAlignment::Center));
+
+            let label = TextBlock::new().expect("failed to create WinUI Button label");
+            super::ignore_error(label.SetVerticalAlignment(VerticalAlignment::Center));
+
+            if let Ok(children) = panel.Children() {
+                super::ignore_error(children.Append(&super::to_element(&img)));
+                super::ignore_error(children.Append(&super::to_element(&label)));
+            }
+            super::ignore_error(button.SetContent(&panel));
+
+            let color_scheme = ctx.use_context(&COLOR_SCHEME);
+            let button_for_content = button.clone();
+            ctx.create_effect(move |_, _| {
+                let text = title.read();
+                let asset = icon.read();
+                let scheme = color_scheme
+                    .as_ref()
+                    .map(Signal::read)
+                    .unwrap_or(ColorScheme::Light);
+                let is_enabled = enabled.as_ref().is_none_or(|e| e.read());
+
+                let (w, h) = button_icon_size(asset, BUTTON_ICON_PX);
+                super::ignore_error(img.SetWidth(f64::from(w)));
+                super::ignore_error(img.SetHeight(f64::from(h)));
+
+                let tint = match role {
+                    ButtonRole::Primary => {
+                        let resolved = accent
+                            .as_ref()
+                            .map(|a| a.read())
+                            .or_else(|| theme.as_ref().map(|t| t.read().colors.accent));
+                        match resolved {
+                            Some(color) if color != Color::Accent => contrasting_foreground(color),
+                            _ => Color::OnAccent,
+                        }
+                    }
+                    ButtonRole::Destructive => Color::OnAccent,
+                    ButtonRole::Default | ButtonRole::Plain => Color::Label,
+                };
+                super::image::apply_vector_icon(&img, asset, Some(tint), scheme);
+                if !is_enabled {
+                    let current = img.Opacity().unwrap_or(1.0);
+                    super::ignore_error(img.SetOpacity(current * 0.45));
+                }
+
+                let has_title = !text.is_empty();
+                super::ignore_error(label.SetText(&super::hstring(&text)));
+                super::ignore_error(label.SetVisibility(if has_title {
+                    Visibility::Visible
+                } else {
+                    Visibility::Collapsed
+                }));
+                super::ignore_error(panel.SetSpacing(if has_title { 8.0 } else { 0.0 }));
+                if has_title {
+                    if let Ok(prop) = Control::PaddingProperty() {
+                        super::ignore_error(button_for_content.ClearValue(&prop));
+                    }
+                } else {
+                    super::ignore_error(button_for_content.SetPadding(Thickness {
+                        Left: 8.0,
+                        Top: 6.0,
+                        Right: 8.0,
+                        Bottom: 6.0,
+                    }));
+                }
+                super::ignore_error(button_for_content.InvalidateMeasure());
+            });
         }
     }
 }
@@ -251,11 +358,18 @@ impl widgets::Button for Button {
                 |_, _| {},
                 Default::default(),
                 &super::VIEW_REGISTRY_KEY,
-            )
-            .bind(PROP_CONTENT, title),
+            ),
+            title: Box::new(title),
+            icon: None,
+            enabled: None,
             role: ButtonRole::Default,
             accent: None,
         }
+    }
+
+    fn icon(mut self, asset: impl Signal<Value = VectorAsset> + 'static) -> Self {
+        self.icon = Some(Box::new(asset));
+        self
     }
 
     fn role(mut self, role: ButtonRole) -> Self {
@@ -264,12 +378,12 @@ impl widgets::Button for Button {
     }
 
     fn accent(mut self, color: impl Signal<Value = Color> + 'static) -> Self {
-        self.accent = Some(Box::new(color));
+        self.accent = Some(Rc::new(color));
         self
     }
 
     fn enabled(mut self, value: impl Signal<Value = bool> + 'static) -> Self {
-        self.view = self.view.bind(PROP_ENABLED, value);
+        self.enabled = Some(Rc::new(value));
         self
     }
 }

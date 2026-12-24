@@ -165,6 +165,9 @@ pub(super) fn apply_vector_icon(
         ColorScheme::Light => asset.light_bytes,
     };
     let Some(raw_svg) = raw_svg else {
+        if let Ok(source) = XamlImage::SourceProperty() {
+            super::ignore_error(image.ClearValue(&source));
+        }
         return;
     };
     let (bytes, opacity) = match tint {

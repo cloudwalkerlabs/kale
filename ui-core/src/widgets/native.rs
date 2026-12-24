@@ -40,6 +40,7 @@ where
 
         let native_view = create(ctx);
         let accessibility = modifier.get_accessibility();
+        let tooltip = modifier.get_tooltip();
         let registry = ctx.use_context(registry_key);
 
         if let Some(registry) = registry.read() {
@@ -51,6 +52,10 @@ where
 
         if let Some(accessibility) = accessibility {
             BN::bind_accessibility(ctx, to_base(native_view.clone()), accessibility);
+        }
+
+        if let Some(tooltip) = tooltip {
+            BN::bind_tooltip(ctx, to_base(native_view.clone()), tooltip);
         }
 
         for binder in prop_binders {
@@ -99,6 +104,22 @@ where
         self.bind_setup(move |view, ctx| {
             prop.bind(ctx, view, value);
         })
+    }
+
+    /// Registers a constructor default before the caller's property bindings.
+    #[allow(dead_code)] // Used by native button backends.
+    pub(crate) fn bind_first<FrameworkType: 'static, ValueType: 'static>(
+        mut self,
+        prop: Prop<FrameworkType, N, ValueType>,
+        value: impl Signal<Value = ValueType> + 'static,
+    ) -> Self {
+        self.prop_binders.insert(
+            0,
+            Box::new(move |view, ctx| {
+                prop.bind(ctx, view, value);
+            }),
+        );
+        self
     }
 
     pub(crate) fn bind_setup(mut self, setup: impl FnOnce(N, &mut SetupContext) + 'static) -> Self {
@@ -156,5 +177,32 @@ where
 {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         (*self).setup_in_component(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn caller_binding_runs_after_constructor_default() {
+        static REGISTRY: ContextKey<Rc<dyn NativeViewRegistry<()>>> = ContextKey::new();
+        const VALUE: Prop<(), Rc<Cell<i32>>, i32> = Prop::new(|view, value| view.set(value));
+
+        let scope = ReactiveScope::new();
+        let mut ctx = SetupContext::new_root(&scope);
+        let view = NativeView::from_parts(
+            |_| Rc::new(Cell::new(0)),
+            |_| (),
+            |_, _| {},
+            Modifier::default(),
+            &REGISTRY,
+        )
+        .bind(VALUE, 2)
+        .bind_first(VALUE, 1)
+        .setup_in_component(&mut ctx);
+
+        assert_eq!(view.get(), 2);
     }
 }

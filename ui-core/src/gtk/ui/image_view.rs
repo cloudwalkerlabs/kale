@@ -9,7 +9,7 @@ use gtk4::accessible::AccessibleExtManual;
 use gtk4::gdk::{self, Texture};
 use gtk4::graphene;
 use gtk4::prelude::{AccessibleExt, PaintableExt, SnapshotExt, WidgetExt};
-use gtk4::subclass::prelude::PaintableImpl;
+use gtk4::subclass::prelude::{PaintableImpl, SymbolicPaintableImpl};
 use kale_core::{Signal, SignalExt};
 use std::cell::RefCell;
 
@@ -102,30 +102,19 @@ mod imp {
     impl ObjectSubclass for VectorPaintable {
         const NAME: &'static str = "KaleVectorPaintable";
         type Type = super::VectorPaintable;
-        type Interfaces = (gdk::Paintable,);
+        type Interfaces = (gdk::Paintable, gtk4::SymbolicPaintable);
     }
 
     impl ObjectImpl for VectorPaintable {}
 
-    impl PaintableImpl for VectorPaintable {
-        fn intrinsic_width(&self) -> i32 {
-            self.state.borrow().width.round().max(0.0) as i32
-        }
-
-        fn intrinsic_height(&self) -> i32 {
-            self.state.borrow().height.round().max(0.0) as i32
-        }
-
-        fn intrinsic_aspect_ratio(&self) -> f64 {
-            let st = self.state.borrow();
-            if st.height > 0.0 {
-                (st.width / st.height) as f64
-            } else {
-                0.0
-            }
-        }
-
-        fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
+    impl VectorPaintable {
+        fn snapshot_tinted(
+            &self,
+            snapshot: &gdk::Snapshot,
+            width: f64,
+            height: f64,
+            tint: Option<gdk::RGBA>,
+        ) {
             if width <= 0.0 || height <= 0.0 {
                 return;
             }
@@ -134,7 +123,7 @@ mod imp {
                 return;
             };
             let rect = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
-            if let Some(rgba) = st.tint {
+            if let Some(rgba) = tint {
                 // Template tint: replace RGB channels with tint color while scaling alpha.
                 let matrix = graphene::Matrix::from_float([
                     0.0,
@@ -165,11 +154,48 @@ mod imp {
             }
         }
     }
+
+    impl PaintableImpl for VectorPaintable {
+        fn intrinsic_width(&self) -> i32 {
+            self.state.borrow().width.round().max(0.0) as i32
+        }
+
+        fn intrinsic_height(&self) -> i32 {
+            self.state.borrow().height.round().max(0.0) as i32
+        }
+
+        fn intrinsic_aspect_ratio(&self) -> f64 {
+            let st = self.state.borrow();
+            if st.height > 0.0 {
+                (st.width / st.height) as f64
+            } else {
+                0.0
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
+            let tint = self.state.borrow().tint;
+            self.snapshot_tinted(snapshot, width, height, tint);
+        }
+    }
+
+    impl SymbolicPaintableImpl for VectorPaintable {
+        fn snapshot_symbolic(
+            &self,
+            snapshot: &gdk::Snapshot,
+            width: f64,
+            height: f64,
+            colors: &[gdk::RGBA],
+        ) {
+            let tint = self.state.borrow().tint.or_else(|| colors.first().copied());
+            self.snapshot_tinted(snapshot, width, height, tint);
+        }
+    }
 }
 
 glib::wrapper! {
     pub struct VectorPaintable(ObjectSubclass<imp::VectorPaintable>)
-        @implements gdk::Paintable;
+        @implements gdk::Paintable, gtk4::SymbolicPaintable;
 }
 
 impl VectorPaintable {

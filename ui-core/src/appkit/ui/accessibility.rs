@@ -42,4 +42,15 @@ impl NativeAccessibility for Retained<NSView> {
             }
         });
     }
+
+    fn bind_tooltip(ctx: &SetupContext, view: Self, value: Rc<dyn Signal<Value = String>>) {
+        ctx.create_effect(move |_, previous: Option<String>| {
+            let text = value.read();
+            if previous.as_deref() != Some(text.as_str()) {
+                let tip = (!text.is_empty()).then(|| NSString::from_str(&text));
+                view.setToolTip(tip.as_deref());
+            }
+            text
+        });
+    }
 }

@@ -77,6 +77,7 @@ pub struct MockNode {
     pub slider_value: Option<usize>,
     pub progress: Option<usize>,
     pub accessibility: Option<Accessibility>,
+    pub tooltip: Option<String>,
     pub editor: Option<TextEditor>,
     pub color: Option<Color>,
     pub placeholder_color: Option<Color>,
@@ -130,6 +131,7 @@ impl MockNode {
             slider_value: None,
             progress: None,
             accessibility: None,
+            tooltip: None,
             editor: None,
             color: None,
             placeholder_color: None,
@@ -259,6 +261,13 @@ impl NativeAccessibility for MockView {
     ) {
         ctx.create_effect(move |_, _| {
             view.borrow_mut().accessibility = Some(value.read());
+        });
+    }
+
+    fn bind_tooltip(ctx: &SetupContext, view: Self, value: Rc<dyn Signal<Value = String>>) {
+        ctx.create_effect(move |_, _| {
+            let text = value.read();
+            view.borrow_mut().tooltip = (!text.is_empty()).then_some(text);
         });
     }
 }
@@ -516,13 +525,35 @@ impl Button for MockButton {
                     view
                 },
                 |v| v,
-                move |v, _| v.borrow_mut().text = title.read(),
+                move |v, _| {
+                    let next = title.read();
+                    let mut node = v.borrow_mut();
+                    if node.text != next {
+                        node.text = next;
+                        node.layout_invalidations += 1;
+                    }
+                },
                 Modifier::default(),
                 &VIEW_REGISTRY_KEY,
             ),
             role: ButtonRole::Default,
             accent: None,
         }
+    }
+
+    fn icon(mut self, asset: impl Signal<Value = VectorAsset> + 'static) -> Self {
+        self.view = self.view.bind_setup(move |view, ctx| {
+            ctx.create_effect(move |_, previous: Option<VectorAsset>| {
+                let value = asset.read();
+                if previous != Some(value) {
+                    let mut node = view.borrow_mut();
+                    node.vector_asset = Some(value);
+                    node.layout_invalidations += 1;
+                }
+                value
+            });
+        });
+        self
     }
 
     fn enabled(mut self, value: impl Signal<Value = bool> + 'static) -> Self {
@@ -1775,8 +1806,9 @@ impl TestHarness {
         self.find_label_text().iter().any(|t| t == text)
     }
 
-    /// Finds the first visible enabled [`Button`] with `title`, invokes its
-    /// callback, and ticks.
+    /// Finds the first visible enabled [`Button`] with `title` (or matching
+    /// [`Accessibility::label`] when the button is icon-only with an empty
+    /// title), invokes its callback, and ticks.
     pub fn tap_button(&self, title: &str) -> bool {
         let mut callback = None;
         self.root_view.visit_visible(&mut |view| {
@@ -1784,7 +1816,10 @@ impl TestHarness {
                 return;
             }
             let node = view.borrow();
-            if node.kind == MockKind::Button && node.enabled && node.text == title {
+            let matches_title = node.text == title
+                || (node.text.is_empty()
+                    && node.accessibility.as_ref().and_then(|a| a.label.as_deref()) == Some(title));
+            if node.kind == MockKind::Button && node.enabled && matches_title {
                 callback = node.on_press.clone();
             }
         });
@@ -3825,5 +3860,170 @@ mod tests {
         harness.tick();
         assert_eq!(harness.active_toast(), None);
         assert_eq!(controller.queued_len(), 0);
+    }
+
+    #[test]
+    fn button_icon_and_tooltip_reactive_updates_without_tooltip_relayout() {
+        use crate::widgets::CommonModifiers;
+
+        const COPY_ICON: VectorAsset = VectorAsset {
+            name: "kale_icons_copy",
+            width: 24.0,
+            height: 24.0,
+            light_bytes: None,
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+        const LOCK_ICON: VectorAsset = VectorAsset {
+            name: "kale_icons_lock",
+            width: 24.0,
+            height: 24.0,
+            light_bytes: None,
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+        const SETTINGS_ICON: VectorAsset = VectorAsset {
+            name: "kale_icons_settings",
+            width: 24.0,
+            height: 24.0,
+            light_bytes: None,
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+
+        let icon_sig: Rc<RefCell<Option<StoredSignal<VectorAsset>>>> = Rc::new(RefCell::new(None));
+        let title_sig: Rc<RefCell<Option<StoredSignal<String>>>> = Rc::new(RefCell::new(None));
+        let tip_sig: Rc<RefCell<Option<StoredSignal<String>>>> = Rc::new(RefCell::new(None));
+        let lock_taps = Rc::new(Cell::new(0usize));
+        let copy_taps = Rc::new(Cell::new(0usize));
+
+        let harness = TestHarness::new({
+            let icon_sig = icon_sig.clone();
+            let title_sig = title_sig.clone();
+            let tip_sig = tip_sig.clone();
+            let lock_taps = lock_taps.clone();
+            let copy_taps = copy_taps.clone();
+            move |ctx| {
+                let current_icon = ctx.create_signal(COPY_ICON);
+                let current_title = ctx.create_signal("Copy".to_string());
+                let current_tip = ctx.create_signal("Copy entry".to_string());
+                *icon_sig.borrow_mut() = Some(current_icon.clone());
+                *title_sig.borrow_mut() = Some(current_title.clone());
+                *tip_sig.borrow_mut() = Some(current_tip.clone());
+
+                ctx.child(
+                    MockFlex::new(FlexProps::default().into_signal())
+                        .with_child({
+                            let copy_taps = copy_taps.clone();
+                            move |_| {
+                                MockButton::new(current_title, move || {
+                                    copy_taps.set(copy_taps.get() + 1);
+                                })
+                                .icon(current_icon)
+                                .role(ButtonRole::Primary)
+                                .modifier(Modifier::new().tooltip(current_tip))
+                            }
+                        })
+                        .with_child({
+                            let lock_taps = lock_taps.clone();
+                            move |_| {
+                                MockButton::new("", move || {
+                                    lock_taps.set(lock_taps.get() + 1);
+                                })
+                                .icon(LOCK_ICON)
+                                .modifier(
+                                    Modifier::new()
+                                        .accessibility(Accessibility::new().label("Lock vault"))
+                                        .tooltip("Lock vault"),
+                                )
+                            }
+                        })
+                        .with_child(|_| {
+                            MockButton::new("", || {})
+                                .icon(SETTINGS_ICON)
+                                .enabled(false)
+                                .modifier(
+                                    Modifier::new()
+                                        .accessibility(Accessibility::new().label("Settings"))
+                                        .tooltip("Open settings"),
+                                )
+                        }),
+                );
+            }
+        });
+
+        let buttons: Vec<MockView> = {
+            let mut out = Vec::new();
+            harness.root().visit_visible(&mut |v| {
+                if v.borrow().kind == MockKind::Button {
+                    out.push(v.clone());
+                }
+            });
+            out
+        };
+        assert_eq!(buttons.len(), 3);
+
+        let copy_btn = &buttons[0];
+        let lock_btn = &buttons[1];
+        let settings_btn = &buttons[2];
+
+        // Initial icon + label button state
+        assert_eq!(copy_btn.borrow().text, "Copy");
+        assert_eq!(copy_btn.borrow().vector_asset, Some(COPY_ICON));
+        assert_eq!(copy_btn.borrow().tooltip.as_deref(), Some("Copy entry"));
+        assert_eq!(copy_btn.borrow().button_role, ButtonRole::Primary);
+
+        // Initial icon-only button state + tapping via accessibility label
+        assert_eq!(lock_btn.borrow().text, "");
+        assert_eq!(lock_btn.borrow().vector_asset, Some(LOCK_ICON));
+        assert_eq!(lock_btn.borrow().tooltip.as_deref(), Some("Lock vault"));
+        assert!(harness.tap_button("Lock vault"));
+        assert_eq!(lock_taps.get(), 1);
+
+        // Disabled icon-only button cannot be tapped
+        assert!(!settings_btn.borrow().enabled);
+        assert_eq!(settings_btn.borrow().vector_asset, Some(SETTINGS_ICON));
+        assert!(!harness.tap_button("Settings"));
+
+        // Updating tooltip text MUST NOT trigger layout invalidation
+        let invalidations_before = copy_btn.borrow().layout_invalidations;
+        tip_sig
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update("Copied! Click to copy again".to_string());
+        harness.tick();
+        assert_eq!(
+            copy_btn.borrow().tooltip.as_deref(),
+            Some("Copied! Click to copy again")
+        );
+        assert_eq!(copy_btn.borrow().layout_invalidations, invalidations_before);
+
+        // Clearing tooltip via empty string sets None and still does not trigger relayout
+        tip_sig.borrow().as_ref().unwrap().update(String::new());
+        harness.tick();
+        assert_eq!(copy_btn.borrow().tooltip, None);
+        assert_eq!(copy_btn.borrow().layout_invalidations, invalidations_before);
+
+        // Switching icon DOES trigger layout invalidation
+        icon_sig.borrow().as_ref().unwrap().update(SETTINGS_ICON);
+        harness.tick();
+        assert_eq!(copy_btn.borrow().vector_asset, Some(SETTINGS_ICON));
+        assert_eq!(
+            copy_btn.borrow().layout_invalidations,
+            invalidations_before + 1
+        );
+
+        // Switching title to empty (icon-only transition) DOES trigger layout invalidation
+        title_sig.borrow().as_ref().unwrap().update(String::new());
+        harness.tick();
+        assert_eq!(copy_btn.borrow().text, "");
+        assert_eq!(
+            copy_btn.borrow().layout_invalidations,
+            invalidations_before + 2
+        );
     }
 }
