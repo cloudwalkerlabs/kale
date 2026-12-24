@@ -1,4 +1,4 @@
-use super::{TextEditor, WithModifier};
+use super::{FontFamily, TextEditor, WithModifier};
 use kale_core::{Component, Signal};
 
 /// A single-line native password field. The editor owns its text and edit
@@ -6,6 +6,8 @@ use kale_core::{Component, Signal};
 pub trait SecureInput: Component + WithModifier + Sized + 'static {
     fn new(editor: TextEditor) -> Self;
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self;
+    /// Selects the typeface family (`System` or `Monospace`).
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self;
 }
 
 #[cfg(any(

@@ -1,26 +1,68 @@
 use super::TextView;
 use crate::Prop;
 use crate::android::JavaObject;
-use crate::widgets::Color;
-use crate::widgets::FontWeight;
 use crate::widgets::{
-    self, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection, NativeView, RichLabel, RichText,
-    TextAlignment,
+    self, Color, FontFamily, FontWeight, HorizontalAlignment, LAYOUT_DIRECTION, LayoutDirection,
+    NativeView, RichLabel, RichText, TextAlignment,
 };
 use jni::objects::JValue;
 use kale_core::Signal;
+use std::cell::Cell;
+use std::ops::Deref;
+use std::rc::Rc;
 
-pub type Label = NativeView<JavaObject, TextView>;
+struct FontState {
+    weight: Cell<FontWeight>,
+    family: Cell<FontFamily>,
+}
 
-pub static PROP_TEXT: Prop<Label, TextView, String> =
+impl FontState {
+    fn new() -> Self {
+        Self {
+            weight: Cell::new(FontWeight::Regular),
+            family: Cell::new(FontFamily::System),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeLabel {
+    view: TextView,
+    font: Rc<FontState>,
+}
+
+impl NativeLabel {
+    fn new(view: TextView) -> Self {
+        Self {
+            view,
+            font: Rc::new(FontState::new()),
+        }
+    }
+
+    fn apply_typeface(&self) {
+        apply_typeface(&self.view, self.font.weight.get(), self.font.family.get());
+    }
+}
+
+impl Deref for NativeLabel {
+    type Target = TextView;
+
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+
+pub type Label = NativeView<JavaObject, NativeLabel>;
+
+pub static PROP_TEXT: Prop<Label, NativeLabel, String> =
     Prop::new(|view, text| view.set_text("setText", &text));
 
 /// Size in `sp`, so the user's font scale is respected.
-pub static PROP_FONT_SIZE: Prop<Label, TextView, f64> =
+pub static PROP_FONT_SIZE: Prop<Label, NativeLabel, f64> =
     Prop::new(|view, size| view.call_void("setTextSize", "(F)V", &[JValue::Float(size as f32)]));
 
 /// One of the `View.TEXT_ALIGNMENT_*` constants.
-pub static PROP_TEXT_ALIGNMENT: Prop<Label, TextView, i32> = Prop::new(|view, alignment| {
+pub static PROP_TEXT_ALIGNMENT: Prop<Label, NativeLabel, i32> = Prop::new(|view, alignment| {
     view.call_void("setTextAlignment", "(I)V", &[JValue::Int(alignment)])
 });
 
@@ -35,25 +77,26 @@ const GRAVITY_RIGHT: i32 = 0x05;
 // single-line and multiline text layout (even if a theme or parent sets
 // `textAlignment`), and physical `LEFT`/`RIGHT` follow `LAYOUT_DIRECTION`
 // regardless of whether the app manifest sets `android:supportsRtl="true"`.
-static PROP_ALIGNMENT: Prop<Label, TextView, HorizontalAlignment> = Prop::new(|view, alignment| {
-    let horizontal_gravity = match alignment {
-        HorizontalAlignment::Left => GRAVITY_LEFT,
-        HorizontalAlignment::Center => GRAVITY_CENTER_HORIZONTAL,
-        HorizontalAlignment::Right => GRAVITY_RIGHT,
-    };
-    view.call_void(
-        "setTextAlignment",
-        "(I)V",
-        &[JValue::Int(TEXT_ALIGNMENT_GRAVITY)],
-    );
-    view.call_void(
-        "setGravity",
-        "(I)V",
-        &[JValue::Int(GRAVITY_TOP | horizontal_gravity)],
-    );
-});
+static PROP_ALIGNMENT: Prop<Label, NativeLabel, HorizontalAlignment> =
+    Prop::new(|view, alignment| {
+        let horizontal_gravity = match alignment {
+            HorizontalAlignment::Left => GRAVITY_LEFT,
+            HorizontalAlignment::Center => GRAVITY_CENTER_HORIZONTAL,
+            HorizontalAlignment::Right => GRAVITY_RIGHT,
+        };
+        view.call_void(
+            "setTextAlignment",
+            "(I)V",
+            &[JValue::Int(TEXT_ALIGNMENT_GRAVITY)],
+        );
+        view.call_void(
+            "setGravity",
+            "(I)V",
+            &[JValue::Int(GRAVITY_TOP | horizontal_gravity)],
+        );
+    });
 
-static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
+static PROP_COLOR: Prop<Label, NativeLabel, Color> = Prop::new(|view, color| {
     view.call_void(
         "setTextColor",
         "(I)V",
@@ -61,7 +104,7 @@ static PROP_COLOR: Prop<Label, TextView, Color> = Prop::new(|view, color| {
     );
 });
 
-static PROP_MAX_LINES: Prop<Label, TextView, Option<usize>> = Prop::new(|view, lines| {
+static PROP_MAX_LINES: Prop<Label, NativeLabel, Option<usize>> = Prop::new(|view, lines| {
     use jni::objects::JObject;
     crate::android::java::with_env(|env| {
         let truncate = if lines.is_some() {
@@ -92,10 +135,23 @@ static PROP_MAX_LINES: Prop<Label, TextView, Option<usize>> = Prop::new(|view, l
     })
 });
 
-static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight| {
+pub(super) fn apply_typeface(view: &JavaObject, weight: FontWeight, family: FontFamily) {
     use crate::android::java::{check, with_env};
     use jni::objects::JObject;
     with_env(|env| {
+        let base = match family {
+            FontFamily::System => JObject::null(),
+            FontFamily::Monospace => {
+                let value = env
+                    .get_static_field(
+                        jni::jni_str!("android/graphics/Typeface"),
+                        jni::jni_str!("MONOSPACE"),
+                        jni::jni_sig!("Landroid/graphics/Typeface;"),
+                    )
+                    .and_then(|value| value.l());
+                check(env, value, "Typeface.MONOSPACE")
+            }
+        };
         let version = env
             .get_static_field(
                 jni::jni_str!("android/os/Build$VERSION"),
@@ -108,13 +164,14 @@ static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight|
                 "setTypeface",
                 "(Landroid/graphics/Typeface;I)V",
                 &[
-                    JValue::Object(&JObject::null()),
+                    JValue::Object(&base),
                     JValue::Int(i32::from(matches!(
                         weight,
                         FontWeight::Semibold | FontWeight::Bold
                     ))),
                 ],
             );
+            env.delete_local_ref(base);
             return;
         }
         let typeface = env
@@ -123,7 +180,7 @@ static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight|
                 jni::jni_str!("create"),
                 jni::jni_sig!("(Landroid/graphics/Typeface;IZ)Landroid/graphics/Typeface;"),
                 &[
-                    JValue::Object(&JObject::null()),
+                    JValue::Object(&base),
                     JValue::Int(weight as i32),
                     JValue::Bool(false),
                 ],
@@ -136,10 +193,21 @@ static PROP_WEIGHT: Prop<Label, TextView, FontWeight> = Prop::new(|view, weight|
             &[JValue::Object(&typeface)],
         );
         env.delete_local_ref(typeface);
+        env.delete_local_ref(base);
     })
+}
+
+static PROP_WEIGHT: Prop<Label, NativeLabel, FontWeight> = Prop::new(|view, weight| {
+    view.font.weight.set(weight);
+    view.apply_typeface();
 });
 
-static PROP_SELECTABLE: Prop<Label, TextView, bool> = Prop::new(|view, selectable| {
+static PROP_FONT_FAMILY: Prop<Label, NativeLabel, FontFamily> = Prop::new(|view, family| {
+    view.font.family.set(family);
+    view.apply_typeface();
+});
+
+static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, selectable| {
     view.call_void("setTextIsSelectable", "(Z)V", &[JValue::Bool(selectable)]);
     // Prevent an enclosing ScrollView from jumping to the TextView's edge when
     // a tall selectable label gains touch focus to start a text selection.
@@ -170,7 +238,7 @@ impl RichLabel for Label {
     }
 }
 
-static PROP_RICH_TEXT: Prop<Label, TextView, (RichText, Option<widgets::ColorScheme>)> =
+static PROP_RICH_TEXT: Prop<Label, NativeLabel, (RichText, Option<widgets::ColorScheme>)> =
     Prop::new(|view, (content, _)| {
         use crate::android::java::{check, with_env};
         let text = content.text();
@@ -250,6 +318,12 @@ impl widgets::Label for Label {
         })
     }
 
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
+        })
+    }
+
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
         self.bind_keyed("alignment", move |view, ctx| {
             let direction = ctx.use_context(&LAYOUT_DIRECTION);
@@ -271,8 +345,8 @@ impl widgets::Label for Label {
 
 fn base_label(class: &'static str) -> Label {
     NativeView::from_parts(
-        move |ctx| TextView(super::new_view(ctx, class)),
-        Into::into,
+        move |ctx| NativeLabel::new(TextView(super::new_view(ctx, class))),
+        |n| n.view.into(),
         |_, _| {},
         Default::default(),
         &super::VIEW_REGISTRY_KEY,
@@ -294,6 +368,10 @@ fn base_label(class: &'static str) -> Label {
     })
     .bind_theme_default("font_weight", |view, ctx, theme| {
         PROP_WEIGHT.bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+    })
+    .bind_theme_default("font_family", |view, ctx, theme| {
+        PROP_FONT_FAMILY
+            .bind_if_changed(ctx, view, move || theme.read().typography.body.font_family);
     })
 }
 

@@ -1,4 +1,4 @@
-use crate::widgets::{Color, FocusHandle, TextEditor, WithModifier};
+use crate::widgets::{Color, FocusHandle, FontFamily, TextEditor, WithModifier};
 use kale_core::{Component, Signal};
 
 /// Hint for the input method's keyboard layout. The `TextEditor` still owns
@@ -48,6 +48,9 @@ pub trait TextInput: Component + WithModifier + Sized + 'static {
     fn new(editor: TextEditor) -> Self;
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self;
+
+    /// Selects the typeface family (`System` or `Monospace`).
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self;
 
     /// Foreground text color. Overrides [`Theme::colors.text_primary`](crate::widgets::Theme)
     /// when set; without a theme provider, unset keeps the native default.

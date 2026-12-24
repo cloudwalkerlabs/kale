@@ -82,10 +82,12 @@ fn brand_light_theme() -> Theme {
             body: TextStyle {
                 font_size: 14.0,
                 font_weight: FontWeight::Regular,
+                font_family: FontFamily::System,
             },
             heading: TextStyle {
                 font_size: 22.0,
                 font_weight: FontWeight::Bold,
+                font_family: FontFamily::System,
             },
         },
         spacing: ThemeSpacing {
@@ -114,10 +116,12 @@ fn brand_dark_theme() -> Theme {
             body: TextStyle {
                 font_size: 14.0,
                 font_weight: FontWeight::Regular,
+                font_family: FontFamily::System,
             },
             heading: TextStyle {
                 font_size: 22.0,
                 font_weight: FontWeight::Bold,
+                font_family: FontFamily::System,
             },
         },
         spacing: ThemeSpacing {

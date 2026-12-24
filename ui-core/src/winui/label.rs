@@ -1,9 +1,7 @@
 use crate::Prop;
-use crate::widgets::Color;
-use crate::widgets::FontWeight;
 use crate::widgets::{
-    self, LAYOUT_DIRECTION, LayoutDirection, NativeView, RichLabel, RichText, RichTextStyle,
-    TextAlignment,
+    self, Color, FontFamily, FontWeight, LAYOUT_DIRECTION, LayoutDirection, NativeView, RichLabel,
+    RichText, RichTextStyle, TextAlignment,
 };
 use kale_core::Signal;
 use naui_winui3::Microsoft::UI::Xaml::Controls::TextBlock;
@@ -51,6 +49,47 @@ static PROP_WEIGHT: Prop<Label, TextBlock, FontWeight> = Prop::new(|view, weight
     super::ignore_error(view.SetFontWeight(windows::UI::Text::FontWeight {
         Weight: weight as u16,
     }));
+    super::ignore_error(view.InvalidateMeasure());
+});
+
+pub(super) fn monospace_font_family() -> windows_core::Result<windows_core::IInspectable> {
+    use naui_winui3::Microsoft::UI::Xaml::{Markup::XamlReader, ResourceDictionary};
+    use std::cell::RefCell;
+    use windows::Foundation::PropertyValue;
+    use windows_core::Interface;
+
+    thread_local! {
+        static CACHED: RefCell<Option<windows_core::IInspectable>> = const { RefCell::new(None) };
+    }
+
+    if let Some(font) = CACHED.with(|slot| slot.borrow().clone()) {
+        return Ok(font);
+    }
+
+    let xaml = r#"
+        <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+            <FontFamily x:Key="Mono">Cascadia Mono, Consolas, Courier New</FontFamily>
+        </ResourceDictionary>
+    "#;
+    let dict: ResourceDictionary = XamlReader::Load(&super::hstring(xaml))?.cast()?;
+    let key = PropertyValue::CreateString(&super::hstring("Mono"))?;
+    let font = dict.Lookup(&key)?;
+    CACHED.with(|slot| *slot.borrow_mut() = Some(font.clone()));
+    Ok(font)
+}
+
+static PROP_FONT_FAMILY: Prop<Label, TextBlock, FontFamily> = Prop::new(|view, family| {
+    if let Ok(prop) = TextBlock::FontFamilyProperty() {
+        match family {
+            FontFamily::System => super::ignore_error(view.ClearValue(&prop)),
+            FontFamily::Monospace => {
+                if let Ok(font) = monospace_font_family() {
+                    super::ignore_error(view.SetValue(&prop, &font));
+                }
+            }
+        }
+    }
     super::ignore_error(view.InvalidateMeasure());
 });
 
@@ -130,6 +169,12 @@ impl widgets::Label for Label {
         })
     }
 
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
+        })
+    }
+
     fn alignment(self, alignment: impl Signal<Value = TextAlignment> + 'static) -> Self {
         self.bind_keyed("alignment", move |view, ctx| {
             ctx.create_effect(move |_, _| {
@@ -183,6 +228,10 @@ fn base_label() -> Label {
     })
     .bind_theme_default("font_weight", |view, ctx, theme| {
         PROP_WEIGHT.bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+    })
+    .bind_theme_default("font_family", |view, ctx, theme| {
+        PROP_FONT_FAMILY
+            .bind_if_changed(ctx, view, move || theme.read().typography.body.font_family);
     })
 }
 

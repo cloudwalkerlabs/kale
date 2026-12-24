@@ -8,15 +8,20 @@ use kale::prelude::*;
 kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(Window::new("Text demo", text_demo, 510.0, 655.0));
+    ctx.child(Window::new("Text demo", text_demo, 560.0, 740.0));
 }
 
 fn text_demo(ctx: &mut SetupContext) {
     let shout = ctx.create_signal(false);
     let emphasize = ctx.create_signal(true);
+    let live_font = ctx.create_signal(FontFamily::Monospace);
     let window_insets = ctx.use_context(&WINDOW_INSETS).expect("text demo window");
     let focus = FocusHandle::new(ctx);
     let access = ctx.create_signal(EditAccess::Editable);
+    let sys_sample_input = TextEditor::new(ctx, "0O1lI-Pass#42");
+    let mono_sample_input = TextEditor::new(ctx, "0O1lI-Pass#42");
+    let live_input = TextEditor::new(ctx, "https://vault.example/0O1lI");
+    let live_password = TextEditor::new(ctx, "");
     let email = TextEditor::new(ctx, "");
     let email_focus = FocusHandle::new(ctx);
     let submitted = ctx.create_signal(String::new());
@@ -43,13 +48,122 @@ fn text_demo(ctx: &mut SetupContext) {
     let toolbar = FlexProps {
         direction: FlexDirection::Row,
         wrap: FlexWrap::Wrap,
+        align_items: AlignItems::Center,
+        gap: FlexUnit::Absolute(8),
+        ..Default::default()
+    };
+    let pair_row = FlexProps {
+        direction: FlexDirection::Row,
+        align_items: AlignItems::Stretch,
         gap: FlexUnit::Absolute(8),
         ..Default::default()
     };
 
-    ctx.child(
+    ctx.child(ScrollView::new(ScrollDirection::Vertical, move |_| {
         Flex::new(column.into_signal())
             .modifier(Modifier::new().paddings(EdgeInsets::all(12)))
+            .with_child(|_| {
+                Label::new("FontFamily: System vs. Monospace")
+                    .font_size(15.0)
+                    .font_weight(FontWeight::Semibold.into_signal())
+            })
+            .with_child(|_| {
+                Label::new("System:    0O1lI-Pass#42 · https://vault.example/0O1lI")
+                    .font_size(14.0)
+                    .font_family(FontFamily::System)
+            })
+            .with_child(|_| {
+                Label::new("Monospace: 0O1lI-Pass#42 · https://vault.example/0O1lI")
+                    .font_size(14.0)
+                    .font_family(FontFamily::Monospace)
+            })
+            .with_child(move |_| {
+                Flex::new(pair_row.into_signal())
+                    .with_child({
+                        let sys_sample_input = sys_sample_input.clone();
+                        move |flex| {
+                            TextInput::new(sys_sample_input)
+                                .font_size(14.0)
+                                .font_family(FontFamily::System)
+                                .placeholder("System input")
+                                .single_line(true)
+                                .modifier(
+                                    Modifier::new()
+                                        .height(36usize)
+                                        .with(flex.flex_grow(), 1.0_f32),
+                                )
+                        }
+                    })
+                    .with_child({
+                        let mono_sample_input = mono_sample_input.clone();
+                        move |flex| {
+                            TextInput::new(mono_sample_input)
+                                .font_size(14.0)
+                                .font_family(FontFamily::Monospace)
+                                .placeholder("Monospace input")
+                                .single_line(true)
+                                .modifier(
+                                    Modifier::new()
+                                        .height(36usize)
+                                        .with(flex.flex_grow(), 1.0_f32),
+                                )
+                        }
+                    })
+            })
+            .with_child({
+                let live_font = live_font.clone();
+                move |_| {
+                    let toggle = live_font.clone();
+                    let label_font = live_font.clone();
+                    Flex::new(toolbar.into_signal())
+                        .with_child(move |_| {
+                            Button::new(
+                                live_font.map_value(|f| {
+                                    match f {
+                                        FontFamily::System => "Live font: System",
+                                        FontFamily::Monospace => "Live font: Monospace",
+                                    }
+                                    .to_string()
+                                }),
+                                move || {
+                                    let next = match toggle.read() {
+                                        FontFamily::System => FontFamily::Monospace,
+                                        FontFamily::Monospace => FontFamily::System,
+                                    };
+                                    toggle.update(next);
+                                },
+                            )
+                        })
+                        .with_child(move |_| {
+                            Label::new("0O1lI-Pass#42 (reactive)")
+                                .font_size(14.0)
+                                .font_family(label_font)
+                        })
+                }
+            })
+            .with_child({
+                let live_font = live_font.clone();
+                let live_input = live_input.clone();
+                move |_| {
+                    TextInput::new(live_input)
+                        .font_size(14.0)
+                        .font_family(live_font)
+                        .placeholder("Reactive TextInput (0O1lI)")
+                        .single_line(true)
+                        .modifier(Modifier::new().height(36usize))
+                }
+            })
+            .with_child({
+                let live_font = live_font.clone();
+                let live_password = live_password.clone();
+                move |_| {
+                    SecureInput::new(live_password)
+                        .placeholder("Reactive SecureInput (0O1lI-Pass#42)")
+                        .font_family(live_font)
+                        .modifier(Modifier::new().height(36usize))
+                }
+            })
+            .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child(move |_| {
                 Label::new(move || {
                     let keyboard = window_insets.read().ime.bottom;
@@ -65,7 +179,7 @@ fn text_demo(ctx: &mut SetupContext) {
                 let access = access.clone();
                 move |flex| {
                     TextInput::new(editor)
-                        .font_size(16.0)
+                        .font_size(15.0)
                         .placeholder("Type some text")
                         .focus(focus)
                         .enabled(
@@ -76,7 +190,7 @@ fn text_demo(ctx: &mut SetupContext) {
                         .read_only(access.map_value(|mode| mode == EditAccess::ReadOnly))
                         .modifier(
                             Modifier::new()
-                                .height(140usize)
+                                .height(88usize)
                                 .with(flex.flex_shrink(), 0.0_f32),
                         )
                 }
@@ -173,7 +287,7 @@ fn text_demo(ctx: &mut SetupContext) {
                             submitted.update(email.text());
                             email_focus.blur();
                         })
-                        .modifier(Modifier::new().height(40usize))
+                        .modifier(Modifier::new().height(36usize))
                 }
             })
             .with_child(move |_| {
@@ -187,9 +301,10 @@ fn text_demo(ctx: &mut SetupContext) {
             .with_child(move |_| {
                 SecureInput::new(password)
                     .placeholder("Password")
+                    .font_family(FontFamily::Monospace)
                     .modifier(Modifier::new().height(36usize))
-            }),
-    );
+            })
+    }));
 }
 
 fn rich_preview(emphasize: StoredSignal<bool>) -> impl Component {

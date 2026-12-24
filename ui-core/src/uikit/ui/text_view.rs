@@ -21,8 +21,8 @@ use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
-    TextEditor, WithModifier,
+    Edit, EditOrigin, FocusHandle, FontFamily, FontWeight, KeyboardType, Modifier, NativeView,
+    ReturnKey, Selection, TextEditor, WithModifier,
 };
 use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
@@ -39,6 +39,7 @@ use std::ops::Range;
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    font_family: Option<Box<dyn Signal<Value = FontFamily>>>,
     color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
@@ -520,6 +521,7 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            font_family,
             color,
             placeholder_color,
             focus,
@@ -615,17 +617,27 @@ impl Component for TextInput {
             label
         });
 
-        if let Some(font_size) = font_size {
+        if font_size.is_some() || font_family.is_some() {
             let view = text_view.clone();
             let label = placeholder_label.clone();
-            ctx.create_effect(move |_, _| {
-                let font = UIFont::systemFontOfSize(font_size.read());
-                view.setFont(Some(&font));
-                if let Some(label) = &label {
-                    unsafe { label.setFont(Some(&font)) };
-                    label.sizeToFit();
+            let default_size = view
+                .font()
+                .map_or_else(UIFont::systemFontSize, |font| unsafe { font.pointSize() });
+            ctx.create_effect(move |_, prev: Option<(f64, FontFamily)>| {
+                let size = font_size.as_ref().map_or(default_size, Signal::read);
+                let family = font_family
+                    .as_ref()
+                    .map_or(FontFamily::System, Signal::read);
+                if prev != Some((size, family)) {
+                    let font = super::label::rich_font(size, FontWeight::Regular, family);
+                    view.setFont(Some(&font));
+                    if let Some(label) = &label {
+                        unsafe { label.setFont(Some(&font)) };
+                        label.sizeToFit();
+                    }
+                    invalidate_layout(&view);
                 }
-                invalidate_layout(&view);
+                (size, family)
             });
         }
 
@@ -703,6 +715,7 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            font_family: None,
             color: None,
             placeholder_color: None,
             focus: None,
@@ -753,6 +766,11 @@ impl crate::widgets::TextInput for TextInput {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size.replace(Box::new(size));
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.font_family.replace(Box::new(family));
         self
     }
 

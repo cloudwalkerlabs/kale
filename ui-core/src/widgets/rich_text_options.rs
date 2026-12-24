@@ -1,6 +1,6 @@
 use super::{
-    COLOR_SCHEME, Color, ColorScheme, FontWeight, HorizontalAlignment, LAYOUT_DIRECTION,
-    LayoutDirection, RichText, TextAlignment, use_theme,
+    COLOR_SCHEME, Color, ColorScheme, FontFamily, FontWeight, HorizontalAlignment,
+    LAYOUT_DIRECTION, LayoutDirection, RichText, TextAlignment, use_theme,
 };
 use kale_core::{SetupContext, Signal};
 
@@ -10,6 +10,7 @@ pub(crate) struct RichLabelOptions {
     pub max_lines: Option<Box<dyn Signal<Value = Option<usize>>>>,
     pub font_weight: Option<Box<dyn Signal<Value = FontWeight>>>,
     pub font_size: Option<Box<dyn Signal<Value = f64>>>,
+    pub font_family: Option<Box<dyn Signal<Value = FontFamily>>>,
     pub alignment: Option<Box<dyn Signal<Value = TextAlignment>>>,
 }
 
@@ -19,6 +20,7 @@ pub(crate) struct ResolvedRichLabelStyle {
     pub max_lines: Option<usize>,
     pub font_weight: Option<FontWeight>,
     pub font_size: Option<f64>,
+    pub font_family: Option<FontFamily>,
     pub alignment: HorizontalAlignment,
     scheme: Option<ColorScheme>,
 }
@@ -31,6 +33,7 @@ impl RichLabelOptions {
             max_lines: None,
             font_weight: None,
             font_size: None,
+            font_family: None,
             alignment: None,
         }
     }
@@ -69,6 +72,11 @@ impl RichLabelOptions {
                         .map(Signal::read)
                         .or_else(|| theme.as_ref().map(|theme| theme.typography.body.font_size))
                         .or(base_size),
+                    font_family: self.font_family.as_ref().map(Signal::read).or_else(|| {
+                        theme
+                            .as_ref()
+                            .map(|theme| theme.typography.body.font_family)
+                    }),
                     scheme: scheme.as_ref().map(Signal::read),
                     alignment: self
                         .alignment

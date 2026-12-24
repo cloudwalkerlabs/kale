@@ -1,10 +1,9 @@
 use crate::Prop;
 use crate::widgets;
-use crate::widgets::FontWeight;
 use crate::widgets::rich_text_options::{ResolvedRichLabelStyle, RichLabelOptions};
 use crate::widgets::{
-    Color, LAYOUT_DIRECTION, LayoutDirection, Modifier, NativeView, RichLabel, RichText,
-    TextAlignment, WithModifier,
+    Color, FontFamily, FontWeight, LAYOUT_DIRECTION, LayoutDirection, Modifier, NativeView,
+    RichLabel, RichText, TextAlignment, WithModifier,
 };
 use glib::object::{Cast, ObjectExt};
 use gtk4::pango;
@@ -91,6 +90,22 @@ static PROP_WEIGHT: Prop<Label, gtk4::Label, FontWeight> = Prop::new(|view, weig
     view.set_attributes(Some(&attrs));
 });
 
+static PROP_FONT_FAMILY: Prop<Label, gtk4::Label, FontFamily> = Prop::new(|view, family| {
+    let attrs = view
+        .attributes()
+        .and_then(|attrs| attrs.copy())
+        .unwrap_or_else(pango::AttrList::new);
+    match family {
+        FontFamily::System => {
+            let _ = attrs.filter(|attr| attr.type_() == pango::AttrType::Family);
+        }
+        FontFamily::Monospace => {
+            attrs.change(pango::AttrString::new_family("monospace"));
+        }
+    }
+    view.set_attributes(Some(&attrs));
+});
+
 static PROP_SELECTABLE: Prop<Label, gtk4::Label, bool> = Prop::new(|view, selectable| {
     view.set_selectable(selectable);
 });
@@ -153,6 +168,10 @@ impl widgets::Label for Label {
             .bind_theme_default("font_weight", |view, ctx, theme| {
                 PROP_WEIGHT
                     .bind_if_changed(ctx, view, move || theme.read().typography.body.font_weight);
+            })
+            .bind_theme_default("font_family", |view, ctx, theme| {
+                PROP_FONT_FAMILY
+                    .bind_if_changed(ctx, view, move || theme.read().typography.body.font_family);
             });
         Self { view, rich: None }
     }
@@ -195,6 +214,17 @@ impl widgets::Label for Label {
         }
         self.view = self.view.bind_keyed("font_size", move |view, ctx| {
             PROP_FONT_SIZE.bind_if_changed(ctx, view, size);
+        });
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        if let Some(rich) = &mut self.rich {
+            rich.font_family = Some(Box::new(family));
+            return self;
+        }
+        self.view = self.view.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
         });
         self
     }
@@ -268,6 +298,9 @@ fn apply_rich_text(
     }
     if let Some(weight) = style.font_weight {
         attrs.insert(pango::AttrInt::new_weight(pango_weight(weight)));
+    }
+    if style.font_family == Some(FontFamily::Monospace) {
+        attrs.insert(pango::AttrString::new_family("monospace"));
     }
     let insert = |attr: pango::Attribute, range: &std::ops::Range<usize>| {
         let mut attr = attr;

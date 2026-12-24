@@ -1,8 +1,11 @@
 use crate::Prop;
 use crate::widgets::secure_input::SecureModel;
-use crate::widgets::{self, NativeView, TextEditor};
+use crate::widgets::{self, FontFamily, NativeView, TextEditor};
 use kale_core::Signal;
-use naui_winui3::Microsoft::UI::Xaml::{Controls::PasswordBox, RoutedEventHandler};
+use naui_winui3::Microsoft::UI::Xaml::{
+    Controls::{Control, PasswordBox},
+    RoutedEventHandler,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -13,6 +16,20 @@ pub type SecureInput = NativeView<super::NativeViewHandle, PasswordBox>;
 
 static PLACEHOLDER: Prop<SecureInput, PasswordBox, String> =
     Prop::new(|view, text| super::ignore_error(view.SetPlaceholderText(&super::hstring(&text))));
+
+static PROP_FONT_FAMILY: Prop<SecureInput, PasswordBox, FontFamily> = Prop::new(|view, family| {
+    if let Ok(prop) = Control::FontFamilyProperty() {
+        match family {
+            FontFamily::System => super::ignore_error(view.ClearValue(&prop)),
+            FontFamily::Monospace => {
+                if let Ok(font) = super::label::monospace_font_family() {
+                    super::ignore_error(view.SetValue(&prop, &font));
+                }
+            }
+        }
+    }
+    super::ignore_error(view.InvalidateMeasure());
+});
 
 thread_local! {
     static MODELS: RefCell<HashMap<usize, Rc<SecureModel>>> = RefCell::new(HashMap::new());
@@ -67,6 +84,12 @@ impl widgets::SecureInput for SecureInput {
 
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
         self.bind(PLACEHOLDER, placeholder)
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.bind_keyed("font_family", move |view, ctx| {
+            PROP_FONT_FAMILY.bind_if_changed(ctx, view, family);
+        })
     }
 }
 

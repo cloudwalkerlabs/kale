@@ -15,8 +15,8 @@ use super::flex::invalidate_layout;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Color, Edit, EditOrigin, FocusHandle, Modifier, NativeView, ReturnKey, RichText, RichTextStyle,
-    Selection, TextEditor, WithModifier,
+    Color, Edit, EditOrigin, FocusHandle, FontFamily, FontWeight, Modifier, NativeView, ReturnKey,
+    RichText, RichTextStyle, Selection, TextEditor, WithModifier,
 };
 use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::{Retained, Weak};
@@ -41,6 +41,7 @@ use std::rc::Rc;
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    font_family: Option<Box<dyn Signal<Value = FontFamily>>>,
     color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
@@ -89,6 +90,7 @@ struct Ivars {
     report_focus: OnceCell<Box<dyn Fn(bool)>>,
     placeholder: RefCell<Option<Retained<NSString>>>,
     placeholder_color: RefCell<Option<Retained<NSColor>>>,
+    placeholder_font: RefCell<Option<Retained<NSFont>>>,
     reveal_selection: OnceCell<Rc<dyn Fn()>>,
 }
 
@@ -119,7 +121,13 @@ define_class!(
                     .borrow()
                     .clone()
                     .unwrap_or_else(NSColor::placeholderTextColor);
-                let font = self.font().unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
+                let font = self
+                    .ivars()
+                    .placeholder_font
+                    .borrow()
+                    .clone()
+                    .or_else(|| self.font())
+                    .unwrap_or_else(|| NSFont::systemFontOfSize(NSFont::systemFontSize()));
                 let attrs = unsafe {
                     NSDictionary::from_slices(
                         &[NSForegroundColorAttributeName, NSFontAttributeName],
@@ -525,9 +533,10 @@ impl KaleTextView {
         &self,
         style: RichTextStyle,
         size: f64,
+        family: FontFamily,
         base_color: Color,
     ) -> Retained<NSDictionary<NSString, AnyObject>> {
-        let mut font = super::label::rich_font(size, style.weight.unwrap_or_default());
+        let mut font = super::label::rich_font(size, style.weight.unwrap_or_default(), family);
         if style.italic {
             font = NSFontManager::sharedFontManager(self.mtm())
                 .convertFont_toHaveTrait(&font, NSFontTraitMask::ItalicFontMask);
@@ -551,6 +560,7 @@ impl KaleTextView {
         content: &RichText,
         typing: RichTextStyle,
         size: f64,
+        family: FontFamily,
         color: Color,
         update_runs: bool,
     ) {
@@ -558,12 +568,12 @@ impl KaleTextView {
         let applying = shared.applying.replace(true);
         if update_runs && let Some(storage) = unsafe { self.textStorage() } {
             let selection = self.selectedRange();
-            let base = self.attributes(RichTextStyle::default(), size, color);
+            let base = self.attributes(RichTextStyle::default(), size, family, color);
             storage.beginEditing();
             unsafe {
                 storage.setAttributes_range(Some(&base), NSRange::new(0, storage.length()));
                 for (range, style) in crate::apple::rich_text::utf16_runs(content) {
-                    let attributes = self.attributes(style, size, color);
+                    let attributes = self.attributes(style, size, family, color);
                     storage.setAttributes_range(Some(&attributes), range);
                 }
             }
@@ -572,7 +582,7 @@ impl KaleTextView {
                 self.setSelectedRange(selection);
             }
         }
-        unsafe { self.setTypingAttributes(&self.attributes(typing, size, color)) };
+        unsafe { self.setTypingAttributes(&self.attributes(typing, size, family, color)) };
         shared.applying.set(applying);
         if update_runs {
             invalidate_layout(self);
@@ -600,6 +610,7 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            font_family,
             color,
             placeholder_color,
             focus,
@@ -665,11 +676,26 @@ impl Component for TextInput {
         }
 
         let mut font_size = font_size;
-        if !rich && let Some(font_size) = font_size.take() {
+        let mut font_family = font_family;
+        if !rich && (font_size.is_some() || font_family.is_some()) {
             let text_view = text_view.clone();
-            ctx.create_effect(move |_, _| {
-                text_view.setFont(Some(&NSFont::systemFontOfSize(font_size.read())));
-                invalidate_layout(&text_view);
+            let font_size = font_size.take();
+            let font_family = font_family.take();
+            let default_size = text_view
+                .font()
+                .map_or_else(NSFont::systemFontSize, |font| font.pointSize());
+            ctx.create_effect(move |_, prev: Option<(f64, FontFamily)>| {
+                let size = font_size.as_ref().map_or(default_size, Signal::read);
+                let family = font_family
+                    .as_ref()
+                    .map_or(FontFamily::System, Signal::read);
+                if prev != Some((size, family)) {
+                    let font = super::label::rich_font(size, FontWeight::Regular, family);
+                    text_view.setFont(Some(&font));
+                    text_view.setNeedsDisplay(true);
+                    invalidate_layout(&text_view);
+                }
+                (size, family)
             });
         }
 
@@ -736,6 +762,9 @@ impl Component for TextInput {
             let size = font_size
                 .as_ref()
                 .map_or_else(NSFont::systemFontSize, |size| size.read());
+            let family = font_family
+                .as_ref()
+                .map_or(FontFamily::System, Signal::read);
             let color = color.as_ref().map_or_else(
                 || {
                     theme
@@ -752,10 +781,20 @@ impl Component for TextInput {
             {
                 return;
             }
-            let current = (content, size, color);
+            let current = (content, size, family, color);
             let update_runs =
                 shared.formatting_dirty.replace(false) || projected.as_ref() != Some(&current);
-            view.show_formatting(&current.0, typing, size, color, update_runs);
+            if projected
+                .as_ref()
+                .is_none_or(|(_, old_size, old_family, _)| {
+                    *old_size != size || *old_family != family
+                })
+            {
+                *view.ivars().placeholder_font.borrow_mut() =
+                    Some(super::label::rich_font(size, FontWeight::Regular, family));
+                view.setNeedsDisplay(true);
+            }
+            view.show_formatting(&current.0, typing, size, family, color, update_runs);
             view.setInsertionPointColor(Some(&super::label::native_color(color)));
             projected = Some(current);
         });
@@ -776,6 +815,7 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            font_family: None,
             color: None,
             placeholder_color: None,
             focus: None,
@@ -821,6 +861,11 @@ impl crate::widgets::TextInput for TextInput {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size.replace(Box::new(size));
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.font_family.replace(Box::new(family));
         self
     }
 

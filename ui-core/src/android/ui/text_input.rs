@@ -20,8 +20,8 @@ use crate::android::java::with_env;
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
-    Edit, EditOrigin, FocusHandle, KeyboardType, Modifier, NativeView, ReturnKey, Selection,
-    TextEditor, WithModifier,
+    Edit, EditOrigin, FocusHandle, FontFamily, FontWeight, KeyboardType, Modifier, NativeView,
+    ReturnKey, Selection, TextEditor, WithModifier,
 };
 use jni::objects::{JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
@@ -37,6 +37,7 @@ const CLASS: &str = "io/cloudwalkerlabs/kale/KaleEditText";
 pub struct TextInput {
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
+    font_family: Option<Box<dyn Signal<Value = FontFamily>>>,
     color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     placeholder_color: Option<Box<dyn Signal<Value = crate::widgets::Color>>>,
     focus: Option<FocusHandle>,
@@ -354,6 +355,7 @@ impl Component for TextInput {
         let Self {
             editor,
             font_size,
+            font_family,
             color,
             placeholder_color,
             focus,
@@ -474,6 +476,17 @@ impl Component for TextInput {
             });
         }
 
+        if let Some(font_family) = font_family {
+            let view = view.clone();
+            ctx.create_effect(move |_, prev: Option<FontFamily>| {
+                let family = font_family.read();
+                if prev != Some(family) {
+                    super::label::apply_typeface(&view, FontWeight::Regular, family);
+                }
+                family
+            });
+        }
+
         let theme = crate::widgets::use_theme(ctx);
         if let Some(color) = color {
             let view = view.clone();
@@ -521,6 +534,7 @@ impl crate::widgets::TextInput for TextInput {
         Self {
             editor,
             font_size: None,
+            font_family: None,
             color: None,
             placeholder_color: None,
             focus: None,
@@ -572,6 +586,11 @@ impl crate::widgets::TextInput for TextInput {
 
     fn font_size(mut self, size: impl Signal<Value = f64> + 'static) -> Self {
         self.font_size.replace(Box::new(size));
+        self
+    }
+
+    fn font_family(mut self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        self.font_family.replace(Box::new(family));
         self
     }
 

@@ -1,5 +1,5 @@
 use super::text_input::TextInput;
-use crate::widgets::{self, Modifier, TextEditor, TextInput as _, WithModifier};
+use crate::widgets::{self, FontFamily, Modifier, TextEditor, TextInput as _, WithModifier};
 use kale_core::{Component, SetupContext, Signal};
 
 pub struct SecureInput(TextInput);
@@ -11,6 +11,10 @@ impl widgets::SecureInput for SecureInput {
 
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
         Self(self.0.placeholder(placeholder))
+    }
+
+    fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
+        Self(self.0.font_family(family))
     }
 }
 
