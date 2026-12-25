@@ -7,9 +7,9 @@ use super::flex::Flex;
 use super::panel::{PanelLayout, create_panel};
 use crate::widgets::list_state::{ListScroll, ScrollRequest, VisibleRows};
 use crate::widgets::{
-    self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, Modifier,
-    NativeView, RowFactory, ScrollAlign, WithModifier, diff, leading_item_changed, row_content,
-    row_factory,
+    self, DiffOp, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState,
+    Modifier, NativeView, RowFactory, ScrollAlign, WithModifier, diff, leading_item_changed,
+    row_content, row_factory,
 };
 use kale_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
@@ -250,6 +250,7 @@ impl ViewportModel {
                 parent.1 += count;
             }
         }
+        self.update_estimate();
     }
 
     fn offset(&self, end: usize) -> f64 {
@@ -509,6 +510,10 @@ impl ViewportModel {
                 }
             }
         }
+        self.update_estimate();
+    }
+
+    fn update_estimate(&mut self) {
         if self.measured_count > 0 {
             self.measured_sum = self.measured_sum.max(0.0);
             self.estimated = ((self.measured_sum / self.measured_count as f64) as f32).max(1.0);
@@ -1845,7 +1850,22 @@ fn setup_list<L, I, Comp>(
 
             let mut old_active = std::mem::take(&mut *panel_state.active_rows.borrow_mut());
             let mut next_active = BTreeMap::new();
+            // Offscreen rows can still have cached measurements. Invalidate
+            // them even when there is no realized row to rebind.
             let mut content_changed = vec![false; new_items.len()];
+            for op in result.ops {
+                match op {
+                    DiffOp::Change { new_index, .. }
+                    | DiffOp::Move {
+                        new_index,
+                        changed: true,
+                        ..
+                    } => {
+                        content_changed[new_index] = true;
+                    }
+                    _ => {}
+                }
+            }
             let mut any_reused_changed = false;
 
             for (new_idx, &old_idx) in old_indices.iter().enumerate() {
@@ -1857,7 +1877,6 @@ fn setup_list<L, I, Comp>(
                         .set_item(&new_items[new_idx], &panel_state.comparator)
                     {
                         any_reused_changed = true;
-                        content_changed[new_idx] = true;
                     }
                     next_active.insert(new_idx, slot);
                 }
@@ -1938,8 +1957,8 @@ mod tests {
             &[Some(3), Some(0), Some(2), Some(1)],
             &[false, true, false, false],
         );
-        assert_eq!(model.total_extent(), 16.0);
-        assert_eq!(model.visible_rows(7.0, 6.0), (1..4, 1.0));
+        assert_eq!(model.total_extent(), 12.0);
+        assert_eq!(model.visible_rows(7.0, 6.0), (1..4, 3.0));
     }
 
     #[test]
@@ -2549,6 +2568,20 @@ mod tests {
             coord.on_flush(0.0, viewport, max_offset, None),
             ReconcileAction::Settled
         );
+    }
+
+    #[test]
+    fn remap_excludes_invalidated_rows_from_the_estimate_before_next_measure() {
+        let mut model = model_with(vec![None; 100], DEFAULT_ITEM_EXTENT);
+        model.record_measurements(&[(0, 40.0), (99, 200.0)]);
+        assert_eq!(model.estimated, 120.0);
+
+        let indices: Vec<_> = (0..100).map(Some).collect();
+        let mut changed = vec![false; 100];
+        changed[99] = true;
+        model.remap(&indices, &changed);
+        assert_eq!(model.estimated, 40.0);
+        assert_eq!(model.total_extent(), 4_000.0);
     }
 
     #[test]

@@ -38,7 +38,7 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
     boolean reportScroll;
     private int alignPosition = RecyclerView.NO_POSITION;
     private int alignment;
-    private boolean pendingExplicitScroll;
+    private boolean pendingLayoutScroll;
     private final StartAnchor startAnchor = new StartAnchor();
     private final Runnable scrollReport = this::publishScroll;
 
@@ -105,7 +105,7 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
     }
 
     private boolean hasHigherPriorityScroll() {
-        return pendingExplicitScroll
+        return pendingLayoutScroll
                 || alignPosition != RecyclerView.NO_POSITION
                 || (layout != null && layout.isSmoothScrolling());
     }
@@ -199,7 +199,9 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
 
     void scrollTo(int position, int align, boolean animated, float offset) {
         alignPosition = RecyclerView.NO_POSITION;
-        pendingExplicitScroll = true;
+        // Only a position jump needs a layout pass. A smooth scroll can finish
+        // entirely through scroll callbacks, so use the layout manager's state.
+        pendingLayoutScroll = !animated;
         startAnchor.markExplicitScroll(position, offset);
         view.stopScroll();
         if (animated) {
@@ -236,7 +238,7 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
             @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 super.onLayout(changed, left, top, right, bottom);
-                pendingExplicitScroll = false;
+                pendingLayoutScroll = false;
                 recordStartPosition();
                 scheduleScrollReport();
             }
