@@ -196,14 +196,31 @@ pub fn sequential_updates(
     updates
 }
 
+/// Returns `true` when the new list is non-empty and its leading item (`index 0`)
+/// is not the same item that previously occupied `index 0` (initial population,
+/// prepend at `0`, replacing `0`, dataset replacement, or moving another item
+/// into `0`).
+#[cfg(any(test, feature = "android", feature = "winui"))]
+pub(crate) fn leading_item_changed(old_indices: &[Option<usize>]) -> bool {
+    matches!(old_indices.first(), Some(first) if *first != Some(0))
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
 
+/// Maximum edit distance explored by Myers before falling back to replacing the
+/// differing middle slice. Keeps diff time and memory bounded on 10,000+ item
+/// dataset replacements and search filters while preserving exact minimal diffs
+/// for incremental edits.
+const MAX_MYERS_D: usize = 512;
+
 /// Compute the diff between `old` and `new` using the provided `comparator`.
 ///
-/// The returned [`DiffResult`] describes the minimum set of operations needed to
-/// transform `old` into `new`.
+/// The returned [`DiffResult`] describes a set of operations transforming
+/// `old` into `new`: minimal Myers + move detection when the differing slice
+/// is within [`MAX_MYERS_D`], and a bounded range replace of the differing
+/// middle slice otherwise.
 pub fn diff<T, L, C>(old: &L, new: &L, comparator: &C) -> DiffResult
 where
     L: ListData<T> + ?Sized,
@@ -211,32 +228,113 @@ where
 {
     let n = old.count();
     let m = new.count();
+    let mut changes: Vec<(usize, usize)> = Vec::new();
 
-    // Phase 1 — Myers diff (identity via is_same_item).
-    let raw = myers_edits(n, m, |x, y| {
+    // Strip matching prefix and suffix in O(min(n, m)) so prepends, appends,
+    // and localized edits on large lists never touch the unchanged spans.
+    let mut prefix = 0;
+    let min_len = n.min(m);
+    while prefix < min_len {
+        let a = old.get_item(prefix).expect("old index in bounds");
+        let b = new.get_item(prefix).expect("new index in bounds");
+        if !comparator.is_same_item(a, b) {
+            break;
+        }
+        if !comparator.are_content_the_same(a, b) {
+            changes.push((prefix, prefix));
+        }
+        prefix += 1;
+    }
+
+    let mut suffix = 0;
+    let max_suffix = (n - prefix).min(m - prefix);
+    let mut suffix_changes: Vec<(usize, usize)> = Vec::new();
+    while suffix < max_suffix {
+        let oi = n - 1 - suffix;
+        let ni = m - 1 - suffix;
+        let a = old.get_item(oi).expect("old index in bounds");
+        let b = new.get_item(ni).expect("new index in bounds");
+        if !comparator.is_same_item(a, b) {
+            break;
+        }
+        if !comparator.are_content_the_same(a, b) {
+            suffix_changes.push((oi, ni));
+        }
+        suffix += 1;
+    }
+    suffix_changes.reverse();
+
+    let n_mid = n - prefix - suffix;
+    let m_mid = m - prefix - suffix;
+
+    // Fast paths when the differing middle is empty on at least one side.
+    if n_mid == 0 || m_mid == 0 {
+        let mut ops: Vec<DiffOp> = Vec::new();
+        if n_mid > 0 {
+            ops.push(DiffOp::Remove {
+                index: prefix,
+                count: n_mid,
+            });
+        }
+        if m_mid > 0 {
+            ops.push(DiffOp::Insert {
+                index: prefix,
+                count: m_mid,
+            });
+        }
+        for (oi, ni) in changes.into_iter().chain(suffix_changes) {
+            ops.push(DiffOp::Change {
+                old_index: oi,
+                new_index: ni,
+            });
+        }
+        return DiffResult { ops };
+    }
+
+    // Phase 1 — Bounded Myers diff on the differing middle slice.
+    let Some(raw) = myers_edits_bounded(n_mid, m_mid, MAX_MYERS_D, |x, y| {
         comparator.is_same_item(
-            old.get_item(x).expect("old index in bounds"),
-            new.get_item(y).expect("new index in bounds"),
+            old.get_item(prefix + x).expect("old index in bounds"),
+            new.get_item(prefix + y).expect("new index in bounds"),
         )
-    });
+    }) else {
+        let mut ops = Vec::with_capacity(2 + changes.len() + suffix_changes.len());
+        ops.push(DiffOp::Remove {
+            index: prefix,
+            count: n_mid,
+        });
+        ops.push(DiffOp::Insert {
+            index: prefix,
+            count: m_mid,
+        });
+        for (oi, ni) in changes.into_iter().chain(suffix_changes) {
+            ops.push(DiffOp::Change {
+                old_index: oi,
+                new_index: ni,
+            });
+        }
+        return DiffResult { ops };
+    };
 
     let mut removes: Vec<usize> = Vec::new();
     let mut inserts: Vec<usize> = Vec::new();
-    let mut changes: Vec<(usize, usize)> = Vec::new();
 
     for edit in raw {
         match edit {
             RawEdit::Keep(oi, ni) => {
+                let oi = prefix + oi;
+                let ni = prefix + ni;
                 let a = old.get_item(oi).expect("old index in bounds");
                 let b = new.get_item(ni).expect("new index in bounds");
                 if !comparator.are_content_the_same(a, b) {
                     changes.push((oi, ni));
                 }
             }
-            RawEdit::Remove(oi) => removes.push(oi),
-            RawEdit::Insert(ni) => inserts.push(ni),
+            RawEdit::Remove(oi) => removes.push(prefix + oi),
+            RawEdit::Insert(ni) => inserts.push(prefix + ni),
         }
     }
+    changes.extend(suffix_changes);
 
     // Phase 2 — Move detection: pair removes with inserts sharing identity.
     let mut matched_inserts = vec![false; inserts.len()];
@@ -304,35 +402,43 @@ enum RawEdit {
     Remove(usize),
 }
 
-/// Myers' diff algorithm.
+/// Bounded Myers' diff algorithm.
 ///
-/// Returns the shortest edit script as an ordered list of [`RawEdit`] values.
-/// `equals(x, y)` returns `true` when `old[x]` and `new[y]` should be considered
-/// the same item (i.e. kept rather than removed + inserted).
-///
-/// Time:  O((n + m) · d)  where d is the edit distance.
-/// Space: O((n + m)²)     for the trace used during backtracking.
-fn myers_edits(n: usize, m: usize, equals: impl Fn(usize, usize) -> bool) -> Vec<RawEdit> {
+/// Returns `Some(edits)` with the shortest edit script when the edit distance
+/// is at most `max_d`, or `None` when the distance exceeds `max_d`.
+/// Each trace snapshot stores only the active `2 * d + 1` diagonals so space is
+/// O(d²) and strictly bounded by `max_d²`.
+fn myers_edits_bounded(
+    n: usize,
+    m: usize,
+    max_d: usize,
+    equals: impl Fn(usize, usize) -> bool,
+) -> Option<Vec<RawEdit>> {
     if n == 0 && m == 0 {
-        return vec![];
+        return Some(vec![]);
     }
     if n == 0 {
-        return (0..m).map(RawEdit::Insert).collect();
+        return (m <= max_d).then(|| (0..m).map(RawEdit::Insert).collect());
     }
     if m == 0 {
-        return (0..n).map(RawEdit::Remove).collect();
+        return (n <= max_d).then(|| (0..n).map(RawEdit::Remove).collect());
+    }
+    if n.abs_diff(m) > max_d {
+        return None;
     }
 
-    let max_d = n + m;
+    let limit = (n + m).min(max_d);
     // `v[k + offset]` holds the furthest x-coordinate reached on diagonal k.
-    let offset = max_d as i64;
-    let mut v: Vec<i64> = vec![0; 2 * max_d + 2];
-    // `trace[d]` is a snapshot of `v` taken *before* the d-th forward pass, so it
-    // reflects the frontier after d-1 edits.  Used during backtracking.
-    let mut trace: Vec<Vec<i64>> = Vec::with_capacity(max_d + 1);
+    let offset = (limit + 1) as i64;
+    let mut v: Vec<i64> = vec![0; 2 * (limit + 1) + 1];
+    // `trace[d]` stores diagonals `-d..=d` of `v` *before* the d-th pass.
+    let mut trace: Vec<Vec<i64>> = Vec::with_capacity(limit + 1);
+    let mut found = false;
 
-    'outer: for d in 0..=(max_d as i64) {
-        trace.push(v.clone());
+    'outer: for d in 0..=(limit as i64) {
+        let start = (offset - d) as usize;
+        let end = (offset + d) as usize;
+        trace.push(v[start..=end].to_vec());
         let mut k = -d;
         while k <= d {
             let k_idx = (k + offset) as usize;
@@ -355,10 +461,15 @@ fn myers_edits(n: usize, m: usize, equals: impl Fn(usize, usize) -> bool) -> Vec
             }
             v[k_idx] = x;
             if x >= n as i64 && y >= m as i64 {
+                found = true;
                 break 'outer;
             }
             k += 2;
         }
+    }
+
+    if !found {
+        return None;
     }
 
     // Backtrack through the saved trace to reconstruct the edit sequence in
@@ -386,15 +497,14 @@ fn myers_edits(n: usize, m: usize, equals: impl Fn(usize, usize) -> bool) -> Vec
 
         // Determine whether the d-th edit was an insert (prev_k = k+1) or a delete
         // (prev_k = k-1) by replaying the forward-pass decision with v_snap.
-        let prev_k: i64 = if k == -d
-            || (k != d && v_snap[(k - 1 + offset) as usize] < v_snap[(k + 1 + offset) as usize])
-        {
-            k + 1 // insert
-        } else {
-            k - 1 // delete
-        };
+        let prev_k: i64 =
+            if k == -d || (k != d && v_snap[(k - 1 + d) as usize] < v_snap[(k + 1 + d) as usize]) {
+                k + 1 // insert
+            } else {
+                k - 1 // delete
+            };
 
-        let prev_x = v_snap[(prev_k + offset) as usize];
+        let prev_x = v_snap[(prev_k + d) as usize];
         let prev_y = prev_x - prev_k;
 
         // (mid_x, mid_y) is the point immediately after the edit, before the snake.
@@ -423,7 +533,7 @@ fn myers_edits(n: usize, m: usize, equals: impl Fn(usize, usize) -> bool) -> Vec
     }
 
     edits.reverse();
-    edits
+    Some(edits)
 }
 
 // ---------------------------------------------------------------------------
@@ -690,7 +800,7 @@ mod tests {
     #[test]
     fn myers_edits_simple() {
         // Internal unit test: [A, B] → [B, C] should yield Remove(0), Keep, Insert.
-        let edits = myers_edits(2, 2, |x, y| x == 1 && y == 0); // old[1]==new[0] (B==B)
+        let edits = myers_edits_bounded(2, 2, MAX_MYERS_D, |x, y| x == 1 && y == 0).unwrap(); // old[1]==new[0] (B==B)
         let removes: Vec<_> = edits
             .iter()
             .filter(|e| matches!(e, RawEdit::Remove(_)))
@@ -827,5 +937,70 @@ mod tests {
         replay(&new, &old);
         replay(&old, &[]);
         replay(&[], &new);
+    }
+
+    #[test]
+    fn leading_item_changed_matches_start_of_list_anchoring_contract() {
+        assert!(!leading_item_changed(&[]));
+        assert!(leading_item_changed(&[None, None])); // initial population / full replace
+        assert!(leading_item_changed(&[None, Some(0), Some(1)])); // prepend at 0
+        assert!(leading_item_changed(&[None, Some(1)])); // replace item 0
+        assert!(leading_item_changed(&[Some(1), Some(0)])); // move another item to 0
+        assert!(leading_item_changed(&[Some(1)])); // remove item 0
+        assert!(!leading_item_changed(&[Some(0), Some(1)])); // unchanged or in-place content change
+        assert!(!leading_item_changed(&[Some(0), Some(1), None])); // append after 0
+    }
+
+    #[test]
+    fn large_10k_dataset_replace_filter_and_prepend_stay_bounded() {
+        let ten_k: Vec<Item> = (0..10_000).map(|id| item(id, id)).collect();
+
+        // 1. Disjoint 10,000-item dataset replacement (e.g. switching vault groups):
+        // falls back cleanly without allocating O((n+m)^2) trace memory.
+        let replacement: Vec<Item> = (10_000..20_000).map(|id| item(id, id)).collect();
+        let replaced = ops(&ten_k, &replacement);
+        assert_eq!(removes(&replaced), [(0, 10_000)]);
+        assert_eq!(inserts(&replaced), [(0, 10_000)]);
+        assert!(moves(&replaced).is_empty());
+        assert_eq!(
+            replay(&ten_k, &replacement),
+            [
+                ListUpdate::Remove {
+                    index: 0,
+                    count: 10_000,
+                },
+                ListUpdate::Insert {
+                    index: 0,
+                    count: 10_000,
+                },
+            ]
+        );
+
+        // 2. Search filter narrowing 10,000 items to 50 scattered matches and
+        // clearing back to 10,000 stays bounded and replays identically.
+        let filtered: Vec<Item> = ten_k.iter().step_by(200).cloned().collect();
+        assert_eq!(filtered.len(), 50);
+        replay(&ten_k, &filtered);
+        replay(&filtered, &ten_k);
+
+        // 3. Prepending 3 items ahead of 10,000 existing items strips the common
+        // suffix in O(n) and emits a single exact insert at index 0.
+        let mut prepended = vec![item(99_001, 1), item(99_002, 2), item(99_003, 3)];
+        prepended.extend_from_slice(&ten_k);
+        let prepend_ops = ops(&ten_k, &prepended);
+        assert_eq!(inserts(&prepend_ops), [(0, 3)]);
+        assert!(removes(&prepend_ops).is_empty());
+        assert!(moves(&prepend_ops).is_empty());
+        assert!(leading_item_changed(&sources(&ten_k, &prepended)));
+
+        // 4. Editing content in-place on 10,000 items strips the whole slice in O(n).
+        let mut edited = ten_k.clone();
+        edited[0].val = 999;
+        edited[9_999].val = 888;
+        let edit_ops = ops(&ten_k, &edited);
+        assert!(removes(&edit_ops).is_empty());
+        assert!(inserts(&edit_ops).is_empty());
+        assert_eq!(changes(&edit_ops), [(0, 0), (9_999, 9_999)]);
+        assert!(!leading_item_changed(&sources(&ten_k, &edited)));
     }
 }

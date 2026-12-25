@@ -115,6 +115,8 @@ pub use list::{
     List, ListComparator, ListData, ListItems, ListOrientation, ListRow, RowFactory, SwipeAction,
     register_trailing_swipe_action, row_content, row_factory,
 };
+#[cfg(any(feature = "android", feature = "winui"))]
+pub(crate) use list_diff::leading_item_changed;
 pub use list_diff::{DiffOp, DiffResult, ListUpdate, diff, sequential_updates};
 pub use list_state::{ListState, ScrollAlign};
 #[allow(unused_imports)]

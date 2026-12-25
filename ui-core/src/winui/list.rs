@@ -8,7 +8,8 @@ use super::panel::{PanelLayout, create_panel};
 use crate::widgets::list_state::{ListScroll, ScrollRequest, VisibleRows};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, Modifier,
-    NativeView, RowFactory, ScrollAlign, WithModifier, diff, row_content, row_factory,
+    NativeView, RowFactory, ScrollAlign, WithModifier, diff, leading_item_changed, row_content,
+    row_factory,
 };
 use kale_core::{Component, ComponentId, ReactiveScope, ReadStoredSignal, SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
@@ -200,6 +201,10 @@ struct ViewportModel {
     // Fenwick tree of measured size sums and measured counts. Unknown rows
     // use the current estimate, so changing that estimate needs no rebuild.
     prefix: Vec<(f64, usize)>,
+    // Running sum and count of positive measured rows across the whole list so
+    // `estimated` converges smoothly instead of oscillating per scroll window.
+    measured_sum: f64,
+    measured_count: usize,
     estimated: f32,
     anchor: Option<ViewportAnchor>,
 }
@@ -209,6 +214,8 @@ impl ViewportModel {
         Self {
             extents: Vec::new(),
             prefix: Vec::new(),
+            measured_sum: 0.0,
+            measured_count: 0,
             estimated: DEFAULT_ITEM_EXTENT,
             anchor: None,
         }
@@ -219,11 +226,20 @@ impl ViewportModel {
     }
 
     fn rebuild_prefix(&mut self) {
+        self.measured_sum = 0.0;
+        self.measured_count = 0;
         self.prefix = self
             .extents
             .iter()
             .map(|extent| match extent {
-                Some(size) => (f64::from(size.max(0.0)), 1),
+                Some(size) => {
+                    let size = size.max(0.0);
+                    if size > 0.0 {
+                        self.measured_sum += f64::from(size);
+                        self.measured_count += 1;
+                    }
+                    (f64::from(size), 1)
+                }
                 None => (0.0, 0),
             })
             .collect();
@@ -442,16 +458,48 @@ impl ViewportModel {
         });
     }
 
+    /// Returns `true` when the viewport is currently at the start of the list
+    /// (initial mount before scrolling, or anchored within 0.5 DIP of offset 0
+    /// without an active explicit/restore request).
+    fn is_at_start(&self) -> bool {
+        match self.anchor {
+            None => true,
+            Some(ViewportAnchor {
+                index,
+                kind: AnchorKind::KeepPosition { offset_in_item },
+            }) => {
+                let start = if self.extents.is_empty() {
+                    0.0
+                } else {
+                    self.item_span(index.min(self.extents.len() - 1)).0
+                };
+                start + offset_in_item <= 0.5
+            }
+            Some(ViewportAnchor {
+                kind: AnchorKind::Request { .. },
+                ..
+            }) => false,
+        }
+    }
+
     /// Records fresh measurements for realized rows and updates `estimated`
-    /// from the measured window.
+    /// from the global mean of positive measured rows.
     fn record_measurements(&mut self, measured: &[(usize, f32)]) {
-        let mut sum = 0.0f32;
-        let mut count = 0usize;
         for &(idx, extent) in measured {
             let extent = extent.max(0.0);
             if let Some(slot) = self.extents.get_mut(idx) {
                 if *slot != Some(extent) {
                     let old = slot.replace(extent);
+                    if let Some(old_val) = old
+                        && old_val > 0.0
+                    {
+                        self.measured_sum -= f64::from(old_val);
+                        self.measured_count -= 1;
+                    }
+                    if extent > 0.0 {
+                        self.measured_sum += f64::from(extent);
+                        self.measured_count += 1;
+                    }
                     let mut i = idx;
                     while let Some(node) = self.prefix.get_mut(i) {
                         node.0 += f64::from(extent) - f64::from(old.unwrap_or_default());
@@ -460,16 +508,21 @@ impl ViewportModel {
                     }
                 }
             }
-            sum += extent;
-            count += 1;
         }
-        if count > 0 {
-            self.estimated = (sum / count as f32).max(1.0);
+        if self.measured_count > 0 {
+            self.measured_sum = self.measured_sum.max(0.0);
+            self.estimated = ((self.measured_sum / self.measured_count as f64) as f32).max(1.0);
         }
     }
 
     /// Remaps `extents` and any active `anchor` across a list diff.
+    ///
+    /// Implements the cross-backend start-of-list anchoring contract: when the
+    /// viewport is at the start and the leading item at index `0` changes
+    /// (prepend, replace, or move into index `0`), keep the viewport pinned to
+    /// index `0` instead of following the previous row `0` down the list.
     fn remap(&mut self, old_indices: &[Option<usize>], content_changed: &[bool]) {
+        let pin_to_start = self.is_at_start() && leading_item_changed(old_indices);
         let old_extents = std::mem::take(&mut self.extents);
         let mut next_extents = vec![None; old_indices.len()];
         let old_anchor = self.anchor;
@@ -490,14 +543,12 @@ impl ViewportModel {
 
         self.extents = next_extents;
         self.rebuild_prefix();
-        if let Some(mut anchor) = self.anchor {
-            if self.extents.is_empty() {
-                self.anchor = None;
-            } else {
-                anchor.index = remapped_anchor_index
-                    .unwrap_or_else(|| anchor.index.min(self.extents.len() - 1));
-                self.anchor = Some(anchor);
-            }
+        if self.extents.is_empty() || pin_to_start {
+            self.anchor = None;
+        } else if let Some(mut anchor) = self.anchor {
+            anchor.index =
+                remapped_anchor_index.unwrap_or_else(|| anchor.index.min(self.extents.len() - 1));
+            self.anchor = Some(anchor);
         }
     }
 
@@ -539,6 +590,9 @@ impl ViewportModel {
                         animated: false,
                     }
                 } else {
+                    if current_offset <= 0.5 && max_offset <= 0.5 && !self.is_at_start() {
+                        self.anchor = None;
+                    }
                     ReconcileAction::Settled
                 }
             }
@@ -2347,5 +2401,171 @@ mod tests {
         assert!(!should_complete_pending_focus(true, false));
         // Superseded sequence even while inside the list: must not complete.
         assert!(!should_complete_pending_focus(false, true));
+    }
+
+    #[test]
+    fn prepend_and_replace_at_zero_after_scrolling_back_to_top_stays_at_start() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+
+        // Initial 200 uniform rows.
+        coord.on_data_updated(&vec![None; 200], &vec![false; 200]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(!coord.on_arrange_end());
+
+        // User scrolls down to row 50, then scrolls all the way back to top (0.0).
+        coord.on_view_changed(50.0 * row_h as f64, viewport, false);
+        coord.on_view_changed(0.0, viewport, false);
+        assert!(coord.model.is_at_start());
+
+        // Prepend 5 items at index 0: must stay pinned to index 0 (NOT follow old row 0 to index 5).
+        let mut prepend = vec![None; 5];
+        prepend.extend((0..200).map(Some));
+        coord.on_data_updated(&prepend, &vec![false; 205]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        assert_eq!(ranges.primary.start, 0);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::Settled
+        );
+        assert_eq!(coord.model.visible_rows(0.0, viewport).0.start, 0);
+
+        // Move item 3 to index 0 while at start: must stay at index 0.
+        let mut moved: Vec<Option<usize>> = (0..205).map(Some).collect();
+        moved.swap(0, 3);
+        coord.on_data_updated(&moved, &vec![false; 205]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        assert_eq!(ranges.primary.start, 0);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::Settled
+        );
+
+        // Full dataset replacement while at start: stays at index 0.
+        coord.on_data_updated(&vec![None; 10_000], &vec![false; 10_000]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        assert_eq!(ranges.primary.start, 0);
+        assert!(ranges.primary.len() <= 16 + OVERSCAN_ITEMS);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::Settled
+        );
+    }
+
+    #[test]
+    fn explicit_scroll_to_wins_over_start_of_list_anchoring_on_prepend() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+
+        coord.on_data_updated(&vec![None; 200], &vec![false; 200]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        coord.on_arrange_end();
+        coord.on_view_changed(0.0, viewport, false);
+
+        // Simultaneous prepend at index 0 and explicit scroll_to(80).
+        let mut prepend = vec![None; 5];
+        prepend.extend((0..200).map(Some));
+        coord.on_data_updated(&prepend, &vec![false; 205]);
+        let _ = coord.on_scroll_signal();
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        let measured: Vec<_> = ranges.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(coord.on_arrange_end());
+
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        let req = ScrollRequest {
+            index: 80,
+            align: ScrollAlign::Start,
+            animated: false,
+            offset: 0.0,
+        };
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, Some(req)),
+            ReconcileAction::MeasureDestination
+        );
+        let prep = coord.on_measure_begin(0.0, viewport as f32);
+        assert!(prep.contains(80));
+        let measured: Vec<_> = prep.iter().map(|i| (i, row_h)).collect();
+        coord.on_measure_end(&measured);
+        assert!(coord.on_arrange_end());
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::ScrollTo {
+                target: 80.0 * row_h as f64,
+                animated: false,
+            }
+        );
+    }
+
+    #[test]
+    fn shrinking_to_fit_viewport_rearms_start_anchoring_for_future_prepends() {
+        let mut coord = ScrollCoordinator::new(false);
+        let viewport = 480.0;
+        let row_h = 40.0;
+
+        coord.on_data_updated(&vec![None; 200], &vec![false; 200]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        coord.on_measure_end(&ranges.iter().map(|i| (i, row_h)).collect::<Vec<_>>());
+        coord.on_arrange_end();
+
+        // Scroll to row 100.
+        coord.on_view_changed(100.0 * row_h as f64, viewport, false);
+
+        // Filter shrinks dataset to 3 items (120 DIP < 480 DIP viewport).
+        coord.on_data_updated(&vec![None; 3], &vec![false; 3]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        coord.on_measure_end(&ranges.iter().map(|i| (i, row_h)).collect::<Vec<_>>());
+        coord.on_arrange_end();
+        assert_eq!(
+            coord.on_flush(0.0, viewport, 0.0, None),
+            ReconcileAction::Settled
+        );
+        assert!(coord.model.is_at_start());
+
+        // Prepend 50 items: must stay at index 0, not jump down to index 52.
+        let mut prepend = vec![None; 50];
+        prepend.extend((0..3).map(Some));
+        coord.on_data_updated(&prepend, &vec![false; 53]);
+        let ranges = coord.on_measure_begin(0.0, viewport as f32);
+        assert_eq!(ranges.primary.start, 0);
+        coord.on_measure_end(&ranges.iter().map(|i| (i, row_h)).collect::<Vec<_>>());
+        coord.on_arrange_end();
+        let max_offset = (coord.model.total_extent() as f64 - viewport).max(0.0);
+        assert_eq!(
+            coord.on_flush(0.0, viewport, max_offset, None),
+            ReconcileAction::Settled
+        );
+    }
+
+    #[test]
+    fn global_measured_estimate_stays_stable_past_variable_height_outliers() {
+        let mut model = model_with(vec![None; 10_000], DEFAULT_ITEM_EXTENT);
+        // Measure 100 regular 48-DIP rows.
+        let regular: Vec<_> = (0..100).map(|i| (i, 48.0)).collect();
+        model.record_measurements(&regular);
+        assert!((model.estimated - 48.0).abs() < 0.01);
+
+        // Scroll past 2 tall 148-DIP outlier rows: global estimate shifts by
+        // only ~2 DIP instead of jumping to 148 DIP.
+        model.record_measurements(&[(5_000, 148.0), (5_001, 148.0)]);
+        assert!(
+            (model.estimated - (48.0 * 100.0 + 296.0) / 102.0).abs() < 0.1,
+            "unexpected estimated extent: {}",
+            model.estimated
+        );
     }
 }

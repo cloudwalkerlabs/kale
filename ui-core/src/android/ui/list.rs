@@ -21,8 +21,8 @@ use crate::android::java::{app_class, check, with_env};
 use crate::widgets::list_state::{ListScroll, ScrollRequest};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, ListUpdate,
-    Modifier, NativeView, RowFactory, WithModifier, diff, row_content, row_factory,
-    sequential_updates,
+    Modifier, NativeView, RowFactory, WithModifier, diff, leading_item_changed, row_content,
+    row_factory, sequential_updates,
 };
 use jni::objects::{JClass, JObject, JValue};
 use jni::refs::{IntoAuto, LoaderContext};
@@ -260,16 +260,19 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
             return false;
         }
 
-        let updates = {
+        let at_start = self.adapter.call_bool("isAtStart");
+        let (updates, leading_changed) = {
             let mut items = self.items.borrow_mut();
             let previous = std::mem::replace(&mut *items, next);
             let sources = diff(&previous, &*items, &self.comparator)
                 .old_index_for_new(previous.len(), items.len());
-            sequential_updates(&sources, previous.len(), |old, new| {
+            let leading_changed = leading_item_changed(&sources);
+            let updates = sequential_updates(&sources, previous.len(), |old, new| {
                 !self
                     .comparator
                     .are_content_the_same(&previous[old], &items[new])
-            })
+            });
+            (updates, leading_changed)
         };
 
         let count = self.items.borrow().len();
@@ -304,9 +307,27 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
             .and_then(|scroll| scroll.take_initial_restore(count))
         {
             self.scroll_to(request);
+        } else if should_pin_to_start(
+            at_start,
+            leading_changed,
+            count,
+            self.scroll
+                .as_ref()
+                .is_some_and(|scroll| scroll.has_pending_request()),
+        ) {
+            self.adapter.call_void("pinToStart", "()V", &[]);
         }
         true
     }
+}
+
+fn should_pin_to_start(
+    at_start: bool,
+    leading_changed: bool,
+    count: usize,
+    has_pending_request: bool,
+) -> bool {
+    at_start && leading_changed && count > 0 && !has_pending_request
 }
 
 fn setup_list<I, L, Comp>(
