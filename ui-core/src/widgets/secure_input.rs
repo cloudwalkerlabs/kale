@@ -1,4 +1,4 @@
-use super::{FontFamily, TextEditor, WithModifier};
+use super::{Color, FocusHandle, FontFamily, ReturnKey, TextEditor, WithModifier};
 use kale_core::{Component, Signal};
 
 /// A single-line native password field. The editor owns its text and edit
@@ -6,6 +6,18 @@ use kale_core::{Component, Signal};
 pub trait SecureInput: Component + WithModifier + Sized + 'static {
     fn new(editor: TextEditor) -> Self;
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self;
+    /// Connects app-owned keyboard focus to this field.
+    fn focus(self, focus: FocusHandle) -> Self;
+    /// Submits on Return or the corresponding soft keyboard action.
+    fn return_key(self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self;
+    /// Enables interaction. Disabled fields relinquish focus.
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self;
+    /// Overrides the theme's primary text color.
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self;
+    /// Overrides the theme's secondary text color.
+    fn placeholder_color(self, color: impl Signal<Value = Color> + 'static) -> Self;
+    /// Shows the text while true. The default is masked.
+    fn revealed(self, revealed: impl Signal<Value = bool> + 'static) -> Self;
     /// Selects the typeface family (`System` or `Monospace`).
     fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self;
 }

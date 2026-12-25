@@ -143,6 +143,20 @@ where
         self
     }
 
+    #[cfg(any(feature = "appkit", feature = "uikit", feature = "winui"))]
+    pub(crate) fn input_colors(
+        self,
+        color: Prop<Self, N, crate::widgets::Color>,
+        placeholder: Prop<Self, N, crate::widgets::Color>,
+    ) -> Self {
+        self.bind_theme_default("color", move |view, ctx, theme| {
+            color.bind_if_changed(ctx, view, move || theme.read().colors.text_primary);
+        })
+        .bind_theme_default("placeholder_color", move |view, ctx, theme| {
+            placeholder.bind_if_changed(ctx, view, move || theme.read().colors.text_secondary);
+        })
+    }
+
     /// Registers a named binder that only runs when an enclosing
     /// [`ThemeProvider`](crate::widgets::ThemeProvider) is present and no
     /// explicit prop has replaced `key`.

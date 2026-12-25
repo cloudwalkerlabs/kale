@@ -137,10 +137,21 @@ For masked password fields, use `SecureInput`:
 
 ```rust
 let password = TextEditor::new(ctx, "");
+let focus = FocusHandle::new(ctx);
+let revealed = ctx.create_signal(false);
+let busy = ctx.create_signal(false);
 
 SecureInput::new(password)
     .placeholder("Password")
+    .focus(focus)
+    .enabled(move || !busy.read())
+    .revealed(revealed.clone())
+    .return_key(ReturnKey::Done, move || submit())
 ```
+
+Passwords start masked. Update `revealed` to show or hide the same text while retaining the active field's focus and selection. Disabling the field dismisses focus and prevents submission. The editor still accepts app edits.
+
+Like `TextInput`, `SecureInput` inherits `text_primary` and `text_secondary` from the nearest `ThemeProvider`. Use `.color(...)` and `.placeholder_color(...)` to override them independently.
 
 ---
 

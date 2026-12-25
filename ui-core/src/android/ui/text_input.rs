@@ -43,6 +43,7 @@ pub struct TextInput {
     focus: Option<FocusHandle>,
     single_line: bool,
     secure: bool,
+    revealed: Option<Box<dyn Signal<Value = bool>>>,
     submit: Option<(ReturnKey, Box<dyn Fn()>)>,
     keyboard: KeyboardType,
     placeholder: Option<Box<dyn Signal<Value = String>>>,
@@ -52,6 +53,11 @@ pub struct TextInput {
 }
 
 impl TextInput {
+    pub(crate) fn revealed(mut self, revealed: impl Signal<Value = bool> + 'static) -> Self {
+        self.revealed = Some(Box::new(revealed));
+        self
+    }
+
     pub(crate) fn secure(mut self) -> Self {
         self.secure = true;
         self
@@ -361,6 +367,7 @@ impl Component for TextInput {
             focus,
             single_line,
             secure,
+            revealed,
             submit,
             keyboard,
             placeholder,
@@ -424,6 +431,16 @@ impl Component for TextInput {
 
         if secure {
             view.call_void("setSecureInput", "()V", &[]);
+            if let Some(revealed) = revealed {
+                let view = view.clone();
+                ctx.create_effect(move |_, prev: Option<bool>| {
+                    let next = revealed.read();
+                    if prev.unwrap_or(false) != next {
+                        view.call_void("setRevealed", "(Z)V", &[JValue::Bool(next)]);
+                    }
+                    next
+                });
+            }
         } else if keyboard != KeyboardType::Default {
             let hint = match keyboard {
                 KeyboardType::Default => 0,
@@ -540,6 +557,7 @@ impl crate::widgets::TextInput for TextInput {
             focus: None,
             single_line: false,
             secure: false,
+            revealed: None,
             submit: None,
             keyboard: KeyboardType::Default,
             placeholder: None,

@@ -70,6 +70,8 @@ pub struct MockNode {
     pub enabled: bool,
     pub read_only: bool,
     pub focused: bool,
+    /// Whether a secure field currently shows plain text.
+    pub revealed: bool,
     pub selectable: bool,
     pub checked: Option<bool>,
     pub selected: Option<usize>,
@@ -100,6 +102,7 @@ pub struct MockNode {
     on_select: Option<Rc<dyn Fn(usize)>>,
     on_slide: Option<Rc<dyn Fn(usize)>>,
     on_submit: Option<Rc<dyn Fn()>>,
+    report_focus: Option<Rc<dyn Fn(bool)>>,
     on_close_request: Option<Rc<dyn Fn() -> bool>>,
     alert_actions: Vec<AlertAction>,
     alert_open: Option<StoredSignal<bool>>,
@@ -125,6 +128,7 @@ impl MockNode {
             enabled: true,
             read_only: false,
             focused: false,
+            revealed: false,
             selectable: false,
             checked: None,
             selected: None,
@@ -155,6 +159,7 @@ impl MockNode {
             on_select: None,
             on_slide: None,
             on_submit: None,
+            report_focus: None,
             on_close_request: None,
             alert_actions: Vec::new(),
             alert_open: None,
@@ -812,12 +817,12 @@ impl ProgressIndicator for MockProgressIndicator {
 
 mock_view_type!(MockTextInput);
 
-impl TextInput for MockTextInput {
-    fn new(editor: TextEditor) -> Self {
+impl MockTextInput {
+    fn input(kind: MockKind, editor: TextEditor) -> Self {
         Self(
             NativeView::from_parts(
                 move |_| {
-                    let view = MockView::new(MockKind::TextInput);
+                    let view = MockView::new(kind);
                     view.borrow_mut().editor = Some(editor);
                     view
                 },
@@ -837,6 +842,12 @@ impl TextInput for MockTextInput {
                 });
             }),
         )
+    }
+}
+
+impl TextInput for MockTextInput {
+    fn new(editor: TextEditor) -> Self {
+        Self::input(MockKind::TextInput, editor)
     }
 
     fn font_size(self, size: impl Signal<Value = f64> + 'static) -> Self {
@@ -887,21 +898,17 @@ impl TextInput for MockTextInput {
 
     fn focus(self, focus: FocusHandle) -> Self {
         Self(self.0.bind_setup(move |view, ctx| {
-            let report_cell = Rc::new(RefCell::new(None::<Box<dyn Fn(bool)>>));
-            let report_for_set = report_cell.clone();
-            let view_for_set = view.clone();
+            let target = view.clone();
             if let Some(report) = focus.bind(ctx, move |focused| {
-                let can_focus = {
-                    let node = view_for_set.borrow();
-                    node.enabled && node.visible
-                };
-                let next = focused && can_focus;
-                view_for_set.borrow_mut().focused = next;
-                if let Some(cb) = report_for_set.borrow().as_ref() {
-                    cb(next);
+                let mut node = target.borrow_mut();
+                node.focused = focused && node.enabled && node.visible;
+                if let Some(report) = &node.report_focus {
+                    report(node.focused);
                 }
             }) {
-                *report_cell.borrow_mut() = Some(Box::new(report));
+                let mut node = view.borrow_mut();
+                report(node.focused);
+                node.report_focus = Some(Rc::new(report));
             }
         }))
     }
@@ -909,7 +916,14 @@ impl TextInput for MockTextInput {
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
         Self(self.0.bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, _| {
-                view.borrow_mut().enabled = enabled.read();
+                let mut node = view.borrow_mut();
+                node.enabled = enabled.read();
+                if !node.enabled && node.focused {
+                    node.focused = false;
+                    if let Some(report) = &node.report_focus {
+                        report(false);
+                    }
+                }
             });
         }))
     }
@@ -934,43 +948,59 @@ impl TextInput for MockTextInput {
     }
 }
 
-mock_view_type!(MockSecureInput);
+pub struct MockSecureInput(MockTextInput);
+
+impl WithModifier for MockSecureInput {
+    fn modifier(self, modifier: Modifier) -> Self {
+        Self(self.0.modifier(modifier))
+    }
+}
+
+impl Component for MockSecureInput {
+    fn setup(self: Box<Self>, ctx: &mut SetupContext) {
+        Box::new(self.0).setup(ctx);
+    }
+}
 
 impl SecureInput for MockSecureInput {
     fn new(editor: TextEditor) -> Self {
-        Self(NativeView::from_parts(
-            move |_| {
-                let view = MockView::new(MockKind::SecureInput);
-                view.borrow_mut().editor = Some(editor);
-                view
-            },
-            |v| v,
-            |_, _| {},
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        Self(MockTextInput::input(MockKind::SecureInput, editor))
+    }
+
+    fn focus(self, focus: FocusHandle) -> Self {
+        Self(self.0.focus(focus))
+    }
+
+    fn return_key(self, key: ReturnKey, on_submit: impl Fn() + 'static) -> Self {
+        Self(self.0.return_key(key, on_submit))
+    }
+
+    fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
+        Self(self.0.enabled(enabled))
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.color(color))
+    }
+
+    fn placeholder_color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.placeholder_color(color))
+    }
+
+    fn revealed(self, revealed: impl Signal<Value = bool> + 'static) -> Self {
+        Self(MockTextInput(self.0.0.bind_setup(move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().revealed = revealed.read();
+            });
+        })))
     }
 
     fn placeholder(self, placeholder: impl Signal<Value = String> + 'static) -> Self {
-        Self(self.0.bind_setup(move |view, ctx| {
-            ctx.create_effect(move |_, _| {
-                view.borrow_mut().detail = placeholder.read();
-            });
-        }))
+        Self(self.0.placeholder(placeholder))
     }
 
     fn font_family(self, family: impl Signal<Value = FontFamily> + 'static) -> Self {
-        Self(self.0.bind_keyed("font_family", move |view, ctx| {
-            ctx.create_effect(move |_, prev: Option<FontFamily>| {
-                let next = family.read();
-                if prev != Some(next) {
-                    let mut node = view.borrow_mut();
-                    node.font_family = Some(next);
-                    node.layout_invalidations += 1;
-                }
-                next
-            });
-        }))
+        Self(self.0.font_family(family))
     }
 }
 
@@ -3820,6 +3850,94 @@ mod tests {
         // Next Back pops the inner stack.
         assert!(harness.press_back());
         assert!(harness.has_label("Inner start"));
+    }
+
+    #[test]
+    fn secure_input_tracks_focus_submit_reveal_and_theme() {
+        use crate::widgets::{Theme, ThemeProvider};
+        let mut state = None;
+        let submissions = Rc::new(Cell::new(0));
+        let count = submissions.clone();
+        let harness = TestHarness::new(|ctx| {
+            let editor = TextEditor::new(ctx, "sample");
+            let other = TextEditor::new(ctx, "");
+            let focus = FocusHandle::new(ctx);
+            let revealed = ctx.create_signal(false);
+            let enabled = ctx.create_signal(true);
+            let theme = ctx.create_signal(Theme::default());
+            state = Some((
+                editor.clone(),
+                focus.clone(),
+                revealed.clone(),
+                enabled.clone(),
+                theme.clone(),
+            ));
+            ctx.child(ThemeProvider::new(theme, move |_| {
+                col()
+                    .with_child(move |_| {
+                        MockSecureInput::new(editor)
+                            .focus(focus)
+                            .enabled(enabled)
+                            .revealed(revealed)
+                            .return_key(ReturnKey::Go, move || count.set(count.get() + 1))
+                    })
+                    .with_child(move |_| {
+                        MockSecureInput::new(other)
+                            .color(Color::Accent.into_signal())
+                            .placeholder_color(Color::Accent.into_signal())
+                    })
+            }));
+        });
+        let (editor, focus, revealed, enabled, theme) = state.unwrap();
+        let column = harness.root().borrow().children[0].1.clone();
+        let field = column.borrow().children[0].1.clone();
+        let explicit = column.borrow().children[1].1.clone();
+        assert!(!field.borrow().revealed);
+        assert_eq!(field.borrow().color, Some(theme.read().colors.text_primary));
+        assert_eq!(
+            field.borrow().placeholder_color,
+            Some(theme.read().colors.text_secondary)
+        );
+        focus.request_focus();
+        harness.tick();
+        assert!(focus.is_focused().read());
+        editor.set_selection(1..4);
+        harness.tick();
+        let revision = editor.revision();
+        let selection = editor.selection();
+        for show in [true, false] {
+            revealed.update(show);
+            harness.tick();
+            assert_eq!(field.borrow().revealed, show);
+            assert!(focus.is_focused().read());
+            assert_eq!(editor.text(), "sample");
+            assert_eq!(editor.selection(), selection);
+            assert_eq!(editor.revision(), revision);
+        }
+        let mut next = theme.read();
+        next.colors.text_primary = Color::rgba(0.1, 0.2, 0.3, 1.0);
+        next.colors.text_secondary = Color::rgba(0.4, 0.5, 0.6, 1.0);
+        theme.update(next);
+        harness.tick();
+        assert_eq!(field.borrow().color, Some(theme.read().colors.text_primary));
+        assert_eq!(
+            field.borrow().placeholder_color,
+            Some(theme.read().colors.text_secondary)
+        );
+        assert_eq!(explicit.borrow().color, Some(Color::Accent));
+        assert_eq!(explicit.borrow().placeholder_color, Some(Color::Accent));
+        assert!(harness.submit_text());
+        enabled.update(false);
+        harness.tick();
+        assert!(!focus.is_focused().read());
+        assert!(!harness.submit_text());
+        assert_eq!(submissions.get(), 1);
+        assert!(!field.borrow().enabled);
+        assert!(harness.type_text("x"));
+        assert_eq!(editor.text(), "sample");
+        focus.request_focus();
+        harness.tick();
+        assert!(!focus.is_focused().read());
     }
 
     #[test]
