@@ -89,6 +89,8 @@ pub struct MockNode {
     pub font_family: Option<FontFamily>,
     pub button_role: ButtonRole,
     pub button_accent: Option<Color>,
+    pub accent: Option<Color>,
+    pub color_scheme_override: Option<ColorScheme>,
     pub vector_asset: Option<VectorAsset>,
     pub tint: Option<Color>,
     pub content_fit: Option<ContentFit>,
@@ -147,6 +149,8 @@ impl MockNode {
             font_family: None,
             button_role: ButtonRole::Default,
             button_accent: None,
+            accent: None,
+            color_scheme_override: None,
             vector_asset: None,
             tint: None,
             content_fit: None,
@@ -815,6 +819,14 @@ impl ProgressIndicator for MockProgressIndicator {
             &VIEW_REGISTRY_KEY,
         ))
     }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.bind_keyed("color", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().color = Some(color.read());
+            });
+        }))
+    }
 }
 
 mock_view_type!(MockTextInput);
@@ -1015,20 +1027,35 @@ impl Slider for MockSlider {
         on_change: impl Fn(usize) + 'static,
     ) -> Self {
         let on_change: Rc<dyn Fn(usize)> = Rc::new(on_change);
-        Self(NativeView::from_parts(
-            move |_| {
-                let view = MockView::new(MockKind::Slider);
-                view.borrow_mut().on_slide = Some(on_change);
-                view
-            },
-            |v| v,
-            move |v, _| {
-                let _ = range.read();
-                v.borrow_mut().slider_value = Some(value.read());
-            },
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        Self(
+            NativeView::from_parts(
+                move |_| {
+                    let view = MockView::new(MockKind::Slider);
+                    view.borrow_mut().on_slide = Some(on_change);
+                    view
+                },
+                |v| v,
+                move |v, _| {
+                    let _ = range.read();
+                    v.borrow_mut().slider_value = Some(value.read());
+                },
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            )
+            .bind_theme_default("accent", |view, ctx, theme| {
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().accent = Some(theme.read().colors.accent);
+                });
+            }),
+        )
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.bind_keyed("accent", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().accent = Some(color.read());
+            });
+        }))
     }
 }
 
@@ -1040,23 +1067,38 @@ impl Toggle for MockToggle {
         on_change: impl Fn(bool) + 'static,
     ) -> Self {
         let on_change: Rc<dyn Fn(bool)> = Rc::new(on_change);
-        Self(NativeView::from_parts(
-            move |_| {
-                let view = MockView::new(MockKind::Toggle);
-                view.borrow_mut().on_toggle = Some(on_change);
-                view
-            },
-            |v| v,
-            move |v, _| v.borrow_mut().checked = Some(checked.read()),
-            Modifier::default(),
-            &VIEW_REGISTRY_KEY,
-        ))
+        Self(
+            NativeView::from_parts(
+                move |_| {
+                    let view = MockView::new(MockKind::Toggle);
+                    view.borrow_mut().on_toggle = Some(on_change);
+                    view
+                },
+                |v| v,
+                move |v, _| v.borrow_mut().checked = Some(checked.read()),
+                Modifier::default(),
+                &VIEW_REGISTRY_KEY,
+            )
+            .bind_theme_default("accent", |view, ctx, theme| {
+                ctx.create_effect(move |_, _| {
+                    view.borrow_mut().accent = Some(theme.read().colors.accent);
+                });
+            }),
+        )
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
         Self(self.0.bind_setup(move |view, ctx| {
             ctx.create_effect(move |_, _| {
                 view.borrow_mut().enabled = enabled.read();
+            });
+        }))
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        Self(self.0.bind_keyed("accent", move |view, ctx| {
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().accent = Some(color.read());
             });
         }))
     }
@@ -1265,6 +1307,7 @@ impl Component for MockWindow {
             initial_size: (initial_width, initial_height),
             on_close_request,
             on_input,
+            color_scheme_override,
             ..
         } = *self;
         let seeded = ContentBounds::sanitized(initial_width, initial_height);
@@ -1276,8 +1319,20 @@ impl Component for MockWindow {
         } else {
             ctx.provide_context(&CONTENT_BOUNDS, seeded);
         }
-        let toast = provide_toast(ctx);
-        ctx.child(ToastHost::<MockPlatform>::new(toast));
+        let host_scheme = ctx.use_context(&COLOR_SCHEME);
+        let scheme_override: Option<Rc<dyn Signal<Value = Option<ColorScheme>>>> =
+            color_scheme_override.map(Rc::from);
+        if let Some(scheme_override) = scheme_override.clone() {
+            let host_for_ctx = host_scheme.clone();
+            ctx.set_context(&COLOR_SCHEME, move || {
+                scheme_override.read().unwrap_or_else(|| {
+                    host_for_ctx
+                        .as_ref()
+                        .map(Signal::read)
+                        .unwrap_or(ColorScheme::Light)
+                })
+            });
+        }
         let view = NativeView::from_parts(
             move |_| {
                 let view = MockView::new(MockKind::Window);
@@ -1294,6 +1349,14 @@ impl Component for MockWindow {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+        if let Some(scheme_override) = scheme_override {
+            let view = view.clone();
+            ctx.create_effect(move |_, _| {
+                view.borrow_mut().color_scheme_override = scheme_override.read();
+            });
+        }
+        let toast = provide_toast(ctx);
+        ctx.child(ToastHost::<MockPlatform>::new(toast));
         let registry: Rc<dyn NativeViewRegistry<MockView>> = Rc::new(MockRegistry {
             scope: ctx.scope(),
             parent: view,

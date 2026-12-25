@@ -1145,4 +1145,365 @@ mod tests {
         // Semantic colors default to white.
         assert_eq!(contrasting_foreground(Color::Accent), white);
     }
+
+    #[test]
+    fn toggle_and_slider_adopt_theme_accent_and_respect_explicit_override() {
+        use crate::mock::{MockKind, MockSlider, MockToggle};
+        use crate::widgets::{
+            Accessibility, CommonModifiers, Modifier, Slider, Toggle, WithModifier,
+        };
+
+        let theme_slot = Rc::new(RefCell::new(None::<StoredSignal<Theme>>));
+        let explicit_slot = Rc::new(RefCell::new(None::<StoredSignal<Color>>));
+        let checked_slot = Rc::new(RefCell::new(None::<StoredSignal<bool>>));
+        let slider_slot = Rc::new(RefCell::new(None::<StoredSignal<usize>>));
+        let theme_ref = Rc::clone(&theme_slot);
+        let explicit_ref = Rc::clone(&explicit_slot);
+        let checked_ref = Rc::clone(&checked_slot);
+        let slider_ref = Rc::clone(&slider_slot);
+
+        let initial_override = Color::rgba(0.15, 0.65, 0.35, 1.0);
+        let updated_override = Color::rgba(0.85, 0.30, 0.20, 1.0);
+
+        let harness = TestHarness::new(move |ctx| {
+            let theme = ctx.create_signal(light_brand_theme());
+            let explicit = ctx.create_signal(initial_override);
+            let checked = ctx.create_signal(true);
+            let slider_val = ctx.create_signal(42usize);
+            *theme_ref.borrow_mut() = Some(theme.clone());
+            *explicit_ref.borrow_mut() = Some(explicit.clone());
+            *checked_ref.borrow_mut() = Some(checked.clone());
+            *slider_ref.borrow_mut() = Some(slider_val.clone());
+
+            let checked_unthemed = checked.clone();
+            let checked_themed = checked.clone();
+            let checked_override_after = checked.clone();
+            let checked_override_before = checked.clone();
+            let explicit_toggle_after = explicit.clone();
+            let explicit_toggle_before = explicit.clone();
+            let explicit_slider = explicit.clone();
+            let slider_unthemed = slider_val.clone();
+            let slider_themed = slider_val.clone();
+            let slider_override = slider_val.clone();
+
+            ctx.child(
+                col()
+                    .with_child(move |_| {
+                        MockToggle::new(checked_unthemed, |_| {}).modifier(
+                            Modifier::new()
+                                .accessibility(Accessibility::new().label("unthemed_toggle")),
+                        )
+                    })
+                    .with_child(move |_| {
+                        MockSlider::new(slider_unthemed, (0..100).into_signal(), |_| {})
+                    })
+                    .with_child(move |_| {
+                        ThemeProvider::new(theme, move |_| {
+                            let on_toggle = checked_themed.clone();
+                            col()
+                                .with_child(move |_| {
+                                    MockToggle::new(checked_themed, move |v| on_toggle.update(v))
+                                        .modifier(Modifier::new().accessibility(
+                                            Accessibility::new().label("themed_toggle"),
+                                        ))
+                                })
+                                .with_child(move |_| {
+                                    MockToggle::new(checked_override_after, |_| {})
+                                        .enabled(true)
+                                        .accent(explicit_toggle_after)
+                                        .modifier(Modifier::new().accessibility(
+                                            Accessibility::new().label("override_after_toggle"),
+                                        ))
+                                })
+                                .with_child(move |_| {
+                                    MockToggle::new(checked_override_before, |_| {})
+                                        .accent(explicit_toggle_before)
+                                        .enabled(false)
+                                        .modifier(Modifier::new().accessibility(
+                                            Accessibility::new().label("override_before_toggle"),
+                                        ))
+                                })
+                                .with_child(move |_| {
+                                    MockSlider::new(slider_themed, (0..100).into_signal(), |_| {})
+                                })
+                                .with_child(move |_| {
+                                    MockSlider::new(slider_override, (0..100).into_signal(), |_| {})
+                                        .accent(explicit_slider)
+                                })
+                        })
+                    }),
+            );
+        });
+
+        let root = harness.root();
+        let find_toggle = |label: &str| {
+            let mut found = Vec::new();
+            collect_views(
+                &root,
+                &|n| {
+                    n.kind == MockKind::Toggle
+                        && n.accessibility.as_ref().and_then(|a| a.label.as_deref()) == Some(label)
+                },
+                &mut found,
+            );
+            assert_eq!(found.len(), 1, "expected 1 toggle labeled {label}");
+            found.remove(0)
+        };
+        let mut sliders = Vec::new();
+        collect_views(&root, &|n| n.kind == MockKind::Slider, &mut sliders);
+        assert_eq!(sliders.len(), 3);
+        let (unthemed_slider, themed_slider, override_slider) =
+            (&sliders[0], &sliders[1], &sliders[2]);
+
+        let light = light_brand_theme();
+        let dark = dark_brand_theme();
+
+        let unthemed_toggle = find_toggle("unthemed_toggle");
+        let themed_toggle = find_toggle("themed_toggle");
+        let override_after_toggle = find_toggle("override_after_toggle");
+        let override_before_toggle = find_toggle("override_before_toggle");
+
+        // Providerless controls retain native defaults (None).
+        assert_eq!(unthemed_toggle.borrow().accent, None);
+        assert_eq!(unthemed_slider.borrow().accent, None);
+
+        // Inside ThemeProvider, Toggle and Slider default to theme.colors.accent.
+        assert_eq!(themed_toggle.borrow().accent, Some(light.colors.accent));
+        assert_eq!(themed_slider.borrow().accent, Some(light.colors.accent));
+
+        // Explicit .accent(...) wins regardless of builder order with .enabled(...).
+        assert_eq!(
+            override_after_toggle.borrow().accent,
+            Some(initial_override)
+        );
+        assert!(override_after_toggle.borrow().enabled);
+        assert_eq!(
+            override_before_toggle.borrow().accent,
+            Some(initial_override)
+        );
+        assert!(!override_before_toggle.borrow().enabled);
+        assert_eq!(override_slider.borrow().accent, Some(initial_override));
+
+        // Live theme update updates themed controls in place without replacing views or state.
+        theme_slot.borrow().as_ref().unwrap().update(dark.clone());
+        harness.tick();
+
+        let themed_toggle_after = find_toggle("themed_toggle");
+        assert!(themed_toggle == themed_toggle_after);
+        assert_eq!(themed_toggle.borrow().accent, Some(dark.colors.accent));
+        assert_eq!(themed_toggle.borrow().checked, Some(true));
+        assert_eq!(themed_slider.borrow().accent, Some(dark.colors.accent));
+        assert_eq!(themed_slider.borrow().slider_value, Some(42));
+
+        // Explicit overrides stay pinned to their signal, then update live when it changes.
+        assert_eq!(
+            override_after_toggle.borrow().accent,
+            Some(initial_override)
+        );
+        assert_eq!(override_slider.borrow().accent, Some(initial_override));
+
+        explicit_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(updated_override);
+        harness.tick();
+        assert_eq!(
+            override_after_toggle.borrow().accent,
+            Some(updated_override)
+        );
+        assert_eq!(
+            override_before_toggle.borrow().accent,
+            Some(updated_override)
+        );
+        assert_eq!(override_slider.borrow().accent, Some(updated_override));
+
+        // Native interaction state continues working after theme updates.
+        checked_slot.borrow().as_ref().unwrap().update(false);
+        slider_slot.borrow().as_ref().unwrap().update(77usize);
+        harness.tick();
+        assert_eq!(themed_toggle.borrow().checked, Some(false));
+        assert_eq!(themed_slider.borrow().slider_value, Some(77));
+    }
+
+    #[test]
+    fn progress_indicator_color_tints_bars_and_spinners() {
+        use crate::mock::{MockKind, MockProgressIndicator};
+        use crate::widgets::ProgressIndicator;
+
+        let strength_slot = Rc::new(RefCell::new(None::<StoredSignal<usize>>));
+        let strength_ref = Rc::clone(&strength_slot);
+
+        let danger = Color::rgba(0.85, 0.20, 0.20, 1.0);
+        let warning = Color::rgba(0.90, 0.62, 0.12, 1.0);
+        let success = Color::rgba(0.16, 0.68, 0.36, 1.0);
+        let spinner_tint = Color::rgba(0.25, 0.50, 0.95, 1.0);
+
+        let harness = TestHarness::new(move |ctx| {
+            let strength = ctx.create_signal(20usize);
+            let theme = ctx.create_signal(light_brand_theme());
+            *strength_ref.borrow_mut() = Some(strength.clone());
+
+            ctx.child(ThemeProvider::new(theme, move |_| {
+                let bar_val = strength.clone();
+                let bar_color_val = strength.clone();
+                col()
+                    .with_child(move |_| MockProgressIndicator::new_bar(bar_val))
+                    .with_child(move |_| {
+                        MockProgressIndicator::new_bar(strength).color(move || match bar_color_val
+                            .read()
+                        {
+                            0..=39 => danger,
+                            40..=74 => warning,
+                            _ => success,
+                        })
+                    })
+                    .with_child(|_| MockProgressIndicator::new_spinner())
+                    .with_child(move |_| {
+                        MockProgressIndicator::new_spinner().color(spinner_tint.into_signal())
+                    })
+            }));
+        });
+
+        let root = harness.root();
+        let mut indicators = Vec::new();
+        collect_views(
+            &root,
+            &|n| n.kind == MockKind::ProgressIndicator,
+            &mut indicators,
+        );
+        assert_eq!(indicators.len(), 4);
+        let (plain_bar, colored_bar, plain_spinner, colored_spinner) = (
+            &indicators[0],
+            &indicators[1],
+            &indicators[2],
+            &indicators[3],
+        );
+
+        // Unset ProgressIndicator retains native default (None) even inside ThemeProvider.
+        assert_eq!(plain_bar.borrow().progress, Some(20));
+        assert_eq!(plain_bar.borrow().color, None);
+        assert_eq!(plain_spinner.borrow().progress, None);
+        assert_eq!(plain_spinner.borrow().color, None);
+
+        // Explicit .color(...) tints both determinate bars and spinners.
+        assert_eq!(colored_bar.borrow().progress, Some(20));
+        assert_eq!(colored_bar.borrow().color, Some(danger));
+        assert_eq!(colored_spinner.borrow().color, Some(spinner_tint));
+
+        // Reactive strength changes update both value and semantic color in place.
+        strength_slot.borrow().as_ref().unwrap().update(55usize);
+        harness.tick();
+        assert_eq!(colored_bar.borrow().progress, Some(55));
+        assert_eq!(colored_bar.borrow().color, Some(warning));
+
+        strength_slot.borrow().as_ref().unwrap().update(90usize);
+        harness.tick();
+        assert_eq!(colored_bar.borrow().progress, Some(90));
+        assert_eq!(colored_bar.borrow().color, Some(success));
+    }
+
+    #[test]
+    fn window_color_scheme_override_updates_effective_scheme_and_restores_os_scheme() {
+        use crate::mock::MockKind;
+
+        let override_slot = Rc::new(RefCell::new(None::<StoredSignal<Option<ColorScheme>>>));
+        let setup_count = Rc::new(Cell::new(0usize));
+        let override_ref = Rc::clone(&override_slot);
+        let setup_ref = Rc::clone(&setup_count);
+
+        let harness = TestHarness::new(move |ctx| {
+            let scheme_override = ctx.create_signal(None::<ColorScheme>);
+            *override_ref.borrow_mut() = Some(scheme_override.clone());
+
+            // Primary window with reactive color_scheme_override.
+            ctx.child(
+                MockWindow::new(
+                    "Primary",
+                    move |ctx: &mut SetupContext| {
+                        setup_ref.set(setup_ref.get() + 1);
+                        let scheme = ctx.use_context(&COLOR_SCHEME);
+                        ctx.child(MockLabel::new(move || {
+                            format!("primary:{:?}", scheme.as_ref().map(Signal::read))
+                        }));
+                    },
+                    400.0,
+                    300.0,
+                )
+                .color_scheme_override(scheme_override),
+            );
+
+            // Second window pinned to Dark independently of the primary window.
+            ctx.child(
+                MockWindow::new(
+                    "Inspector",
+                    |ctx: &mut SetupContext| {
+                        let scheme = ctx.use_context(&COLOR_SCHEME);
+                        ctx.child(MockLabel::new(move || {
+                            format!("inspector:{:?}", scheme.as_ref().map(Signal::read))
+                        }));
+                    },
+                    300.0,
+                    200.0,
+                )
+                .color_scheme_override(Some(ColorScheme::Dark).into_signal()),
+            );
+        });
+
+        let root = harness.root();
+        let primary_window = find_by_kind_and_text(&root, MockKind::Window, "Primary");
+        let inspector_window = find_by_kind_and_text(&root, MockKind::Window, "Inspector");
+
+        // Initially OS is Light; Primary follows OS (None), Inspector is pinned to Dark.
+        assert_eq!(primary_window.borrow().color_scheme_override, None);
+        assert_eq!(
+            inspector_window.borrow().color_scheme_override,
+            Some(ColorScheme::Dark)
+        );
+        assert!(harness.has_label("primary:Some(Light)"));
+        assert!(harness.has_label("inspector:Some(Dark)"));
+        assert_eq!(setup_count.get(), 1);
+
+        // OS switches to Dark: Primary follows OS, Inspector stays Dark.
+        harness.set_color_scheme(ColorScheme::Dark);
+        assert!(harness.has_label("primary:Some(Dark)"));
+        assert!(harness.has_label("inspector:Some(Dark)"));
+
+        // Override Primary to Light while OS is Dark: updates live without rebuilding child.
+        override_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(Some(ColorScheme::Light));
+        harness.tick();
+        assert_eq!(
+            primary_window.borrow().color_scheme_override,
+            Some(ColorScheme::Light)
+        );
+        assert!(harness.has_label("primary:Some(Light)"));
+        assert!(harness.has_label("inspector:Some(Dark)"));
+        assert_eq!(setup_count.get(), 1);
+
+        // Override Primary to Dark while OS is Light.
+        harness.set_color_scheme(ColorScheme::Light);
+        override_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(Some(ColorScheme::Dark));
+        harness.tick();
+        assert_eq!(
+            primary_window.borrow().color_scheme_override,
+            Some(ColorScheme::Dark)
+        );
+        assert!(harness.has_label("primary:Some(Dark)"));
+
+        // Returning to None restores following the OS scheme live.
+        override_slot.borrow().as_ref().unwrap().update(None);
+        harness.tick();
+        assert_eq!(primary_window.borrow().color_scheme_override, None);
+        assert!(harness.has_label("primary:Some(Light)"));
+        assert!(harness.has_label("inspector:Some(Dark)"));
+        assert_eq!(setup_count.get(), 1);
+    }
 }

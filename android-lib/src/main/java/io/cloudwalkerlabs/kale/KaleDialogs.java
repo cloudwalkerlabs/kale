@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
@@ -23,13 +26,132 @@ import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.widget.NestedScrollView;
 import java.lang.ref.WeakReference;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /** Native Android dialog, bottom-sheet, and context-menu helpers for ui-core. */
 public final class KaleDialogs {
+    private static final int MODE_SYSTEM = -1;
+    private static final int MODE_LIGHT = 0;
+    private static final int MODE_DARK = 1;
+
+    private static final WeakHashMap<Activity, Integer> COLOR_SCHEME_OVERRIDES = new WeakHashMap<>();
+    private static final WeakHashMap<Activity, Drawable> ORIGINAL_WINDOW_BACKGROUNDS =
+            new WeakHashMap<>();
+    private static final WeakHashMap<Activity, Set<Dialog>> ACTIVE_DIALOGS = new WeakHashMap<>();
+    private static final WeakHashMap<Dialog, View> SHEET_CONTAINERS = new WeakHashMap<>();
+
     private KaleDialogs() {}
+
+    private static int overrideMode(Activity activity) {
+        Integer mode = COLOR_SCHEME_OVERRIDES.get(activity);
+        return mode != null ? mode : MODE_SYSTEM;
+    }
+
+    private static boolean isEffectiveDark(Activity activity, int mode) {
+        if (mode == MODE_DARK) {
+            return true;
+        }
+        if (mode == MODE_LIGHT) {
+            return false;
+        }
+        int uiMode = activity.getResources().getConfiguration().uiMode;
+        return (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private static void applySystemBarAppearance(Window window, boolean dark) {
+        if (window == null) {
+            return;
+        }
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(!dark);
+            controller.setAppearanceLightNavigationBars(!dark);
+        }
+    }
+
+    private static void applySheetSurface(Activity activity, View container, int mode) {
+        if (container == null) {
+            return;
+        }
+        if (mode == MODE_SYSTEM) {
+            container.setBackground(null);
+            return;
+        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(mode == MODE_DARK ? 0xFF1C1B1F : 0xFFFFFBFE);
+        float radius = dp(activity, 16f);
+        bg.setCornerRadii(new float[] {radius, radius, radius, radius, 0f, 0f, 0f, 0f});
+        container.setBackground(bg);
+    }
+
+    private static void trackDialog(Activity activity, Dialog dialog, View sheetContainer) {
+        Set<Dialog> dialogs = ACTIVE_DIALOGS.get(activity);
+        if (dialogs == null) {
+            dialogs = Collections.newSetFromMap(new WeakHashMap<>());
+            ACTIVE_DIALOGS.put(activity, dialogs);
+        }
+        dialogs.add(dialog);
+        if (sheetContainer != null) {
+            SHEET_CONTAINERS.put(dialog, sheetContainer);
+        }
+    }
+
+    private static void untrackDialog(Activity activity, Dialog dialog) {
+        Set<Dialog> dialogs = ACTIVE_DIALOGS.get(activity);
+        if (dialogs != null) {
+            dialogs.remove(dialog);
+        }
+        SHEET_CONTAINERS.remove(dialog);
+    }
+
+    /**
+     * Overrides window/system-bar and dialog night-mode styling live without
+     * restarting the activity. {@code mode}: {@code -1} = follow system,
+     * {@code 0} = light, {@code 1} = dark.
+     */
+    public static void setWindowColorSchemeOverride(Activity activity, int mode) {
+        if (mode == MODE_SYSTEM) {
+            COLOR_SCHEME_OVERRIDES.remove(activity);
+        } else {
+            COLOR_SCHEME_OVERRIDES.put(activity, mode);
+        }
+        boolean dark = isEffectiveDark(activity, mode);
+        Window window = activity.getWindow();
+        if (window != null) {
+            applySystemBarAppearance(window, dark);
+            View decor = window.getDecorView();
+            if (mode == MODE_SYSTEM) {
+                if (ORIGINAL_WINDOW_BACKGROUNDS.containsKey(activity)) {
+                    Drawable original = ORIGINAL_WINDOW_BACKGROUNDS.remove(activity);
+                    window.setBackgroundDrawable(original);
+                }
+            } else {
+                if (!ORIGINAL_WINDOW_BACKGROUNDS.containsKey(activity)) {
+                    ORIGINAL_WINDOW_BACKGROUNDS.put(activity, decor != null ? decor.getBackground() : null);
+                }
+                window.setBackgroundDrawable(new ColorDrawable(dark ? 0xFF121212 : 0xFFFFFFFF));
+            }
+        }
+        Set<Dialog> dialogs = ACTIVE_DIALOGS.get(activity);
+        if (dialogs != null) {
+            for (Dialog dialog : dialogs) {
+                if (dialog != null && dialog.isShowing()) {
+                    applySystemBarAppearance(dialog.getWindow(), dark);
+                    View sheetContainer = SHEET_CONTAINERS.get(dialog);
+                    if (sheetContainer != null) {
+                        applySheetSurface(activity, sheetContainer, mode);
+                    }
+                }
+            }
+        }
+    }
 
     public static AlertDialog showAlert(
             Activity activity,
@@ -39,8 +161,15 @@ public final class KaleDialogs {
             int[] roles,
             NativeCallback[] callbacks,
             NativeCallback onDismiss) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
-                .setTitle(title);
+        int mode = overrideMode(activity);
+        boolean dark = isEffectiveDark(activity, mode);
+        AlertDialog.Builder builder = mode == MODE_DARK
+                ? new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                : mode == MODE_LIGHT
+                        ? new AlertDialog.Builder(
+                                activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                        : new AlertDialog.Builder(activity);
+        builder.setTitle(title);
 
         if (labels.length <= 3) {
             builder.setMessage(message);
@@ -65,8 +194,13 @@ public final class KaleDialogs {
                 }
             }
             AlertDialog dialog = builder.create();
-            dialog.setOnDismissListener(d -> onDismiss.invoke());
+            trackDialog(activity, dialog, null);
+            dialog.setOnDismissListener(d -> {
+                untrackDialog(activity, dialog);
+                onDismiss.invoke();
+            });
             dialog.show();
+            applySystemBarAppearance(dialog.getWindow(), dark);
             return dialog;
         }
 
@@ -106,8 +240,13 @@ public final class KaleDialogs {
             btnLp.topMargin = gap;
             container.addView(button, btnLp);
         }
-        dialog.setOnDismissListener(d -> onDismiss.invoke());
+        trackDialog(activity, dialog, null);
+        dialog.setOnDismissListener(d -> {
+            untrackDialog(activity, dialog);
+            onDismiss.invoke();
+        });
         dialog.show();
+        applySystemBarAppearance(dialog.getWindow(), dark);
         return dialog;
     }
 
@@ -140,13 +279,17 @@ public final class KaleDialogs {
         int peekHeightPx = peekHeightDp >= 0f
                 ? Math.round(peekHeightDp * activity.getResources().getDisplayMetrics().density)
                 : -1;
+        int mode = overrideMode(activity);
+        boolean dark = isEffectiveDark(activity, mode);
         Dialog dialog = null;
+        View sheetContainer = null;
         if (isMaterialBottomSheetAvailable()) {
             KaleSheetContainer materialContainer =
                     new KaleSheetContainer(activity, content, false);
             try {
                 dialog = MaterialBottomSheetHost.show(
                         activity, materialContainer, peekHeightPx, startExpanded, draggable);
+                sheetContainer = materialContainer;
             } catch (Throwable ignored) {
                 // Fall back to the platform Dialog when the host Activity uses
                 // a theme incompatible with Material BottomSheetDialog.
@@ -156,7 +299,11 @@ public final class KaleDialogs {
         if (dialog == null) {
             KaleSheetContainer fallbackContainer =
                     new KaleSheetContainer(activity, content, true);
-            dialog = new Dialog(activity);
+            dialog = mode == MODE_DARK
+                    ? new Dialog(activity, android.R.style.Theme_DeviceDefault_Dialog)
+                    : mode == MODE_LIGHT
+                            ? new Dialog(activity, android.R.style.Theme_DeviceDefault_Light_Dialog)
+                            : new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             dialog.setContentView(fallbackContainer);
             dialog.setCancelable(true);
@@ -170,13 +317,21 @@ public final class KaleDialogs {
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
                 WindowCompat.setDecorFitsSystemWindows(window, false);
             }
+            sheetContainer = fallbackContainer;
         }
+        if (mode != MODE_SYSTEM) {
+            applySheetSurface(activity, sheetContainer, mode);
+        }
+        final Dialog tracked = dialog;
+        trackDialog(activity, tracked, sheetContainer);
         dialog.setOnDismissListener(d -> {
+            untrackDialog(activity, tracked);
             onDismiss.invoke();
             onDismiss.release();
             restoreFocus(previousInputFocus, previousA11yFocus);
         });
         dialog.show();
+        applySystemBarAppearance(dialog.getWindow(), dark);
         return dialog;
     }
 

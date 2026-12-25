@@ -11,8 +11,8 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{
 };
 use naui_winui3::Microsoft::UI::Xaml::Media::SolidColorBrush;
 use naui_winui3::Microsoft::UI::Xaml::{
-    CornerRadius, FrameworkElement, HorizontalAlignment, RoutedEventHandler, TextWrapping,
-    Thickness, UIElement, VerticalAlignment, Visibility, XamlRoot,
+    CornerRadius, ElementTheme, FrameworkElement, HorizontalAlignment, RoutedEventHandler,
+    TextWrapping, Thickness, UIElement, VerticalAlignment, Visibility, XamlRoot,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -96,6 +96,7 @@ fn xaml_root(ctx: &SetupContext) -> Option<XamlRoot> {
 impl AlertPlatform for super::WinUI {
     fn mount_alert(ctx: &mut SetupContext, alert: Alert<Self>) {
         let root_signal = ctx.use_context(&super::window::ROOT_ELEMENT);
+        let requested_theme = ctx.use_context(&super::window::REQUESTED_THEME);
         let open = alert.open.clone();
         let actions = Rc::new(alert.resolved_actions());
         let title = alert.title;
@@ -114,6 +115,16 @@ impl AlertPlatform for super::WinUI {
             }
         });
 
+        if let Some(theme_signal) = requested_theme.clone() {
+            let active = active.clone();
+            ctx.create_effect(move |_, _| {
+                let theme = theme_signal.read();
+                if let Some((_, dialog)) = active.borrow().as_ref() {
+                    super::ignore_error(dialog.SetRequestedTheme(theme));
+                }
+            });
+        }
+
         ctx.create_effect(move |_, _| {
             let should_open = open.read();
             let is_open = active.borrow().is_some();
@@ -127,6 +138,9 @@ impl AlertPlatform for super::WinUI {
                 };
                 let dialog = ContentDialog::new().expect("failed to create ContentDialog");
                 super::ignore_error(dialog.SetXamlRoot(&xaml_root));
+                if let Some(theme) = requested_theme.as_ref().map(Signal::read) {
+                    super::ignore_error(dialog.SetRequestedTheme(theme));
+                }
                 if let Ok(title_obj) = PropertyValue::CreateString(&super::hstring(title.read())) {
                     super::ignore_error(dialog.SetTitle(&title_obj));
                 }
@@ -432,6 +446,19 @@ impl SheetPlatform for super::WinUI {
     fn mount_sheet(ctx: &mut SetupContext, sheet: Sheet<Self>) {
         let root = xaml_root(ctx);
         let root_signal = ctx.use_context(&super::window::ROOT_ELEMENT);
+        let requested_theme = ctx.use_context(&super::window::REQUESTED_THEME);
+        let active_dialog: Rc<RefCell<Option<ContentDialog>>> = Rc::new(RefCell::new(None));
+        if let Some(theme_signal) = requested_theme.clone() {
+            let active_dialog = active_dialog.clone();
+            ctx.create_effect(move |_, _| {
+                let theme = theme_signal.read();
+                if let Some(dialog) = active_dialog.borrow().as_ref() {
+                    super::ignore_error(dialog.SetRequestedTheme(theme));
+                }
+            });
+        }
+        let active_for_open = active_dialog.clone();
+        let active_for_close = active_dialog;
         bind_sheet(
             ctx,
             sheet,
@@ -445,6 +472,12 @@ impl SheetPlatform for super::WinUI {
                 if let Some(xaml_root) = xaml_root {
                     super::ignore_error(dialog.SetXamlRoot(&xaml_root));
                 }
+                let theme = requested_theme
+                    .as_ref()
+                    .map(Signal::read)
+                    .unwrap_or(ElementTheme::Default);
+                super::ignore_error(dialog.SetRequestedTheme(theme));
+                *active_for_open.borrow_mut() = Some(dialog.clone());
                 let layout = Rc::new(SheetPanel {
                     child: view.clone(),
                 });
@@ -500,7 +533,8 @@ impl SheetPlatform for super::WinUI {
                     panel_key,
                 }
             },
-            |handle| {
+            move |handle| {
+                let _ = active_for_close.borrow_mut().take();
                 handle.dismissed.set(true);
                 SHEETS.with(|sheets| sheets.borrow_mut().remove(&handle.id));
                 super::ignore_error(handle.dialog.Hide());

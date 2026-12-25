@@ -9,8 +9,8 @@ use naui_winui3::Microsoft::UI::Xaml::Controls::{
 };
 use naui_winui3::Microsoft::UI::Xaml::Media::{Brush, Stretch};
 use naui_winui3::Microsoft::UI::Xaml::{
-    Application, HorizontalAlignment, ResourceDictionary, RoutedEventArgs, RoutedEventHandler,
-    Style, Thickness, VerticalAlignment, Visibility,
+    Application, ElementTheme, FrameworkElement, HorizontalAlignment, ResourceDictionary,
+    RoutedEventArgs, RoutedEventHandler, Style, Thickness, VerticalAlignment, Visibility,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -114,6 +114,29 @@ pub(super) fn set_resource_brush(resources: &ResourceDictionary, key: &str, brus
     ) {
         let _ = resources.Insert(&key, &value);
     }
+}
+
+pub(super) fn remove_resource_keys(resources: &ResourceDictionary, keys: &[&str]) {
+    for name in keys {
+        if let Ok(key) = PropertyValue::CreateString(&super::hstring(name)) {
+            let _ = resources.Remove(&key);
+        }
+    }
+}
+
+/// Nudges `RequestedTheme` on a single `FrameworkElement` so live updates to
+/// its per-control `Resources()` lightweight-styling brushes take effect
+/// immediately without rebuilding the control.
+pub(super) fn refresh_theme_resources(fe: &FrameworkElement) {
+    let Ok(prev) = fe.RequestedTheme() else {
+        return;
+    };
+    let flip = match fe.ActualTheme() {
+        Ok(ElementTheme::Dark) => ElementTheme::Light,
+        _ => ElementTheme::Dark,
+    };
+    super::ignore_error(fe.SetRequestedTheme(flip));
+    super::ignore_error(fe.SetRequestedTheme(prev));
 }
 
 pub(super) fn apply_style(view: &XamlButton, name: &str) {

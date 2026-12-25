@@ -1,9 +1,8 @@
 use crate::Prop;
-use crate::widgets;
-use crate::widgets::NativeView;
+use crate::widgets::{self, Color, NativeView, shade_color};
 use glib::object::{Cast, ObjectExt};
 use gtk4::prelude::{RangeExt, ScaleExt};
-use kale_core::Signal;
+use kale_core::{SetupContext, Signal};
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -86,6 +85,30 @@ pub static PROP_RANGE: Prop<Slider, gtk4::Scale, Range<usize>> = Prop::new(|scal
     apply_range(scale, range);
 });
 
+fn bind_slider_accent(
+    scale: &gtk4::Scale,
+    ctx: &SetupContext,
+    color: impl Signal<Value = Color> + 'static,
+) {
+    let (class, provider) = super::attach_scoped_css(ctx, scale, "slider");
+    ctx.create_effect(move |_, _| {
+        let accent = color.read();
+        if accent == Color::Accent {
+            provider.load_from_string("");
+            return;
+        }
+        let bg = super::label::css_color(accent);
+        let hover = shade_color(accent, 0.12)
+            .map(super::label::css_color)
+            .unwrap_or_else(|| bg.clone());
+        provider.load_from_string(&format!(
+            "scale.{class} > trough > highlight {{ background-image: none; background-color: {bg}; border-color: {bg}; }}\
+             scale.{class}:hover > trough > highlight {{ background-color: {hover}; border-color: {hover}; }}\
+             scale.{class}:disabled > trough > highlight {{ opacity: 0.45; }}"
+        ));
+    });
+}
+
 impl widgets::Slider for Slider {
     fn new(
         value: impl Signal<Value = usize> + 'static,
@@ -108,6 +131,15 @@ impl widgets::Slider for Slider {
         // default adjustment.
         .bind(PROP_RANGE, range)
         .bind(PROP_VALUE, value)
+        .bind_theme_default("accent", |view, ctx, theme| {
+            bind_slider_accent(&view, ctx, move || theme.read().colors.accent);
+        })
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            bind_slider_accent(&view, ctx, color);
+        })
     }
 }
 

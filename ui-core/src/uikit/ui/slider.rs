@@ -1,6 +1,6 @@
 use crate::Prop;
 use crate::apple::action_target::ActionTarget;
-use crate::widgets::{self, NativeView};
+use crate::widgets::{self, Color, NativeView};
 use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, sel};
@@ -15,6 +15,11 @@ static PROP_VALUE: Prop<Slider, Retained<UISlider>, usize> =
 static PROP_RANGE: Prop<Slider, Retained<UISlider>, Range<usize>> = Prop::new(|view, range| {
     view.setMinimumValue(range.start as f32);
     view.setMaximumValue(range.end as f32);
+});
+
+static PROP_ACCENT: Prop<Slider, Retained<UISlider>, Color> = Prop::new(|view, color| {
+    let color = super::label::native_color(color);
+    view.setMinimumTrackTintColor(Some(&color));
 });
 
 impl widgets::Slider for Slider {
@@ -54,5 +59,14 @@ impl widgets::Slider for Slider {
         // Range first, so the initial value is not clamped to the default 0..1.
         .bind(PROP_RANGE, range)
         .bind(PROP_VALUE, value)
+        .bind_theme_default("accent", |view, ctx, theme| {
+            PROP_ACCENT.bind(ctx, view, move || theme.read().colors.accent);
+        })
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            PROP_ACCENT.bind(ctx, view, color);
+        })
     }
 }

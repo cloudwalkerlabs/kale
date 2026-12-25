@@ -5,7 +5,7 @@
 use super::{ProgressBarView, VIEW_REGISTRY_KEY};
 use crate::Prop;
 use crate::android::JavaObject;
-use crate::widgets::{self, NativeView};
+use crate::widgets::{self, COLOR_SCHEME, Color, Modifier, NativeView, WithModifier};
 use jni::objects::{JObject, JValue};
 use kale_core::{Component, SetupContext, Signal};
 
@@ -20,6 +20,18 @@ pub enum ProgressIndicator {
 static PROP_PROGRESS: Prop<ProgressIndicator, ProgressBarView, usize> = Prop::new(|view, value| {
     view.call_void("setProgress", "(I)V", &[JValue::Int(value.min(100) as i32)])
 });
+
+static PROP_BAR_COLOR: Prop<ProgressIndicator, ProgressBarView, Color> =
+    Prop::new(|view, color| {
+        let argb = super::label::native_color(&view.0, color);
+        super::label::apply_color_state_list(&view.0, "setProgressTintList", argb, 0.38);
+    });
+
+static PROP_SPINNER_COLOR: Prop<ProgressIndicator, ProgressBarView, Color> =
+    Prop::new(|view, color| {
+        let argb = super::label::native_color(&view.0, color);
+        super::label::apply_color_state_list(&view.0, "setIndeterminateTintList", argb, 0.38);
+    });
 
 impl widgets::ProgressIndicator for ProgressIndicator {
     fn new_bar(value: impl Signal<Value = usize> + 'static) -> Self {
@@ -56,6 +68,34 @@ impl widgets::ProgressIndicator for ProgressIndicator {
             Default::default(),
             &VIEW_REGISTRY_KEY,
         ))
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        match self {
+            Self::Bar(view) => Self::Bar(view.bind_keyed("color", move |view, ctx| {
+                let scheme = ctx.use_context(&COLOR_SCHEME);
+                PROP_BAR_COLOR.bind(ctx, view, move || {
+                    let _ = scheme.as_ref().map(Signal::read);
+                    color.read()
+                });
+            })),
+            Self::Spinner(view) => Self::Spinner(view.bind_keyed("color", move |view, ctx| {
+                let scheme = ctx.use_context(&COLOR_SCHEME);
+                PROP_SPINNER_COLOR.bind(ctx, view, move || {
+                    let _ = scheme.as_ref().map(Signal::read);
+                    color.read()
+                });
+            })),
+        }
+    }
+}
+
+impl WithModifier for ProgressIndicator {
+    fn modifier(self, modifier: Modifier) -> Self {
+        match self {
+            Self::Bar(bar) => Self::Bar(bar.modifier(modifier)),
+            Self::Spinner(spinner) => Self::Spinner(spinner.modifier(modifier)),
+        }
     }
 }
 

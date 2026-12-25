@@ -227,6 +227,7 @@ windows = { version = "0.62", optional = true, features = [
     "System",
     "UI_Text",
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Dxgi_Common",

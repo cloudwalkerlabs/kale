@@ -1,7 +1,9 @@
 use crate::Prop;
-use crate::widgets::{self, NativeView};
-use kale_core::Signal;
-use naui_winui3::Microsoft::UI::Xaml::{Controls::ToggleSwitch, RoutedEventHandler};
+use crate::widgets::{self, Color, NativeView, contrasting_foreground, shade_color};
+use kale_core::{SetupContext, Signal};
+use naui_winui3::Microsoft::UI::Xaml::{
+    Controls::ToggleSwitch, FrameworkElement, RoutedEventHandler,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,6 +14,72 @@ pub type Toggle = NativeView<super::NativeViewHandle, ToggleSwitch>;
 
 static ENABLED: Prop<Toggle, ToggleSwitch, bool> =
     Prop::new(|view, enabled| super::ignore_error(view.SetIsEnabled(enabled)));
+
+const TOGGLE_ACCENT_KEYS: [&str; 9] = [
+    "ToggleSwitchFillOn",
+    "ToggleSwitchFillOnPointerOver",
+    "ToggleSwitchFillOnPressed",
+    "ToggleSwitchStrokeOn",
+    "ToggleSwitchStrokeOnPointerOver",
+    "ToggleSwitchStrokeOnPressed",
+    "ToggleSwitchKnobFillOn",
+    "ToggleSwitchKnobFillOnPointerOver",
+    "ToggleSwitchKnobFillOnPressed",
+];
+
+fn apply_toggle_accent(view: &ToggleSwitch, color: Color, had_override: bool) -> bool {
+    if color == Color::Accent {
+        if had_override {
+            if let Ok(resources) = view.Resources() {
+                super::button::remove_resource_keys(&resources, &TOGGLE_ACCENT_KEYS);
+            }
+            if let Ok(fe) = view.cast::<FrameworkElement>() {
+                super::button::refresh_theme_resources(&fe);
+            }
+        }
+        return false;
+    }
+    let Ok(bg) = super::label::color_brush(color) else {
+        return had_override;
+    };
+    let hover = super::label::color_brush(shade_color(color, 0.10).unwrap_or(color))
+        .unwrap_or_else(|_| bg.clone());
+    let pressed = super::label::color_brush(shade_color(color, -0.14).unwrap_or(color))
+        .unwrap_or_else(|_| bg.clone());
+    let knob = super::label::color_brush(contrasting_foreground(color));
+
+    if let Ok(resources) = view.Resources() {
+        super::button::set_resource_brush(&resources, "ToggleSwitchFillOn", &bg);
+        super::button::set_resource_brush(&resources, "ToggleSwitchFillOnPointerOver", &hover);
+        super::button::set_resource_brush(&resources, "ToggleSwitchFillOnPressed", &pressed);
+        super::button::set_resource_brush(&resources, "ToggleSwitchStrokeOn", &bg);
+        super::button::set_resource_brush(&resources, "ToggleSwitchStrokeOnPointerOver", &hover);
+        super::button::set_resource_brush(&resources, "ToggleSwitchStrokeOnPressed", &pressed);
+        if let Ok(knob) = &knob {
+            super::button::set_resource_brush(&resources, "ToggleSwitchKnobFillOn", knob);
+            super::button::set_resource_brush(
+                &resources,
+                "ToggleSwitchKnobFillOnPointerOver",
+                knob,
+            );
+            super::button::set_resource_brush(&resources, "ToggleSwitchKnobFillOnPressed", knob);
+        }
+    }
+    if let Ok(fe) = view.cast::<FrameworkElement>() {
+        super::button::refresh_theme_resources(&fe);
+    }
+    true
+}
+
+fn bind_toggle_accent(
+    view: ToggleSwitch,
+    ctx: &SetupContext,
+    color: impl Signal<Value = Color> + 'static,
+) {
+    ctx.create_effect(move |_, had_override: Option<bool>| {
+        apply_toggle_accent(&view, color.read(), had_override.unwrap_or(false))
+    });
+}
 
 thread_local! {
     static CHANGE_HANDLERS: RefCell<HashMap<usize, Rc<dyn Fn(bool)>>> = RefCell::new(HashMap::new());
@@ -73,9 +141,18 @@ impl widgets::Toggle for Toggle {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind_theme_default("accent", |view, ctx, theme| {
+            bind_toggle_accent(view, ctx, move || theme.read().colors.accent);
+        })
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
         self.bind(ENABLED, enabled)
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            bind_toggle_accent(view, ctx, color);
+        })
     }
 }

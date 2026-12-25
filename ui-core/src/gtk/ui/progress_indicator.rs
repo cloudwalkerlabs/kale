@@ -1,6 +1,5 @@
 use crate::Prop;
-use crate::widgets;
-use crate::widgets::{Modifier, NativeView, WithModifier};
+use crate::widgets::{self, Color, Modifier, NativeView, WithModifier};
 use glib::object::Cast;
 use kale_core::{Component, SetupContext, Signal, SignalExt};
 
@@ -72,5 +71,30 @@ impl widgets::ProgressIndicator for ProgressIndicator {
 
     fn new_spinner() -> Self {
         new_spinner_widget()
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        match self {
+            ProgressIndicator::Bar(bar) => {
+                ProgressIndicator::Bar(bar.bind_keyed("color", move |view, ctx| {
+                    let (class, provider) = super::attach_scoped_css(ctx, &view, "progress");
+                    ctx.create_effect(move |_, _| {
+                        let fill = super::label::css_color(color.read());
+                        provider.load_from_string(&format!(
+                            "progressbar.{class} > trough > progress {{ background-image: none; background-color: {fill}; border-color: {fill}; }}"
+                        ));
+                    });
+                }))
+            }
+            ProgressIndicator::Spinner(spinner) => {
+                ProgressIndicator::Spinner(spinner.bind_keyed("color", move |view, ctx| {
+                    let (class, provider) = super::attach_scoped_css(ctx, &view, "spinner");
+                    ctx.create_effect(move |_, _| {
+                        let fg = super::label::css_color(color.read());
+                        provider.load_from_string(&format!("spinner.{class} {{ color: {fg}; }}"));
+                    });
+                }))
+            }
+        }
     }
 }

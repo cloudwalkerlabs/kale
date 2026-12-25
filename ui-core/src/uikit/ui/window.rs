@@ -499,6 +499,7 @@ impl Component for Window {
             initial_size,
             on_input,
             edge_to_edge,
+            color_scheme_override,
             ..
         } = *self;
         tracing::debug!(
@@ -536,6 +537,17 @@ impl Component for Window {
         let window: Retained<SceneWindow> =
             unsafe { msg_send![super(window), initWithWindowScene: &*scene] };
         window.setRootViewController(Some(&controller));
+        if let Some(scheme_override) = color_scheme_override {
+            let window = window.clone();
+            ctx.create_effect(move |_, _| {
+                let style = match scheme_override.read() {
+                    None => UIUserInterfaceStyle::Unspecified,
+                    Some(ColorScheme::Light) => UIUserInterfaceStyle::Light,
+                    Some(ColorScheme::Dark) => UIUserInterfaceStyle::Dark,
+                };
+                window.setOverrideUserInterfaceStyle(style);
+            });
+        }
         window.makeKeyAndVisible();
 
         // The scene does not retain its windows; this component does.
