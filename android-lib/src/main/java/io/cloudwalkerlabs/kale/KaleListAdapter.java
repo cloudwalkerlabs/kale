@@ -38,7 +38,130 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
     boolean reportScroll;
     private int alignPosition = RecyclerView.NO_POSITION;
     private int alignment;
+    private boolean pendingLayoutScroll;
+    private final StartAnchor startAnchor = new StartAnchor();
     private final Runnable scrollReport = this::publishScroll;
+
+    /**
+     * Tracks whether the list is anchored at the start (index 0, offset <= 0.5dp)
+     * across pre-layout mounts, scrolls, temporary detachments, and explicit
+     * scroll requests.
+     */
+    static final class StartAnchor {
+        static final float START_EPSILON_DP = 0.5f;
+
+        private boolean laidOut;
+        private boolean lastAtStart = true;
+
+        void recordPosition(
+                boolean hasLayout, int itemCount, int firstVisible, float leadingOffsetDp) {
+            if (!hasLayout) {
+                return;
+            }
+            laidOut = true;
+            if (itemCount <= 0 || firstVisible == RecyclerView.NO_POSITION) {
+                lastAtStart = true;
+            } else {
+                lastAtStart = firstVisible == 0 && leadingOffsetDp <= START_EPSILON_DP;
+            }
+        }
+
+        boolean isAtStart(
+                boolean hasLayout,
+                int itemCount,
+                int firstVisible,
+                float leadingOffsetDp,
+                boolean hasHigherPriorityScroll) {
+            if (hasHigherPriorityScroll) {
+                return false;
+            }
+            if (!laidOut) {
+                return true;
+            }
+            if (hasLayout) {
+                if (itemCount <= 0 || firstVisible == RecyclerView.NO_POSITION) {
+                    return true;
+                }
+                return firstVisible == 0 && leadingOffsetDp <= START_EPSILON_DP;
+            }
+            return lastAtStart;
+        }
+
+        void markPinnedToStart() {
+            lastAtStart = true;
+        }
+
+        void markExplicitScroll(int position, float offsetDp) {
+            lastAtStart = position == 0 && offsetDp <= START_EPSILON_DP;
+        }
+    }
+
+    private boolean hasLayoutGeometry() {
+        return view != null
+                && view.isAttachedToWindow()
+                && view.getWidth() > 0
+                && view.getHeight() > 0
+                && (itemCount == 0 || layout.getChildCount() > 0);
+    }
+
+    private boolean hasHigherPriorityScroll() {
+        return pendingLayoutScroll
+                || alignPosition != RecyclerView.NO_POSITION
+                || (layout != null && layout.isSmoothScrolling());
+    }
+
+    private float leadingOffsetDp(int first) {
+        if (first == RecyclerView.NO_POSITION || view == null || layout == null) {
+            return 0f;
+        }
+        View child = layout.findViewByPosition(first);
+        if (child == null) {
+            return 0f;
+        }
+        int offsetPx;
+        if (horizontal) {
+            boolean rtl = layout.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            offsetPx = rtl
+                    ? layout.getDecoratedRight(child) - (view.getWidth() - view.getPaddingRight())
+                    : view.getPaddingLeft() - layout.getDecoratedLeft(child);
+        } else {
+            offsetPx = view.getPaddingTop() - layout.getDecoratedTop(child);
+        }
+        return Math.max(offsetPx, 0) / view.getResources().getDisplayMetrics().density;
+    }
+
+    private void recordStartPosition() {
+        if (layout == null) {
+            return;
+        }
+        boolean hasLayout = hasLayoutGeometry();
+        int first = hasLayout ? layout.findFirstVisibleItemPosition() : RecyclerView.NO_POSITION;
+        startAnchor.recordPosition(hasLayout, itemCount, first, leadingOffsetDp(first));
+    }
+
+    /** Called by Rust before notifying adapter edits to check start-of-list anchoring. */
+    boolean isAtStart() {
+        if (layout == null) {
+            return true;
+        }
+        boolean hasLayout = hasLayoutGeometry();
+        int first = hasLayout ? layout.findFirstVisibleItemPosition() : RecyclerView.NO_POSITION;
+        return startAnchor.isAtStart(
+                hasLayout, itemCount, first, leadingOffsetDp(first), hasHigherPriorityScroll());
+    }
+
+    /**
+     * Called by Rust right after notifying adapter edits that changed index 0
+     * while the list was at the start and no higher-priority scroll is pending.
+     */
+    void pinToStart() {
+        if (layout == null || itemCount <= 0 || hasHigherPriorityScroll()) {
+            return;
+        }
+        layout.scrollToPositionWithOffset(0, 0);
+        startAnchor.markPinnedToStart();
+        scheduleScrollReport();
+    }
 
     void scheduleScrollReport() {
         if (reportScroll) {
@@ -67,12 +190,8 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
         }
         int first = layout.findFirstVisibleItemPosition();
         int last = layout.findLastVisibleItemPosition();
-        View child = layout.findViewByPosition(first);
-        int offset = child == null ? 0 : horizontal
-                ? view.getPaddingLeft() - layout.getDecoratedLeft(child)
-                : view.getPaddingTop() - layout.getDecoratedTop(child);
         nativeScroll(nativeHandle, itemCount, first, last,
-                Math.max(offset, 0) / view.getResources().getDisplayMetrics().density,
+                leadingOffsetDp(first),
                 view.getScrollState() != RecyclerView.SCROLL_STATE_IDLE,
                 horizontal ? view.canScrollHorizontally(-1) : view.canScrollVertically(-1),
                 horizontal ? view.canScrollHorizontally(1) : view.canScrollVertically(1));
@@ -80,6 +199,10 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
 
     void scrollTo(int position, int align, boolean animated, float offset) {
         alignPosition = RecyclerView.NO_POSITION;
+        // Only a position jump needs a layout pass. A smooth scroll can finish
+        // entirely through scroll callbacks, so use the layout manager's state.
+        pendingLayoutScroll = !animated;
+        startAnchor.markExplicitScroll(position, offset);
         view.stopScroll();
         if (animated) {
             LinearSmoothScroller scroller = new LinearSmoothScroller(view.getContext()) {
@@ -115,6 +238,8 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
             @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 super.onLayout(changed, left, top, right, bottom);
+                pendingLayoutScroll = false;
+                recordStartPosition();
                 scheduleScrollReport();
             }
         };
@@ -126,6 +251,7 @@ public final class KaleListAdapter extends RecyclerView.Adapter<KaleListAdapter.
         view.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
+                recordStartPosition();
                 scheduleScrollReport();
             }
 

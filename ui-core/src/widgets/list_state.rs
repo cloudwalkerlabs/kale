@@ -174,7 +174,7 @@ impl ListScroll {
         self.active.get()
     }
 
-    #[cfg(any(test, feature = "gtk"))]
+    #[cfg(any(test, feature = "android", feature = "gtk"))]
     pub fn has_pending_request(&self) -> bool {
         self.active() && (self.state.0.request.get().is_some() || self.restoring())
     }

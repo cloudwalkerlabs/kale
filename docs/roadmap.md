@@ -120,8 +120,8 @@ Native interaction checks used `navigation-demo`:
   - [x] `LOCALE` and `LAYOUT_DIRECTION` (RTL) signals wired into Taffy across all five backends.
   - [x] Headless `MockPlatform` + `TestHarness` (`test-utils` feature) so app authors can unit-test components in `cargo test`.
 - [x] **Windows backend (WinUI 3)** ([windows-research.md](./windows-research.md)):
-  - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, `ScrollViewer` + `ListRow` list with `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
-  - Follow-up: `DesktopWindowXamlSource` embedding, viewport-virtualized `ItemsRepeater`, and Windows packaging (self-contained / MSIX) in `cargo kale`.
+  - Native Windows backend in `ui-core/src/winui/` using WinUI 3 (`naui-winui3` + `windows`) with a custom `Panel` subclass for `FlexTaffyContainer`/`StackLayout`, `DispatcherQueue` tick loop, viewport-virtualized `ScrollViewer` + `Panel` `List` with row recycling and `ListState`, and `TextBox` editor; all four demos (`flex-demo`, `widgets-demo`, `text-demo`, `list-demo`) run on Windows 11, and CI runs `windows-latest`.
+  - Follow-up: `DesktopWindowXamlSource` embedding and Windows packaging (self-contained / MSIX) in `cargo kale`.
 
 ### JMAP app follow-ups
 
@@ -167,10 +167,13 @@ before adding new structural hosts.
   replacing items at index 0 while at the start (or before first layout) now
   routes a low-priority pin-to-start through `GtkListScroll` so newly mounted
   inboxes start at row 0 without overriding explicit `ListState` requests.
-- [ ] **Cross-backend `List` start-of-list anchoring parity.** Bring Android
-  (`RecyclerView`) and WinUI (`ViewportModel` after scrolling back to top) up
-  to the documented `List` start-of-list anchoring contract and add
-  cross-backend prepend-at-0 verification tests.
+- [x] **Cross-backend `List` start-of-list anchoring parity and 10k-item scalability.**
+  Brought Android (`KaleListAdapter.StartAnchor` + `pinToStart`) and WinUI
+  (`ViewportModel::is_at_start` + bounded global measured-extent estimate) up
+  to the documented start-of-list anchoring contract on index-0 prepend and
+  dataset replacement, bounded `list_diff` prefix/suffix stripping and Myers
+  trace memory for 10,000+ item replacements/filters, and verified WinUI 3
+  viewport virtualization on 10,000-item lists on Windows 11.
 
 **Wave 2 — Live content bounds and adaptive layout**
 
