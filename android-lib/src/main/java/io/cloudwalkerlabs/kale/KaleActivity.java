@@ -4,6 +4,9 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 
@@ -84,6 +87,30 @@ public class KaleActivity extends ComponentActivity {
 
     private void enableKaleBackHandler() {
         backCallback.setEnabled(true);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        KaleWindowLayout windowLayout = findWindowLayout();
+        boolean observed = windowLayout != null && windowLayout.observeKeyEvent(event);
+        try {
+            return super.dispatchKeyEvent(event);
+        } finally {
+            if (observed) {
+                windowLayout.finishKeyEvent(event);
+            }
+        }
+    }
+
+    private KaleWindowLayout findWindowLayout() {
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content != null && content.getChildCount() > 0) {
+            View child = content.getChildAt(0);
+            if (child instanceof KaleWindowLayout) {
+                return (KaleWindowLayout) child;
+            }
+        }
+        return null;
     }
 
     @Override

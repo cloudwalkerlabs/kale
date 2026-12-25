@@ -22,6 +22,31 @@ Window::new("My App", root_view, 480.0, 360.0)
 - `title` is a `Signal<Value = String>` (it can update dynamically, e.g., to show an unsaved indicator).
 - `width` and `height` set the initial window size on desktop; on mobile they are ignored in favor of the screen size.
 
+### Window input
+
+Use `Window::on_input` to observe input across the window, including events handled by child controls. The callback runs on the UI thread. A button press still activates the button and a registered shortcut still runs.
+
+```rust
+let last_input = ctx.create_signal(std::time::Instant::now());
+ctx.child(
+    Window::new("Editor", root_view, 480.0, 360.0)
+        .on_input(move |event| {
+            if matches!(event, InputEvent::Key { pressed: true, .. }
+                | InputEvent::Pointer { phase: PointerPhase::Down, .. }
+                | InputEvent::Scroll { .. })
+            {
+                last_input.update(std::time::Instant::now());
+            }
+        }),
+);
+```
+
+- `InputEvent::Key` carries the native key code, modifiers and a logical `Key` when available. Use `TextEditor` for text from software keyboards and IMEs.
+- `InputEvent::Pointer` reports mouse or touch positions in logical pixels from the window's top-left corner. Track simultaneous contacts by their IDs until they end or are cancelled.
+- `InputEvent::Scroll` reports device-dependent increments on desktop and Android. Positive values scroll right and down. On iOS, touch scrolling produces pointer events.
+
+For headless tests, `TestHarness::send_input("Editor", event)` delivers an event to the window observer and ticks the reactive scope. Use `tap_button` or `press_shortcut` to exercise the corresponding widget or shortcut separately.
+
 ---
 
 ## `Label`

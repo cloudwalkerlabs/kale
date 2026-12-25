@@ -14,6 +14,13 @@ pub enum Key {
 }
 
 impl Key {
+    #[cfg(any(feature = "uikit", feature = "appkit"))]
+    pub(crate) fn from_characters(text: &str) -> Option<Self> {
+        let mut chars = text.chars();
+        let ch = chars.next()?;
+        (chars.next().is_none() && ch.is_ascii() && !ch.is_ascii_control()).then(|| Self::char(ch))
+    }
+
     /// Creates a character key, normalizing ASCII letters to lowercase.
     pub const fn char(ch: char) -> Self {
         Self::Char(ch.to_ascii_lowercase())

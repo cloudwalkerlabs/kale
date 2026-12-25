@@ -104,6 +104,7 @@ pub struct MockNode {
     on_submit: Option<Rc<dyn Fn()>>,
     report_focus: Option<Rc<dyn Fn(bool)>>,
     on_close_request: Option<Rc<dyn Fn() -> bool>>,
+    on_input: Option<crate::widgets::InputHandler>,
     alert_actions: Vec<AlertAction>,
     alert_open: Option<StoredSignal<bool>>,
     toast_id: Option<u64>,
@@ -161,6 +162,7 @@ impl MockNode {
             on_submit: None,
             report_focus: None,
             on_close_request: None,
+            on_input: None,
             alert_actions: Vec::new(),
             alert_open: None,
             toast_id: None,
@@ -1262,6 +1264,7 @@ impl Component for MockWindow {
             child,
             initial_size: (initial_width, initial_height),
             on_close_request,
+            on_input,
             ..
         } = *self;
         let seeded = ContentBounds::sanitized(initial_width, initial_height);
@@ -1278,7 +1281,11 @@ impl Component for MockWindow {
         let view = NativeView::from_parts(
             move |_| {
                 let view = MockView::new(MockKind::Window);
-                view.borrow_mut().on_close_request = on_close_request;
+                {
+                    let mut node = view.borrow_mut();
+                    node.on_close_request = on_close_request;
+                    node.on_input = on_input;
+                }
                 view
             },
             |v| v,
@@ -2253,6 +2260,24 @@ impl TestHarness {
         }
     }
 
+    /// Delivers one native input event to the first visible window with the
+    /// given title and ticks. Returns whether the window had an input handler.
+    pub fn send_input(&self, title: &str, event: crate::widgets::InputEvent) -> bool {
+        let mut window = None;
+        self.root_view.visit_visible(&mut |view| {
+            let node = view.borrow();
+            if window.is_none() && node.kind == MockKind::Window && node.text == title {
+                window = Some(node.on_input.clone());
+            }
+        });
+        let Some(handler) = window.flatten() else {
+            return false;
+        };
+        handler(event);
+        self.tick();
+        true
+    }
+
     /// Invokes the first visible [`Window`]'s `on_close_request` handler and
     /// returns whether the close was allowed (defaults to `true`).
     pub fn request_window_close(&self) -> bool {
@@ -2758,6 +2783,57 @@ mod tests {
         assert_eq!(presses.get(), 1);
         harness.tick();
         assert!(!pressable.borrow().enabled);
+    }
+
+    #[test]
+    fn input_is_window_scoped_and_stops_on_disposal() {
+        use crate::widgets::{InputEvent, Key, KeyModifiers, Point, PointerButton, PointerPhase};
+        use kale_core::Show;
+
+        let visible = RefCell::new(None);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = events.clone();
+        let harness = TestHarness::new(|ctx| {
+            let show = ctx.create_signal(true);
+            visible.replace(Some(show.clone()));
+            ctx.child(MockWindow::new("Other", (), 200.0, 100.0));
+            ctx.child(Show::new(
+                move || show.read(),
+                move || {
+                    let received = received.clone();
+                    Box::new(
+                        MockWindow::new("Editor", (), 200.0, 100.0)
+                            .on_input(move |event| received.borrow_mut().push(event)),
+                    )
+                },
+                || Box::new(()),
+            ));
+        });
+        let input = [
+            InputEvent::Key {
+                key: Some(Key::char('a')),
+                code: 4,
+                modifiers: KeyModifiers::PRIMARY,
+                pressed: true,
+            },
+            InputEvent::Pointer {
+                phase: PointerPhase::Down,
+                position: Point::new(12.5, 34.0),
+                id: 0,
+                button: Some(PointerButton::Primary),
+            },
+            InputEvent::Scroll {
+                delta: Point::new(0.0, -1.0),
+            },
+        ];
+        assert!(!harness.send_input("Other", input[0]));
+        for event in input {
+            assert!(harness.send_input("Editor", event));
+        }
+        visible.into_inner().unwrap().update(false);
+        harness.tick();
+        assert!(!harness.send_input("Editor", input[0]));
+        assert_eq!(*events.borrow(), input);
     }
 
     #[test]

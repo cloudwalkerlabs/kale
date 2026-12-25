@@ -1,4 +1,4 @@
-use super::EdgeInsets;
+use super::{EdgeInsets, Key, KeyModifiers, Point};
 use kale_core::{BoxedComponent, Component, ContextKey, Signal};
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -124,7 +124,54 @@ mod tests {
     }
 }
 
+/// A native input event observed by a window before normal widget dispatch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InputEvent {
+    Key {
+        /// Logical shortcut key when available, including for modified keys.
+        key: Option<Key>,
+        /// Platform-specific hardware key code.
+        code: u32,
+        modifiers: KeyModifiers,
+        /// True for key-down (including repeats), false for key-up.
+        pressed: bool,
+    },
+    Pointer {
+        phase: PointerPhase,
+        /// Logical pixels from the top-left of the window, before safe-area padding.
+        position: Point,
+        /// Opaque identifier for the duration of a contact. Zero for a
+        /// mouse on platforms that do not assign it a contact ID.
+        id: usize,
+        /// Mouse button associated with the event, when available.
+        button: Option<PointerButton>,
+    },
+    /// Native scroll increments. Positive values scroll right and down.
+    /// Units depend on the device and platform.
+    Scroll { delta: Point },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerPhase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,
+    Secondary,
+    Middle,
+    Other,
+}
+
+pub(crate) type InputHandler = Rc<dyn Fn(InputEvent)>;
+
 pub struct CommonWindow<N> {
+    #[allow(dead_code)] // Unused in builds without a backend.
+    pub(crate) on_input: Option<InputHandler>,
     pub(crate) title: Box<dyn Signal<Value = String>>,
     pub(crate) child: BoxedComponent,
     pub(crate) phantom_data: PhantomData<N>,
@@ -149,6 +196,12 @@ pub trait Window: Component + Sized + 'static {
     /// Read [`CONTENT_INSETS`] to inset interactive elements as needed.
     fn edge_to_edge(self, enabled: bool) -> Self;
 
+    /// Observes native input routed to this window, including input handled
+    /// by child controls. The callback runs on the UI thread and cannot consume
+    /// events. Keyboard events describe hardware input. For text and IME edits,
+    /// observe the [`TextEditor`](super::TextEditor).
+    fn on_input(self, handler: impl Fn(InputEvent) + 'static) -> Self;
+
     /// Intercepts a user-initiated close on desktop windows. Return `true` to
     /// allow the window to close, or `false` to keep it open (for example while
     /// prompting to save unsaved changes). Ignored on mobile.
@@ -172,11 +225,17 @@ where
             phantom_data: Default::default(),
             edge_to_edge: false,
             on_close_request: None,
+            on_input: None,
         }
     }
 
     fn edge_to_edge(mut self, enabled: bool) -> Self {
         self.edge_to_edge = enabled;
+        self
+    }
+
+    fn on_input(mut self, handler: impl Fn(InputEvent) + 'static) -> Self {
+        self.on_input = Some(Rc::new(handler));
         self
     }
 

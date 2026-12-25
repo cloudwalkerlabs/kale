@@ -1,7 +1,8 @@
 use crate::apple_view_props;
 use crate::widgets::{
-    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, Key, KeyModifiers,
-    KeyShortcut, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry,
+    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, InputEvent,
+    InputHandler, Key, KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, Point,
+    PointerButton, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal,
@@ -68,6 +69,121 @@ impl AppWindowDelegate {
         });
         unsafe { msg_send![super(this), init] }
     }
+}
+
+#[derive(Default)]
+struct KaleWindowState {
+    on_input: RefCell<Option<InputHandler>>,
+    last_key_down: Cell<Option<(usize, f64, u16)>>,
+}
+
+define_class!(
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KaleWindow"]
+    #[ivars = KaleWindowState]
+    struct KaleWindow;
+
+    impl KaleWindow {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            // NSApplication dispatches Command-modified key equivalents here
+            // before sendEvent: and skips sendEvent: if a control or shortcut
+            // handles the key.
+            if event.r#type() == NSEventType::KeyDown {
+                self.observe_event(event);
+            }
+            unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            self.observe_event(event);
+            unsafe { let _: () = msg_send![super(self), sendEvent: event]; }
+        }
+    }
+);
+
+impl KaleWindow {
+    fn observe_event(&self, event: &NSEvent) {
+        let Some(handler) = self.ivars().on_input.borrow().clone() else {
+            return;
+        };
+        if event.r#type() == NSEventType::KeyDown {
+            let key = (
+                event as *const NSEvent as usize,
+                event.timestamp(),
+                event.keyCode(),
+            );
+            if self.ivars().last_key_down.get() == Some(key) {
+                return;
+            }
+            self.ivars().last_key_down.set(Some(key));
+        }
+        self.report_input(event, &handler);
+    }
+
+    fn report_input(&self, event: &NSEvent, handler: &InputHandler) {
+        use NSEventType as Kind;
+        let kind = event.r#type();
+        let phase = match kind {
+            Kind::KeyDown | Kind::KeyUp => {
+                handler(InputEvent::Key {
+                    key: logical_key(event),
+                    code: event.keyCode().into(),
+                    modifiers: key_modifiers(event),
+                    pressed: kind == Kind::KeyDown,
+                });
+                return;
+            }
+            Kind::ScrollWheel => {
+                if let Some(delta) =
+                    scroll_wheel_delta(event.scrollingDeltaX(), event.scrollingDeltaY())
+                {
+                    handler(InputEvent::Scroll { delta });
+                }
+                return;
+            }
+            Kind::LeftMouseDown | Kind::RightMouseDown | Kind::OtherMouseDown => PointerPhase::Down,
+            Kind::LeftMouseUp | Kind::RightMouseUp | Kind::OtherMouseUp => PointerPhase::Up,
+            Kind::MouseMoved
+            | Kind::LeftMouseDragged
+            | Kind::RightMouseDragged
+            | Kind::OtherMouseDragged => PointerPhase::Move,
+            _ => return,
+        };
+        // Window coordinates start at the bottom left, even before the
+        // content view has received its first layout pass.
+        let position = content_top_left(event.locationInWindow(), self.contentLayoutRect());
+        let button = match kind {
+            Kind::LeftMouseDown | Kind::LeftMouseUp => Some(PointerButton::Primary),
+            Kind::RightMouseDown | Kind::RightMouseUp => Some(PointerButton::Secondary),
+            Kind::OtherMouseDown | Kind::OtherMouseUp if event.buttonNumber() == 2 => {
+                Some(PointerButton::Middle)
+            }
+            Kind::OtherMouseDown | Kind::OtherMouseUp => Some(PointerButton::Other),
+            _ => None,
+        };
+        handler(InputEvent::Pointer {
+            phase,
+            position,
+            id: 0,
+            button,
+        });
+    }
+}
+
+fn content_top_left(point: NSPoint, content: NSRect) -> Point {
+    Point::new(
+        (point.x - content.origin.x) as f32,
+        (content.origin.y + content.size.height - point.y) as f32,
+    )
+}
+
+fn scroll_wheel_delta(dx: f64, dy: f64) -> Option<Point> {
+    let clean = |v: f64| if v == 0.0 { 0.0 } else { (-v) as f32 };
+    let delta = Point::new(clean(dx), clean(dy));
+    (delta.x != 0.0 || delta.y != 0.0).then_some(delta)
 }
 
 pub type Window = CommonWindow<Retained<NSView>>;
@@ -348,27 +464,27 @@ fn shortcut_from_ns_event(event: &NSEvent) -> Option<KeyShortcut> {
     if flags.contains(NSEventModifierFlags::Control) {
         return None;
     }
-    let modifiers = KeyModifiers {
+    Some(KeyShortcut::new(logical_key(event)?, key_modifiers(event)))
+}
+
+fn key_modifiers(event: &NSEvent) -> KeyModifiers {
+    let flags = event.modifierFlags();
+    KeyModifiers {
         primary: flags.contains(NSEventModifierFlags::Command),
         shift: flags.contains(NSEventModifierFlags::Shift),
         alt: flags.contains(NSEventModifierFlags::Option),
-    };
+    }
+}
+
+fn logical_key(event: &NSEvent) -> Option<Key> {
     let key = match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
         51 => Key::Backspace,
         48 => Key::Tab,
-        _ => {
-            let chars = event.charactersIgnoringModifiers()?.to_string();
-            let mut iter = chars.chars();
-            let ch = iter.next()?;
-            if iter.next().is_some() || !ch.is_ascii() || ch.is_ascii_control() {
-                return None;
-            }
-            Key::char(ch)
-        }
+        _ => return Key::from_characters(&event.charactersIgnoringModifiers()?.to_string()),
     };
-    Some(KeyShortcut::new(key, modifiers))
+    Some(key)
 }
 
 fn provide_locale(ctx: &SetupContext, mtm: MainThreadMarker) {
@@ -493,6 +609,7 @@ impl Component for Window {
             title,
             child,
             initial_size: (initial_width, initial_height),
+            on_input,
             on_close_request,
             ..
         } = *self;
@@ -506,16 +623,17 @@ impl Component for Window {
         );
         let style =
             NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable;
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                mtm.alloc(),
-                rect,
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            )
+        let window = KaleWindow::alloc(mtm).set_ivars(KaleWindowState {
+            on_input: RefCell::new(on_input),
+            last_key_down: Cell::new(None),
+        });
+        let window: Retained<KaleWindow> = unsafe {
+            msg_send![super(window), initWithContentRect: rect, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
         };
 
+        if window.ivars().on_input.borrow().is_some() {
+            window.setAcceptsMouseMovedEvents(true);
+        }
         OPEN_WINDOWS.with(|count| count.set(count.get() + 1));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.center();
@@ -523,6 +641,7 @@ impl Component for Window {
         ctx.on_cleanup({
             let window = window.clone();
             move || {
+                window.ivars().on_input.take();
                 window.setDelegate(None);
                 if !delegate.ivars().closed.replace(true) {
                     OPEN_WINDOWS.with(|count| count.set(count.get().saturating_sub(1)));
@@ -531,10 +650,14 @@ impl Component for Window {
                 drop(delegate);
             }
         });
-        crate::appkit::appearance::watch(ctx, window.clone().into_super().into_super(), {
-            let window = window.clone();
-            move || window.effectiveAppearance()
-        });
+        crate::appkit::appearance::watch(
+            ctx,
+            window.clone().into_super().into_super().into_super(),
+            {
+                let window = window.clone();
+                move || window.effectiveAppearance()
+            },
+        );
 
         let host = MountHost::with_constraints(mtm, rect, true);
         host.setAutoresizesSubviews(false);
@@ -599,11 +722,11 @@ impl Component for Window {
 }
 
 #[cfg(debug_assertions)]
-fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
+fn maybe_schedule_screenshot(window: &Retained<KaleWindow>) {
     let Ok(path) = std::env::var("KALE_APPKIT_SCREENSHOT") else {
         return;
     };
-    let window = window.clone();
+    let window = window.clone().into_super();
     let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
         let target_window = window.attachedSheet().unwrap_or_else(|| window.clone());
         if let Some(view) = target_window.contentView() {
@@ -628,4 +751,29 @@ fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
         .unwrap_or(0.6);
     let _timer =
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(delay_secs, false, &block) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_bottom_left_window_point_to_content_top_left() {
+        let content = NSRect::new(NSPoint::new(10.0, 20.0), NSSize::new(400.0, 300.0));
+        assert_eq!(
+            content_top_left(NSPoint::new(10.0, 320.0), content),
+            Point::new(0.0, 0.0)
+        );
+        assert_eq!(
+            content_top_left(NSPoint::new(60.0, 220.0), content),
+            Point::new(50.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn scroll_wheel_delta_inverts_axes_and_skips_zero_stop_events() {
+        assert_eq!(scroll_wheel_delta(0.0, 0.0), None);
+        assert_eq!(scroll_wheel_delta(-2.5, -4.0), Some(Point::new(2.5, 4.0)));
+        assert_eq!(scroll_wheel_delta(0.0, 3.0), Some(Point::new(0.0, -3.0)));
+    }
 }
