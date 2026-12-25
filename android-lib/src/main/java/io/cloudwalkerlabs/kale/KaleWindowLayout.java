@@ -2,6 +2,8 @@ package io.cloudwalkerlabs.kale;
 
 import android.app.Activity;
 import android.content.Context;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.widget.FrameLayout;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -11,6 +13,7 @@ import androidx.core.view.WindowInsetsCompat;
 /** Hosts a window or page and reports the system insets at its viewport. */
 public final class KaleWindowLayout extends FrameLayout {
     private long handle;
+    private boolean observeInput;
     private boolean edgeToEdge;
     private boolean windowHost;
     private boolean connected;
@@ -30,6 +33,53 @@ public final class KaleWindowLayout extends FrameLayout {
         WindowCompat.setDecorFitsSystemWindows(((Activity) getContext()).getWindow(), false);
         windowHost = true;
         connectPage(handle, edgeToEdge);
+    }
+
+    public void observeInput() {
+        observeInput = true;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (observeInput && event.getAction() != KeyEvent.ACTION_MULTIPLE) {
+            nativeKey(handle, event.getKeyCode(), event.getUnicodeChar(0),
+                    event.isCtrlPressed(), event.isShiftPressed(), event.isAltPressed(),
+                    event.getAction() == KeyEvent.ACTION_DOWN);
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (observeInput) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
+                for (int i = 0; i < event.getPointerCount() && observeInput; i++) {
+                    reportPointer(event, i);
+                }
+            } else {
+                reportPointer(event, event.getActionIndex());
+            }
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (observeInput) {
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+                nativeScroll(handle, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                        -event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+            } else {
+                reportPointer(event, event.getActionIndex());
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private void reportPointer(MotionEvent event, int index) {
+        nativePointer(handle, event.getActionMasked(), event.getPointerId(index),
+                event.getX(index), event.getY(index), event.getButtonState());
     }
 
     public void connectPage(long handle, boolean edgeToEdge) {
@@ -126,6 +176,7 @@ public final class KaleWindowLayout extends FrameLayout {
     }
 
     public void disconnect() {
+        observeInput = false;
         handle = 0;
         connected = false;
         getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
@@ -133,6 +184,14 @@ public final class KaleWindowLayout extends FrameLayout {
         boundsScheduled = false;
         ViewCompat.setOnApplyWindowInsetsListener(this, null);
     }
+
+    private static native void nativeKey(long handle, int code, int character,
+            boolean primary, boolean shift, boolean alt, boolean pressed);
+
+    private static native void nativePointer(long handle, int action, int id,
+            float x, float y, int buttons);
+
+    private static native void nativeScroll(long handle, float x, float y);
 
     private static native void nativeInsets(long handle, int safeLeft, int safeTop,
             int safeRight, int safeBottom, int imeLeft, int imeTop, int imeRight, int imeBottom);

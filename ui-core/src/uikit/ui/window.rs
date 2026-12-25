@@ -4,8 +4,9 @@
 
 use crate::widgets::{
     COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, ColorScheme, CommonModifiers, CommonWindow,
-    ContentBounds, EdgeInsets, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY,
-    ShortcutRegistry, WINDOW_INSETS, WindowInsets,
+    ContentBounds, EdgeInsets, InputEvent, InputHandler, Key, KeyModifiers, Modifier, NativeView,
+    NativeViewRegistry, Point, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry, WINDOW_INSETS,
+    WindowInsets,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
@@ -19,13 +20,87 @@ use objc2_foundation::{
     NSObjectProtocol, NSRunLoop, NSString, NSValue,
 };
 use objc2_ui_kit::{
-    UIApplication, UIColor, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
-    UIKeyboardWillHideNotification, UITraitCollection, UITraitEnvironment,
+    UIApplication, UIColor, UIEvent, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey,
+    UIKeyboardHIDUsage, UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification,
+    UIPressPhase, UIPressesEvent, UITouchPhase, UITraitCollection, UITraitEnvironment,
     UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
+
+define_class!(
+    #[unsafe(super(UIWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KaleSceneWindow"]
+    #[ivars = RefCell<Option<InputHandler>>]
+    struct SceneWindow;
+
+    impl SceneWindow {
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &UIEvent) {
+            let handler = self.ivars().borrow().clone();
+            if let Some(handler) = handler {
+                self.report_input(event, &handler);
+            }
+            unsafe { let _: () = msg_send![super(self), sendEvent: event]; }
+        }
+    }
+);
+
+impl SceneWindow {
+    fn report_input(&self, event: &UIEvent, handler: &InputHandler) {
+        if let Some(touches) = event.touchesForWindow(self) {
+            for touch in touches.iter() {
+                let phase = match touch.phase() {
+                    UITouchPhase::Began => PointerPhase::Down,
+                    UITouchPhase::Moved | UITouchPhase::RegionMoved => PointerPhase::Move,
+                    UITouchPhase::Ended => PointerPhase::Up,
+                    UITouchPhase::Cancelled => PointerPhase::Cancel,
+                    _ => continue,
+                };
+                let point = touch.locationInView(Some(self));
+                handler(InputEvent::Pointer {
+                    phase,
+                    position: Point::new(point.x as f32, point.y as f32),
+                    id: Retained::as_ptr(&touch) as usize,
+                    button: None,
+                });
+            }
+        }
+        if let Some(presses) = event.downcast_ref::<UIPressesEvent>() {
+            for press in presses.allPresses().iter() {
+                let pressed = match press.phase() {
+                    UIPressPhase::Began => true,
+                    UIPressPhase::Ended | UIPressPhase::Cancelled => false,
+                    _ => continue,
+                };
+                let Some(key) = press.key(self.mtm()) else {
+                    continue;
+                };
+                let flags = key.modifierFlags();
+                let code = key.keyCode();
+                handler(InputEvent::Key {
+                    key: match code {
+                        UIKeyboardHIDUsage::KeyboardEscape => Some(Key::Escape),
+                        UIKeyboardHIDUsage::KeyboardReturnOrEnter
+                        | UIKeyboardHIDUsage::KeypadEnter => Some(Key::Enter),
+                        UIKeyboardHIDUsage::KeyboardDeleteOrBackspace => Some(Key::Backspace),
+                        UIKeyboardHIDUsage::KeyboardTab => Some(Key::Tab),
+                        _ => Key::from_characters(&key.charactersIgnoringModifiers().to_string()),
+                    },
+                    code: code.0 as u32,
+                    modifiers: KeyModifiers {
+                        primary: flags.contains(UIKeyModifierFlags::Command),
+                        shift: flags.contains(UIKeyModifierFlags::Shift),
+                        alt: flags.contains(UIKeyModifierFlags::Alternate),
+                    },
+                    pressed,
+                });
+            }
+        }
+    }
+}
 
 pub type Window = CommonWindow<Retained<UIView>>;
 static KEYBOARD_FRAME: ContextKey<Option<CGRect>> = ContextKey::new();
@@ -411,6 +486,7 @@ impl Component for Window {
             title,
             child,
             initial_size,
+            on_input,
             edge_to_edge,
             ..
         } = *self;
@@ -445,7 +521,9 @@ impl Component for Window {
         let controller = UIViewController::new(mtm);
         controller.setView(Some(&root_view));
 
-        let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), &scene);
+        let window = SceneWindow::alloc(mtm).set_ivars(RefCell::new(on_input));
+        let window: Retained<SceneWindow> =
+            unsafe { msg_send![super(window), initWithWindowScene: &*scene] };
         window.setRootViewController(Some(&controller));
         window.makeKeyAndVisible();
 
@@ -453,6 +531,7 @@ impl Component for Window {
         ctx.on_cleanup({
             let window = window.clone();
             move || {
+                window.ivars().take();
                 window.setHidden(true);
                 window.setRootViewController(None);
             }

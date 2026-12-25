@@ -1,7 +1,8 @@
 use crate::Prop;
 use crate::widgets::{
-    CONTENT_BOUNDS, CommonWindow, ContentBounds, Key, KeyModifiers, KeyShortcut, Modifier,
-    NativeView, NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry,
+    CONTENT_BOUNDS, CommonWindow, ContentBounds, InputEvent, Key, KeyModifiers, KeyShortcut,
+    Modifier, NativeView, NativeViewRegistry, Point, PointerButton, PointerPhase,
+    SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use glib::object::Cast;
 use gtk4::prelude::*;
@@ -194,6 +195,7 @@ impl Component for Window {
             child,
             initial_size: (initial_width, initial_height),
             on_close_request,
+            on_input,
             ..
         } = *self;
 
@@ -203,6 +205,19 @@ impl Component for Window {
                     .and_then(|a| a.downcast::<gtk4::Application>().ok())
                     .expect("Window must be set up inside gtk::Application::activate");
                 let window = gtk4::ApplicationWindow::new(&app);
+                if let Some(handler) = on_input {
+                    let controller = gtk4::EventControllerLegacy::new();
+                    controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+                    controller.connect_event(move |_, event| {
+                        if let Some(input) = input_event(event) {
+                            handler(input);
+                        }
+                        glib::Propagation::Proceed
+                    });
+                    window.add_controller(controller.clone());
+                    let host = window.clone();
+                    ctx.on_cleanup(move || host.remove_controller(&controller));
+                }
                 window.set_default_size(initial_width as i32, initial_height as i32);
                 let app_for_close = app.clone();
                 window.connect_close_request(move |_| {
@@ -267,6 +282,54 @@ impl Component for Window {
         #[cfg(debug_assertions)]
         maybe_schedule_screenshot(&app_window);
     }
+}
+
+fn input_event(event: &gtk4::gdk::Event) -> Option<InputEvent> {
+    use gtk4::gdk::{ButtonEvent, EventType, KeyEvent, ModifierType, ScrollEvent};
+    let kind = event.event_type();
+    if let Some(key) = event.downcast_ref::<KeyEvent>() {
+        let state = event.modifier_state();
+        return Some(InputEvent::Key {
+            key: shortcut_from_gdk(key.keyval(), state).map(|shortcut| shortcut.key),
+            code: key.keycode(),
+            modifiers: KeyModifiers {
+                primary: state.contains(ModifierType::CONTROL_MASK),
+                shift: state.contains(ModifierType::SHIFT_MASK),
+                alt: state.contains(ModifierType::ALT_MASK),
+            },
+            pressed: kind == EventType::KeyPress,
+        });
+    }
+    if let Some(scroll) = event.downcast_ref::<ScrollEvent>() {
+        let (x, y) = scroll.deltas();
+        return Some(InputEvent::Scroll {
+            delta: Point::new(x as f32, y as f32),
+        });
+    }
+    let phase = match kind {
+        EventType::ButtonPress | EventType::TouchBegin => PointerPhase::Down,
+        EventType::MotionNotify | EventType::TouchUpdate => PointerPhase::Move,
+        EventType::ButtonRelease | EventType::TouchEnd => PointerPhase::Up,
+        EventType::TouchCancel => PointerPhase::Cancel,
+        _ => return None,
+    };
+    let (x, y) = event.position()?;
+    let button = event
+        .downcast_ref::<ButtonEvent>()
+        .map(|button| match button.button() {
+            1 => PointerButton::Primary,
+            2 => PointerButton::Middle,
+            3 => PointerButton::Secondary,
+            _ => PointerButton::Other,
+        });
+    Some(InputEvent::Pointer {
+        phase,
+        position: Point::new(x as f32, y as f32),
+        // GDK returns a nullable, borrowed sequence. The boxed wrapper
+        // copies it, losing the identity shared by events in a touch.
+        id: unsafe { gtk4::gdk::ffi::gdk_event_get_event_sequence(event.as_ptr()) as usize },
+        button,
+    })
 }
 
 fn shortcut_from_gdk(

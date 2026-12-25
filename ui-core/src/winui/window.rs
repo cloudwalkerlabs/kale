@@ -1,8 +1,8 @@
 use crate::Prop;
 use crate::widgets::{
-    AppLifecycle, COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds, Key,
-    KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY,
-    ShortcutRegistry,
+    AppLifecycle, COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds,
+    InputHandler, Key, KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry,
+    SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
@@ -36,6 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE,
 };
 use windows_core::{IInspectable, Interface};
+
+mod input;
 
 pub type Window = CommonWindow<super::NativeViewHandle>;
 
@@ -101,6 +103,7 @@ unsafe extern "system" fn lifecycle_message(
     }
     lifecycle.publish();
     if message == WM_NCDESTROY {
+        input::remove(hwnd);
         unsafe {
             let _ = RemoveWindowSubclass(hwnd, Some(lifecycle_message), id);
             drop(Rc::from_raw(data as *const Lifecycle));
@@ -351,13 +354,23 @@ fn resolve_layout_char(vkey: u32, key_state: &[u8; 256], hkl: HKL) -> Option<cha
     None
 }
 
-fn shortcut_from_virtual_key(vkey: VirtualKey) -> Option<KeyShortcut> {
+fn key_modifiers() -> KeyModifiers {
     let pressed = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
         GetKeyState(vk.0 as i32) < 0
     };
-    let primary = pressed(VK_CONTROL);
-    let mut shift = pressed(VK_SHIFT);
-    let alt = pressed(VK_MENU);
+    KeyModifiers {
+        primary: pressed(VK_CONTROL),
+        shift: pressed(VK_SHIFT),
+        alt: pressed(VK_MENU),
+    }
+}
+
+fn shortcut_from_virtual_key(vkey: VirtualKey) -> Option<KeyShortcut> {
+    let KeyModifiers {
+        primary,
+        mut shift,
+        alt,
+    } = key_modifiers();
 
     let key = match vkey {
         VirtualKey::Escape => Key::Escape,
@@ -411,11 +424,15 @@ impl Component for Window {
             child,
             initial_size: (width, height),
             on_close_request,
+            on_input,
             ..
         } = *self;
 
         let window = XamlWindow::new().expect("failed to create WinUI Window");
         watch_lifecycle(ctx, &window);
+        if let Some(handler) = on_input {
+            input::observe(ctx, &window, handler);
+        }
         apply_initial_size(&window, width, height);
 
         if let Some(handler) = on_close_request

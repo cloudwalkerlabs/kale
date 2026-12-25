@@ -1,7 +1,8 @@
 use crate::apple_view_props;
 use crate::widgets::{
-    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, Key, KeyModifiers,
-    KeyShortcut, Modifier, NativeView, NativeViewRegistry, SHORTCUT_REGISTRY, ShortcutRegistry,
+    CONTENT_BOUNDS, CommonModifiers, CommonWindow, ContentBounds, EdgeInsets, InputEvent,
+    InputHandler, Key, KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, Point,
+    PointerButton, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal,
@@ -67,6 +68,78 @@ impl AppWindowDelegate {
             closed: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
+    }
+}
+
+define_class!(
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KaleWindow"]
+    #[ivars = RefCell<Option<InputHandler>>]
+    struct KaleWindow;
+
+    impl KaleWindow {
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            let handler = self.ivars().borrow().clone();
+            if let Some(handler) = handler {
+                self.report_input(event, &handler);
+            }
+            unsafe { let _: () = msg_send![super(self), sendEvent: event]; }
+        }
+    }
+);
+
+impl KaleWindow {
+    fn report_input(&self, event: &NSEvent, handler: &InputHandler) {
+        use NSEventType as Kind;
+        let kind = event.r#type();
+        let phase = match kind {
+            Kind::KeyDown | Kind::KeyUp => {
+                handler(InputEvent::Key {
+                    key: logical_key(event),
+                    code: event.keyCode().into(),
+                    modifiers: key_modifiers(event),
+                    pressed: kind == Kind::KeyDown,
+                });
+                return;
+            }
+            Kind::ScrollWheel => {
+                handler(InputEvent::Scroll {
+                    delta: Point::new(
+                        -event.scrollingDeltaX() as f32,
+                        -event.scrollingDeltaY() as f32,
+                    ),
+                });
+                return;
+            }
+            Kind::LeftMouseDown | Kind::RightMouseDown | Kind::OtherMouseDown => PointerPhase::Down,
+            Kind::LeftMouseUp | Kind::RightMouseUp | Kind::OtherMouseUp => PointerPhase::Up,
+            Kind::MouseMoved
+            | Kind::LeftMouseDragged
+            | Kind::RightMouseDragged
+            | Kind::OtherMouseDragged => PointerPhase::Move,
+            _ => return,
+        };
+        // Window coordinates start at the bottom left, even before the
+        // content view has received its first layout pass.
+        let point = event.locationInWindow();
+        let y = self.contentLayoutRect().size.height - point.y;
+        let button = match kind {
+            Kind::LeftMouseDown | Kind::LeftMouseUp => Some(PointerButton::Primary),
+            Kind::RightMouseDown | Kind::RightMouseUp => Some(PointerButton::Secondary),
+            Kind::OtherMouseDown | Kind::OtherMouseUp if event.buttonNumber() == 2 => {
+                Some(PointerButton::Middle)
+            }
+            Kind::OtherMouseDown | Kind::OtherMouseUp => Some(PointerButton::Other),
+            _ => None,
+        };
+        handler(InputEvent::Pointer {
+            phase,
+            position: Point::new(point.x as f32, y as f32),
+            id: 0,
+            button,
+        });
     }
 }
 
@@ -348,27 +421,27 @@ fn shortcut_from_ns_event(event: &NSEvent) -> Option<KeyShortcut> {
     if flags.contains(NSEventModifierFlags::Control) {
         return None;
     }
-    let modifiers = KeyModifiers {
+    Some(KeyShortcut::new(logical_key(event)?, key_modifiers(event)))
+}
+
+fn key_modifiers(event: &NSEvent) -> KeyModifiers {
+    let flags = event.modifierFlags();
+    KeyModifiers {
         primary: flags.contains(NSEventModifierFlags::Command),
         shift: flags.contains(NSEventModifierFlags::Shift),
         alt: flags.contains(NSEventModifierFlags::Option),
-    };
+    }
+}
+
+fn logical_key(event: &NSEvent) -> Option<Key> {
     let key = match event.keyCode() {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
         51 => Key::Backspace,
         48 => Key::Tab,
-        _ => {
-            let chars = event.charactersIgnoringModifiers()?.to_string();
-            let mut iter = chars.chars();
-            let ch = iter.next()?;
-            if iter.next().is_some() || !ch.is_ascii() || ch.is_ascii_control() {
-                return None;
-            }
-            Key::char(ch)
-        }
+        _ => return Key::from_characters(&event.charactersIgnoringModifiers()?.to_string()),
     };
-    Some(KeyShortcut::new(key, modifiers))
+    Some(key)
 }
 
 fn provide_locale(ctx: &SetupContext, mtm: MainThreadMarker) {
@@ -493,6 +566,7 @@ impl Component for Window {
             title,
             child,
             initial_size: (initial_width, initial_height),
+            on_input,
             on_close_request,
             ..
         } = *self;
@@ -506,16 +580,14 @@ impl Component for Window {
         );
         let style =
             NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable;
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                mtm.alloc(),
-                rect,
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            )
+        let window = KaleWindow::alloc(mtm).set_ivars(RefCell::new(on_input));
+        let window: Retained<KaleWindow> = unsafe {
+            msg_send![super(window), initWithContentRect: rect, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
         };
 
+        if window.ivars().borrow().is_some() {
+            window.setAcceptsMouseMovedEvents(true);
+        }
         OPEN_WINDOWS.with(|count| count.set(count.get() + 1));
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.center();
@@ -523,6 +595,7 @@ impl Component for Window {
         ctx.on_cleanup({
             let window = window.clone();
             move || {
+                window.ivars().take();
                 window.setDelegate(None);
                 if !delegate.ivars().closed.replace(true) {
                     OPEN_WINDOWS.with(|count| count.set(count.get().saturating_sub(1)));
@@ -531,10 +604,14 @@ impl Component for Window {
                 drop(delegate);
             }
         });
-        crate::appkit::appearance::watch(ctx, window.clone().into_super().into_super(), {
-            let window = window.clone();
-            move || window.effectiveAppearance()
-        });
+        crate::appkit::appearance::watch(
+            ctx,
+            window.clone().into_super().into_super().into_super(),
+            {
+                let window = window.clone();
+                move || window.effectiveAppearance()
+            },
+        );
 
         let host = MountHost::with_constraints(mtm, rect, true);
         host.setAutoresizesSubviews(false);
@@ -599,11 +676,11 @@ impl Component for Window {
 }
 
 #[cfg(debug_assertions)]
-fn maybe_schedule_screenshot(window: &Retained<NSWindow>) {
+fn maybe_schedule_screenshot(window: &Retained<KaleWindow>) {
     let Ok(path) = std::env::var("KALE_APPKIT_SCREENSHOT") else {
         return;
     };
-    let window = window.clone();
+    let window = window.clone().into_super();
     let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
         let target_window = window.attachedSheet().unwrap_or_else(|| window.clone());
         if let Some(view) = target_window.contentView() {
