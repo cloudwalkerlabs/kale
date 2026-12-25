@@ -18,7 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSNotification, NSObjectProtocol, NSSize, NSString,
 };
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 pub type SecureInput = NativeView<Retained<NSView>, Retained<PasswordField>>;
 
@@ -26,6 +26,8 @@ pub type SecureInput = NativeView<Retained<NSView>, Retained<PasswordField>>;
 // registered host stable and transfer the responder between its two fields.
 pub struct State {
     model: SecureModel,
+    text_color: Cell<Option<Color>>,
+    placeholder: RefCell<Option<String>>,
     placeholder_color: Cell<Option<Color>>,
     masked: Retained<NSTextField>,
     plain: Retained<NSTextField>,
@@ -34,6 +36,52 @@ pub struct State {
     report: OnceCell<Box<dyn Fn(bool)>>,
     submit: OnceCell<Box<dyn Fn()>>,
 }
+
+define_class!(
+    #[unsafe(super(NSSecureTextField))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KaleSecureMaskedField"]
+    struct MaskedField;
+
+    unsafe impl NSObjectProtocol for MaskedField {}
+
+    impl MaskedField {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if focused
+                && let Some(host) = unsafe { self.superview() }
+                    .and_then(|view| view.downcast::<PasswordField>().ok())
+            {
+                host.did_focus();
+            }
+            focused
+        }
+    }
+);
+
+define_class!(
+    #[unsafe(super(NSTextField))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KaleSecurePlainField"]
+    struct PlainField;
+
+    unsafe impl NSObjectProtocol for PlainField {}
+
+    impl PlainField {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if focused
+                && let Some(host) = unsafe { self.superview() }
+                    .and_then(|view| view.downcast::<PasswordField>().ok())
+            {
+                host.did_focus();
+            }
+            focused
+        }
+    }
+);
 
 define_class!(
     #[unsafe(super(NSView))]
@@ -54,8 +102,7 @@ define_class!(
 
         #[unsafe(method(controlTextDidBeginEditing:))]
         fn began(&self, _: &NSNotification) {
-            self.configure_editor();
-            self.report(true);
+            self.did_focus();
         }
 
         #[unsafe(method(controlTextDidEndEditing:))]
@@ -80,10 +127,20 @@ define_class!(
         fn fitting_size(&self) -> NSSize {
             self.active().fittingSize()
         }
+
+        #[unsafe(method(intrinsicContentSize))]
+        fn intrinsic_content_size(&self) -> NSSize {
+            self.active().intrinsicContentSize()
+        }
     }
 );
 
 impl PasswordField {
+    fn did_focus(&self) {
+        self.configure_editor();
+        self.report(true);
+    }
+
     fn configure_editor(&self) {
         if let Some(editor) = self
             .active()
@@ -97,6 +154,40 @@ impl PasswordField {
             editor.setAutomaticDashSubstitutionEnabled(false);
             editor.setAutomaticTextReplacementEnabled(false);
             editor.setAutomaticTextCompletionEnabled(false);
+            if let Some(color) = self.ivars().text_color.get() {
+                editor.setInsertionPointColor(Some(&super::label::native_color(color)));
+            }
+        }
+    }
+
+    fn apply_placeholder(&self) {
+        let placeholder = self.ivars().placeholder.borrow();
+        let Some(text) = placeholder.as_deref() else {
+            return;
+        };
+        if let Some(color) = self.ivars().placeholder_color.get() {
+            let color = super::label::native_color(color);
+            let attributes = unsafe {
+                NSDictionary::from_slices(
+                    &[NSForegroundColorAttributeName],
+                    &[&*color as &AnyObject],
+                )
+            };
+            let hint = unsafe {
+                NSAttributedString::initWithString_attributes(
+                    NSAttributedString::alloc(),
+                    &NSString::from_str(text),
+                    Some(&attributes),
+                )
+            };
+            for field in self.fields() {
+                field.setPlaceholderAttributedString(Some(&hint));
+            }
+        } else {
+            let hint = NSString::from_str(text);
+            for field in self.fields() {
+                field.setPlaceholderString(Some(&hint));
+            }
         }
     }
 
@@ -178,41 +269,29 @@ impl PasswordField {
 }
 
 static COLOR: Prop<SecureInput, Retained<PasswordField>, Color> = Prop::new(|view, color| {
+    view.ivars().text_color.set(Some(color));
     let color = super::label::native_color(color);
     for field in view.fields() {
         field.setTextColor(Some(&color));
+    }
+    if let Some(editor) = view
+        .active()
+        .currentEditor()
+        .and_then(|editor| editor.downcast::<NSTextView>().ok())
+    {
+        editor.setInsertionPointColor(Some(&color));
     }
 });
 
 static PLACEHOLDER_COLOR: Prop<SecureInput, Retained<PasswordField>, Color> =
     Prop::new(|view, color| {
         view.ivars().placeholder_color.set(Some(color));
-        let Some(placeholder) = view.active().placeholderString() else {
-            return;
-        };
-        let color = super::label::native_color(color);
-        let attributes = unsafe {
-            NSDictionary::from_slices(&[NSForegroundColorAttributeName], &[&*color as &AnyObject])
-        };
-        let hint = unsafe {
-            NSAttributedString::initWithString_attributes(
-                NSAttributedString::alloc(),
-                &placeholder,
-                Some(&attributes),
-            )
-        };
-        for field in view.fields() {
-            field.setPlaceholderAttributedString(Some(&hint));
-        }
+        view.apply_placeholder();
     });
 
 static PLACEHOLDER: Prop<SecureInput, Retained<PasswordField>, String> = Prop::new(|view, text| {
-    for field in view.fields() {
-        field.setPlaceholderString(Some(&NSString::from_str(&text)));
-    }
-    if let Some(color) = view.ivars().placeholder_color.get() {
-        PLACEHOLDER_COLOR.call(view, color);
-    }
+    *view.ivars().placeholder.borrow_mut() = Some(text);
+    view.apply_placeholder();
     invalidate_layout(view);
 });
 
@@ -234,11 +313,17 @@ impl widgets::SecureInput for SecureInput {
         NativeView::from_parts(
             move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
+                let masked: Retained<MaskedField> =
+                    unsafe { msg_send![MaskedField::alloc(mtm), init] };
+                let plain: Retained<PlainField> =
+                    unsafe { msg_send![PlainField::alloc(mtm), init] };
                 let view = PasswordField::alloc(mtm).set_ivars(State {
                     model: SecureModel::new(editor),
+                    text_color: Cell::new(None),
+                    placeholder: RefCell::new(None),
                     placeholder_color: Cell::new(None),
-                    masked: NSSecureTextField::new(mtm).into_super(),
-                    plain: NSTextField::new(mtm),
+                    masked: masked.into_super().into_super(),
+                    plain: plain.into_super(),
                     revealed: Cell::new(false),
                     switching: Cell::new(false),
                     report: OnceCell::new(),

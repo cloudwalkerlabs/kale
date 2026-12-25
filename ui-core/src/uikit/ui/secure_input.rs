@@ -131,7 +131,10 @@ static COLOR: Prop<SecureInput, Retained<PasswordField>, Color> = Prop::new(|vie
 static PLACEHOLDER_COLOR: Prop<SecureInput, Retained<PasswordField>, Color> =
     Prop::new(|view, color| {
         view.ivars().placeholder_color.set(Some(color));
-        let Some(placeholder) = view.placeholder() else {
+        let Some(placeholder) = view
+            .placeholder()
+            .or_else(|| view.attributedPlaceholder().map(|hint| hint.string()))
+        else {
             return;
         };
         let color = super::label::native_color(color);
@@ -270,10 +273,14 @@ impl widgets::SecureInput for SecureInput {
                         view.offsetFromPosition_toPosition(&start, &range.end()),
                     )
                 });
+                let font = view.font();
                 let text = view.text();
                 view.setSecureTextEntry(secure);
-                // UIKit can clear secure text on the first edit after a toggle.
+                // UIKit can clear secure text on the first edit after a toggle;
+                // clearing first prevents `setText:` from short-circuiting on equal text.
+                view.setText(None);
                 view.setText(text.as_deref());
+                view.setFont(font.as_deref());
                 if let Some((a, b)) = selection {
                     let start = view.beginningOfDocument();
                     if let (Some(a), Some(b)) = (
