@@ -165,8 +165,29 @@ public final class KaleEditText extends EditText {
     }
 
     public void setSecureInput() {
-        setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        setRawInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        setImeOptions(getImeOptions() | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        setAutofillHints((String[]) null);
         setTransformationMethod(PasswordTransformationMethod.getInstance());
+    }
+
+    public void setRevealed(boolean revealed) {
+        // Keep the password input type and the live IME connection. Changing
+        // the transformation can move the selection, so restore it silently.
+        int start = getSelectionStart();
+        int end = getSelectionEnd();
+        boolean was = applying;
+        applying = true;
+        try {
+            setTransformationMethod(revealed ? null : PasswordTransformationMethod.getInstance());
+            if (start >= 0 && end >= 0) {
+                setSelection(start, end);
+            }
+        } finally {
+            applying = was;
+        }
     }
 
     /**

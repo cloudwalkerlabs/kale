@@ -538,14 +538,7 @@ impl Component for TextInput {
             Some((key, callback)) => (key, Some(callback)),
             None => (ReturnKey::Default, None),
         };
-        let return_key = match return_key {
-            ReturnKey::Default => UIReturnKeyType::Default,
-            ReturnKey::Done => UIReturnKeyType::Done,
-            ReturnKey::Next => UIReturnKeyType::Next,
-            ReturnKey::Search => UIReturnKeyType::Search,
-            ReturnKey::Send => UIReturnKeyType::Send,
-            ReturnKey::Go => UIReturnKeyType::Go,
-        };
+        let return_key = native_return_key(return_key);
         let keyboard = match keyboard {
             KeyboardType::Default => UIKeyboardType::Default,
             KeyboardType::Email => UIKeyboardType::EmailAddress,
@@ -785,5 +778,16 @@ impl crate::widgets::TextInput for TextInput {
     ) -> Self {
         self.placeholder_color = Some(Box::new(color));
         self
+    }
+}
+
+pub(super) fn native_return_key(key: ReturnKey) -> UIReturnKeyType {
+    match key {
+        ReturnKey::Default => UIReturnKeyType::Default,
+        ReturnKey::Done => UIReturnKeyType::Done,
+        ReturnKey::Next => UIReturnKeyType::Next,
+        ReturnKey::Search => UIReturnKeyType::Search,
+        ReturnKey::Send => UIReturnKeyType::Send,
+        ReturnKey::Go => UIReturnKeyType::Go,
     }
 }

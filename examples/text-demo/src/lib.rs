@@ -21,7 +21,11 @@ fn text_demo(ctx: &mut SetupContext) {
     let sys_sample_input = TextEditor::new(ctx, "0O1lI-Pass#42");
     let mono_sample_input = TextEditor::new(ctx, "0O1lI-Pass#42");
     let live_input = TextEditor::new(ctx, "https://vault.example/0O1lI");
-    let live_password = TextEditor::new(ctx, "");
+    let live_password = TextEditor::new(ctx, "Kale#42");
+    let password_focus = FocusHandle::new(ctx);
+    let revealed = ctx.create_signal(false);
+    let enabled = ctx.create_signal(true);
+    let submits = ctx.create_signal(0usize);
     let email = TextEditor::new(ctx, "");
     let email_focus = FocusHandle::new(ctx);
     let submitted = ctx.create_signal(String::new());
@@ -154,14 +158,53 @@ fn text_demo(ctx: &mut SetupContext) {
                 }
             })
             .with_child({
-                let live_font = live_font.clone();
-                let live_password = live_password.clone();
+                let revealed = revealed.clone();
+                let enabled = enabled.clone();
+                let focus = password_focus.clone();
+                let submits = submits.clone();
                 move |_| {
                     SecureInput::new(live_password)
-                        .placeholder("Reactive SecureInput (0O1lI-Pass#42)")
+                        .placeholder("Password")
                         .font_family(live_font)
+                        .focus(focus)
+                        .enabled(enabled)
+                        .revealed(revealed)
+                        .return_key(ReturnKey::Done, move || submits.update(submits.read() + 1))
                         .modifier(Modifier::new().height(36usize))
                 }
+            })
+            .with_child(move |_| {
+                let focused = password_focus.is_focused();
+                Flex::new(toolbar.into_signal())
+                    .with_child(move |_| {
+                        Button::new(
+                            revealed
+                                .clone()
+                                .map_value(|show| if show { "Hide" } else { "Reveal" }.to_string()),
+                            move || revealed.update(!revealed.read()),
+                        )
+                    })
+                    .with_child(move |_| {
+                        Button::new("Focus password", move || password_focus.request_focus())
+                    })
+                    .with_child(move |_| {
+                        Button::new(
+                            enabled
+                                .clone()
+                                .map_value(|on| if on { "Disable" } else { "Enable" }.to_string()),
+                            move || enabled.update(!enabled.read()),
+                        )
+                    })
+                    .with_child(move |_| {
+                        Label::new(move || {
+                            let focus = if focused.read() {
+                                "Focused"
+                            } else {
+                                "Unfocused"
+                            };
+                            format!("{focus} · Submits {}", submits.read())
+                        })
+                    })
             })
             .with_child(|_| Divider::new(DividerOrientation::Horizontal))
             .with_child(move |_| {
