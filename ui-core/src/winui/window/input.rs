@@ -2,7 +2,7 @@ use super::{IWindowNative, InputHandler, Interface, SetupContext, VirtualKey, Xa
 use crate::widgets::{InputEvent, Point, PointerButton, PointerPhase};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -64,16 +64,18 @@ pub(super) fn remove(hwnd: HWND) {
 }
 
 unsafe extern "system" fn observe_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 && wparam.0 == PM_REMOVE.0 as usize {
+    if code == HC_ACTION as i32 && (wparam.0 & PM_REMOVE.0 as usize) != 0 {
         // WH_GETMESSAGE supplies a valid MSG for the duration of the hook.
         let message = unsafe { &*(lparam.0 as *const MSG) };
-        let root = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
-        let handler =
-            OBSERVERS.with(|observers| observers.borrow().windows.get(&(root.0 as usize)).cloned());
-        if let Some(handler) = handler
-            && let Some(event) = input_event(root, message)
-        {
-            handler(event);
+        if !message.hwnd.0.is_null() {
+            let root = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+            let handler = OBSERVERS
+                .with(|observers| observers.borrow().windows.get(&(root.0 as usize)).cloned());
+            if let Some(handler) = handler
+                && let Some(event) = input_event(root, message)
+            {
+                handler(event);
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -93,6 +95,9 @@ fn input_event(root: HWND, message: &MSG) -> Option<InputEvent> {
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_POINTERWHEEL | WM_POINTERHWHEEL => {
             let amount = (code >> 16) as i16 as f32 / 120.0;
+            if amount == 0.0 {
+                return None;
+            }
             let delta = if matches!(kind, WM_MOUSEHWHEEL | WM_POINTERHWHEEL) {
                 Point::new(amount, 0.0)
             } else {
@@ -122,7 +127,9 @@ fn input_event(root: HWND, message: &MSG) -> Option<InputEvent> {
     } else {
         0
     };
-    let mut point = message.pt;
+    // WM_POINTERDOWN/UPDATE/UP pack the contact's screen coordinates in lParam;
+    // MSG.pt tracks the cursor rather than individual touch contacts.
+    let mut point = pointer_screen_point(kind, message.lParam, message.pt);
     if !unsafe { ScreenToClient(root, &mut point) }.as_bool() {
         return None;
     }
@@ -133,4 +140,37 @@ fn input_event(root: HWND, message: &MSG) -> Option<InputEvent> {
         id,
         button,
     })
+}
+
+fn pointer_screen_point(kind: u32, lparam: LPARAM, msg_pt: POINT) -> POINT {
+    if matches!(kind, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+        POINT {
+            x: (lparam.0 as i16) as i32,
+            y: ((lparam.0 >> 16) as i16) as i32,
+        }
+    } else {
+        msg_pt
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_screen_point_uses_lparam_for_pointer_contacts_and_handles_negative_coords() {
+        let fallback = POINT { x: 10, y: 20 };
+        let x: i16 = -120;
+        let y: i16 = 340;
+        let packed = LPARAM(((y as u16 as isize) << 16) | (x as u16 as isize));
+
+        let contact = pointer_screen_point(WM_POINTERDOWN, packed, fallback);
+        assert_eq!((contact.x, contact.y), (-120, 340));
+
+        let mouse = pointer_screen_point(WM_MOUSEMOVE, packed, fallback);
+        assert_eq!((mouse.x, mouse.y), (10, 20));
+
+        let cancel = pointer_screen_point(WM_POINTERCAPTURECHANGED, packed, fallback);
+        assert_eq!((cancel.x, cancel.y), (10, 20));
+    }
 }

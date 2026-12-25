@@ -205,19 +205,6 @@ impl Component for Window {
                     .and_then(|a| a.downcast::<gtk4::Application>().ok())
                     .expect("Window must be set up inside gtk::Application::activate");
                 let window = gtk4::ApplicationWindow::new(&app);
-                if let Some(handler) = on_input {
-                    let controller = gtk4::EventControllerLegacy::new();
-                    controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
-                    controller.connect_event(move |_, event| {
-                        if let Some(input) = input_event(event) {
-                            handler(input);
-                        }
-                        glib::Propagation::Proceed
-                    });
-                    window.add_controller(controller.clone());
-                    let host = window.clone();
-                    ctx.on_cleanup(move || host.remove_controller(&controller));
-                }
                 window.set_default_size(initial_width as i32, initial_height as i32);
                 let app_for_close = app.clone();
                 window.connect_close_request(move |_| {
@@ -248,6 +235,21 @@ impl Component for Window {
 
         let host = KaleViewportHost::new();
         app_window.set_child(Some(&host));
+        if let Some(handler) = on_input {
+            let controller = gtk4::EventControllerLegacy::new();
+            controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            let window = app_window.clone();
+            let content_host = host.clone();
+            controller.connect_event(move |_, event| {
+                if let Some(input) = input_event(&window, &content_host, event) {
+                    handler(input);
+                }
+                glib::Propagation::Proceed
+            });
+            app_window.add_controller(controller.clone());
+            let window = app_window.clone();
+            ctx.on_cleanup(move || window.remove_controller(&controller));
+        }
         host.provide_content_bounds(ctx, ContentBounds::sanitized(initial_width, initial_height));
 
         let shortcuts = Rc::new(ShortcutRegistry::new());
@@ -284,7 +286,30 @@ impl Component for Window {
     }
 }
 
-fn input_event(event: &gtk4::gdk::Event) -> Option<InputEvent> {
+fn scroll_delta(
+    direction: gtk4::gdk::ScrollDirection,
+    deltas: impl FnOnce() -> (f64, f64),
+) -> Option<Point> {
+    use gtk4::gdk::ScrollDirection;
+    let delta = match direction {
+        ScrollDirection::Smooth => {
+            let (x, y) = deltas();
+            Point::new(x as f32, y as f32)
+        }
+        ScrollDirection::Up => Point::new(0.0, -1.0),
+        ScrollDirection::Down => Point::new(0.0, 1.0),
+        ScrollDirection::Left => Point::new(-1.0, 0.0),
+        ScrollDirection::Right => Point::new(1.0, 0.0),
+        _ => return None,
+    };
+    (delta.x != 0.0 || delta.y != 0.0).then_some(delta)
+}
+
+fn input_event(
+    window: &gtk4::ApplicationWindow,
+    host: &KaleViewportHost,
+    event: &gtk4::gdk::Event,
+) -> Option<InputEvent> {
     use gtk4::gdk::{ButtonEvent, EventType, KeyEvent, ModifierType, ScrollEvent};
     let kind = event.event_type();
     if let Some(key) = event.downcast_ref::<KeyEvent>() {
@@ -301,10 +326,8 @@ fn input_event(event: &gtk4::gdk::Event) -> Option<InputEvent> {
         });
     }
     if let Some(scroll) = event.downcast_ref::<ScrollEvent>() {
-        let (x, y) = scroll.deltas();
-        return Some(InputEvent::Scroll {
-            delta: Point::new(x as f32, y as f32),
-        });
+        return scroll_delta(scroll.direction(), || scroll.deltas())
+            .map(|delta| InputEvent::Scroll { delta });
     }
     let phase = match kind {
         EventType::ButtonPress | EventType::TouchBegin => PointerPhase::Down,
@@ -313,7 +336,12 @@ fn input_event(event: &gtk4::gdk::Event) -> Option<InputEvent> {
         EventType::TouchCancel => PointerPhase::Cancel,
         _ => return None,
     };
-    let (x, y) = event.position()?;
+    let (sx, sy) = event.position()?;
+    let (tx, ty) = window.surface_transform();
+    let window_point = gtk4::graphene::Point::new((sx - tx) as f32, (sy - ty) as f32);
+    let point = window
+        .compute_point(host, &window_point)
+        .unwrap_or(window_point);
     let button = event
         .downcast_ref::<ButtonEvent>()
         .map(|button| match button.button() {
@@ -324,7 +352,7 @@ fn input_event(event: &gtk4::gdk::Event) -> Option<InputEvent> {
         });
     Some(InputEvent::Pointer {
         phase,
-        position: Point::new(x as f32, y as f32),
+        position: Point::new(point.x(), point.y()),
         // GDK returns a nullable, borrowed sequence. The boxed wrapper
         // copies it, losing the identity shared by events in a touch.
         id: unsafe { gtk4::gdk::ffi::gdk_event_get_event_sequence(event.as_ptr()) as usize },
@@ -395,4 +423,39 @@ fn maybe_schedule_screenshot(window: &gtk4::ApplicationWindow) {
         }
         crate::gtk::stop_app();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_delta_handles_discrete_and_smooth_directions() {
+        use gtk4::gdk::ScrollDirection;
+
+        let unreachable_deltas = || -> (f64, f64) {
+            panic!("deltas() must not be called for discrete scroll events");
+        };
+        assert_eq!(
+            scroll_delta(ScrollDirection::Up, unreachable_deltas),
+            Some(Point::new(0.0, -1.0))
+        );
+        assert_eq!(
+            scroll_delta(ScrollDirection::Down, unreachable_deltas),
+            Some(Point::new(0.0, 1.0))
+        );
+        assert_eq!(
+            scroll_delta(ScrollDirection::Left, unreachable_deltas),
+            Some(Point::new(-1.0, 0.0))
+        );
+        assert_eq!(
+            scroll_delta(ScrollDirection::Right, unreachable_deltas),
+            Some(Point::new(1.0, 0.0))
+        );
+        assert_eq!(
+            scroll_delta(ScrollDirection::Smooth, || (1.5, -2.5)),
+            Some(Point::new(1.5, -2.5))
+        );
+        assert_eq!(scroll_delta(ScrollDirection::Smooth, || (0.0, 0.0)), None);
+    }
 }

@@ -95,8 +95,10 @@ extern "system" fn native_key(
     alt: jboolean,
     pressed: jboolean,
 ) {
-    let binding = unsafe { &*(handle as *const WindowBinding) };
-    let Some(handler) = binding.on_input.clone() else {
+    let Some(handler) = (unsafe { &*(handle as *const WindowBinding) })
+        .on_input
+        .clone()
+    else {
         return;
     };
     // Android KeyEvent KEYCODE_ESCAPE, ENTER/NUMPAD_ENTER, DEL and TAB.
@@ -121,6 +123,20 @@ extern "system" fn native_key(
     });
 }
 
+fn pointer_button(buttons: jint) -> Option<PointerButton> {
+    if buttons == 0 {
+        None
+    } else if (buttons & 1) != 0 {
+        Some(PointerButton::Primary)
+    } else if (buttons & 2) != 0 {
+        Some(PointerButton::Secondary)
+    } else if (buttons & 4) != 0 {
+        Some(PointerButton::Middle)
+    } else {
+        Some(PointerButton::Other)
+    }
+}
+
 extern "system" fn native_pointer(
     _env: EnvUnowned,
     _class: JClass,
@@ -131,9 +147,12 @@ extern "system" fn native_pointer(
     y: jfloat,
     buttons: jint,
 ) {
-    let binding = unsafe { &*(handle as *const WindowBinding) };
-    let Some(handler) = binding.on_input.clone() else {
-        return;
+    let (handler, pixels_per_dp) = {
+        let binding = unsafe { &*(handle as *const WindowBinding) };
+        let Some(handler) = binding.on_input.clone() else {
+            return;
+        };
+        (handler, binding.pixels_per_dp)
     };
     // MotionEvent ACTION_DOWN/POINTER_DOWN, UP/POINTER_UP, MOVE/HOVER_MOVE, CANCEL.
     let phase = match action {
@@ -143,18 +162,11 @@ extern "system" fn native_pointer(
         3 => PointerPhase::Cancel,
         _ => return,
     };
-    let button = match buttons {
-        0 => None,
-        1 => Some(PointerButton::Primary),
-        2 => Some(PointerButton::Secondary),
-        4 => Some(PointerButton::Middle),
-        _ => Some(PointerButton::Other),
-    };
     handler(InputEvent::Pointer {
         phase,
-        position: Point::new(x / binding.pixels_per_dp, y / binding.pixels_per_dp),
+        position: Point::new(x / pixels_per_dp, y / pixels_per_dp),
         id: id as usize,
-        button,
+        button: pointer_button(buttons),
     });
 }
 
@@ -165,8 +177,10 @@ extern "system" fn native_scroll(
     x: jfloat,
     y: jfloat,
 ) {
-    let binding = unsafe { &*(handle as *const WindowBinding) };
-    if let Some(handler) = binding.on_input.clone() {
+    let handler = (unsafe { &*(handle as *const WindowBinding) })
+        .on_input
+        .clone();
+    if let Some(handler) = handler {
         handler(InputEvent::Scroll {
             delta: Point::new(x, y),
         });
@@ -300,4 +314,19 @@ fn connect_window(
         frame.call_void("disconnect", "()V", &[]);
         drop(binding);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_button_decodes_android_button_bitmask() {
+        assert_eq!(pointer_button(0), None);
+        assert_eq!(pointer_button(1), Some(PointerButton::Primary));
+        assert_eq!(pointer_button(2), Some(PointerButton::Secondary));
+        assert_eq!(pointer_button(4), Some(PointerButton::Middle));
+        assert_eq!(pointer_button(1 | 2), Some(PointerButton::Primary));
+        assert_eq!(pointer_button(8), Some(PointerButton::Other));
+    }
 }

@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat;
 public final class KaleWindowLayout extends FrameLayout {
     private long handle;
     private boolean observeInput;
+    private KeyEvent activeKeyEvent;
     private boolean edgeToEdge;
     private boolean windowHost;
     private boolean connected;
@@ -39,22 +40,50 @@ public final class KaleWindowLayout extends FrameLayout {
         observeInput = true;
     }
 
-    @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        if (observeInput && event.getAction() != KeyEvent.ACTION_MULTIPLE) {
+    boolean observeKeyEvent(KeyEvent event) {
+        if (!observeInput || handle == 0 || event == null
+                || event.getAction() == KeyEvent.ACTION_MULTIPLE
+                || event == activeKeyEvent) {
+            return false;
+        }
+        activeKeyEvent = event;
+        try {
             nativeKey(handle, event.getKeyCode(), event.getUnicodeChar(0),
                     event.isCtrlPressed(), event.isShiftPressed(), event.isAltPressed(),
                     event.getAction() == KeyEvent.ACTION_DOWN);
+        } catch (Throwable t) {
+            if (activeKeyEvent == event) {
+                activeKeyEvent = null;
+            }
+            throw t;
         }
-        return super.dispatchKeyEvent(event);
+        return true;
+    }
+
+    void finishKeyEvent(KeyEvent event) {
+        if (activeKeyEvent == event) {
+            activeKeyEvent = null;
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        boolean observed = observeKeyEvent(event);
+        try {
+            return super.dispatchKeyEvent(event);
+        } finally {
+            if (observed) {
+                finishKeyEvent(event);
+            }
+        }
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (observeInput) {
+        if (observeInput && handle != 0) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
-                for (int i = 0; i < event.getPointerCount() && observeInput; i++) {
+                for (int i = 0; i < event.getPointerCount() && observeInput && handle != 0; i++) {
                     reportPointer(event, i);
                 }
             } else {
@@ -66,7 +95,7 @@ public final class KaleWindowLayout extends FrameLayout {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (observeInput) {
+        if (observeInput && handle != 0) {
             if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
                 nativeScroll(handle, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
                         -event.getAxisValue(MotionEvent.AXIS_VSCROLL));
@@ -177,6 +206,7 @@ public final class KaleWindowLayout extends FrameLayout {
 
     public void disconnect() {
         observeInput = false;
+        activeKeyEvent = null;
         handle = 0;
         connected = false;
         getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);

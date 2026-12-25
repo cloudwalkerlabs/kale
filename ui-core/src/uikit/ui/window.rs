@@ -39,9 +39,8 @@ define_class!(
     impl SceneWindow {
         #[unsafe(method(sendEvent:))]
         fn send_event(&self, event: &UIEvent) {
-            let handler = self.ivars().borrow().clone();
-            if let Some(handler) = handler {
-                self.report_input(event, &handler);
+            if self.ivars().borrow().is_some() {
+                self.report_input(event);
             }
             unsafe { let _: () = msg_send![super(self), sendEvent: event]; }
         }
@@ -49,7 +48,15 @@ define_class!(
 );
 
 impl SceneWindow {
-    fn report_input(&self, event: &UIEvent, handler: &InputHandler) {
+    fn emit(&self, input: InputEvent) -> bool {
+        let Some(handler) = self.ivars().borrow().clone() else {
+            return false;
+        };
+        handler(input);
+        true
+    }
+
+    fn report_input(&self, event: &UIEvent) {
         if let Some(touches) = event.touchesForWindow(self) {
             for touch in touches.iter() {
                 let phase = match touch.phase() {
@@ -60,12 +67,14 @@ impl SceneWindow {
                     _ => continue,
                 };
                 let point = touch.locationInView(Some(self));
-                handler(InputEvent::Pointer {
+                if !self.emit(InputEvent::Pointer {
                     phase,
                     position: Point::new(point.x as f32, point.y as f32),
                     id: Retained::as_ptr(&touch) as usize,
                     button: None,
-                });
+                }) {
+                    return;
+                }
             }
         }
         if let Some(presses) = event.downcast_ref::<UIPressesEvent>() {
@@ -80,7 +89,7 @@ impl SceneWindow {
                 };
                 let flags = key.modifierFlags();
                 let code = key.keyCode();
-                handler(InputEvent::Key {
+                if !self.emit(InputEvent::Key {
                     key: match code {
                         UIKeyboardHIDUsage::KeyboardEscape => Some(Key::Escape),
                         UIKeyboardHIDUsage::KeyboardReturnOrEnter
@@ -96,7 +105,9 @@ impl SceneWindow {
                         alt: flags.contains(UIKeyModifierFlags::Alternate),
                     },
                     pressed,
-                });
+                }) {
+                    return;
+                }
             }
         }
     }
