@@ -7,19 +7,20 @@ use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
     ColorScheme, CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu,
-    ContextMenuPlatform, DesktopPlatform, Divider, DividerOrientation, DrawCommand, DrawContext,
-    DrawerPlatform, Edit, FocusHandle, FontFamily, FontWeight, HostedView, Image, ImageCodec,
-    KeyShortcut, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData,
-    ListItems, ListOrientation, ListRow, ListState, Menu, MenuActionRole, MenuBar, MenuBarPlatform,
-    MenuEntry, MenuItem, MenuRole, Modifier, NativeAccessibility, NativeDivider, NativePressable,
-    NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer, NavigationPlatform,
-    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
-    ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput,
-    Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, StackWithBounds, StandardMenuItem,
-    SurfaceStyle, TabPlatform, TabView, TextAlignment, TextEditor, TextInput, ToastController,
-    ToastHost, ToastPlatform, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
-    bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, normalize_entries, provide_toast,
-    resolve_standard_menu_bar, row_content, row_factory,
+    ContextMenuPlatform, DesktopPlatform, Divider, DividerOrientation, DockVisibility, DrawCommand,
+    DrawContext, DrawerPlatform, Edit, FocusHandle, FontFamily, FontWeight, HostedView, Image,
+    ImageCodec, KeyShortcut, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List,
+    ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, Menu, MenuActionRole,
+    MenuBar, MenuBarPlatform, MenuEntry, MenuItem, MenuRole, Modifier, NativeAccessibility,
+    NativeDivider, NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer,
+    NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator,
+    RecordingDrawContext, ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection,
+    ScrollView, SecureInput, Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack,
+    StackWithBounds, StandardMenuItem, SurfaceStyle, SystemTray, SystemTrayPlatform, TabPlatform,
+    TabView, TextAlignment, TextEditor, TextInput, ToastController, ToastHost, ToastPlatform,
+    Toggle, TrayEvent, TrayEventHandlers, TrayIcon, VectorAsset, WINDOW_INSETS, WindowInsets,
+    WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, normalize_entries,
+    normalize_tray_entries, provide_toast, resolve_standard_menu_bar, row_content, row_factory,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -300,10 +301,64 @@ static OVERLAY_ROOT_KEY: ContextKey<MockView> = ContextKey::new();
 static MOCK_BOUNDS_SIGNAL: ContextKey<StoredSignal<ContentBounds>> = ContextKey::new();
 static APP_MENU_BAR_STACK: ContextKey<MockMenuBarStack> = ContextKey::new();
 static WINDOW_MENU_BAR_STACK: ContextKey<MockMenuBarStack> = ContextKey::new();
+static APP_TRAY_ITEMS: ContextKey<MockTrayStore> = ContextKey::new();
 
 type MockMenuBarStack = Rc<RefCell<Vec<(u64, LiveMockMenuBar)>>>;
+type MockTrayStore = Rc<RefCell<Vec<(u64, LiveMockTray)>>>;
 
 static NEXT_MOCK_MENU_BAR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static NEXT_MOCK_TRAY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+thread_local! {
+    static MOCK_QUIT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Snapshot of a mounted [`SystemTray`] item on [`MockPlatform`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct MockTraySnapshot {
+    pub id: Option<String>,
+    pub icon: TrayIcon,
+    pub title: Option<String>,
+    pub tooltip: Option<String>,
+    pub visible: bool,
+    pub keep_alive: bool,
+    pub dock_visibility: DockVisibility,
+    pub menu_on_left_click: bool,
+    pub menu: Option<Vec<MockMenuEntrySnapshot>>,
+}
+
+#[derive(Clone)]
+struct LiveMockTray {
+    id: Option<String>,
+    icon: Rc<RefCell<TrayIcon>>,
+    title: Rc<RefCell<Option<String>>>,
+    tooltip: Rc<RefCell<Option<String>>>,
+    visible: Rc<RefCell<bool>>,
+    keep_alive: bool,
+    dock_visibility: Rc<RefCell<DockVisibility>>,
+    menu_on_left_click: bool,
+    menu_items: Option<Rc<RefCell<Vec<LiveMockMenuItem>>>>,
+    handlers: TrayEventHandlers,
+}
+
+impl LiveMockTray {
+    fn snapshot(&self) -> MockTraySnapshot {
+        MockTraySnapshot {
+            id: self.id.clone(),
+            icon: self.icon.borrow().clone(),
+            title: self.title.borrow().clone(),
+            tooltip: self.tooltip.borrow().clone(),
+            visible: *self.visible.borrow(),
+            keep_alive: self.keep_alive,
+            dock_visibility: *self.dock_visibility.borrow(),
+            menu_on_left_click: self.menu_on_left_click,
+            menu: self
+                .menu_items
+                .as_ref()
+                .map(|items| snapshot_mock_items(&items.borrow())),
+        }
+    }
+}
 
 /// Kind and state of one entry in a [`MockMenuSnapshot`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2360,6 +2415,82 @@ impl MenuBarPlatform for MockPlatform {
     }
 }
 
+impl SystemTrayPlatform for MockPlatform {
+    fn mount_system_tray(ctx: &mut SetupContext, tray: SystemTray<Self>) {
+        let Some(store) = ctx.use_context(&APP_TRAY_ITEMS).map(|s| s.read()) else {
+            return;
+        };
+        let spec = tray.into_spec();
+        let menu_on_left_click = spec.opens_menu_on_left_click();
+        let icon = Rc::new(RefCell::new(TrayIcon::None));
+        let title = Rc::new(RefCell::new(None));
+        let tooltip = Rc::new(RefCell::new(None));
+        let visible = Rc::new(RefCell::new(true));
+        let dock_visibility = Rc::new(RefCell::new(DockVisibility::Always));
+
+        {
+            let icon_slot = icon.clone();
+            let icon_sig = spec.icon.clone();
+            ctx.create_effect(move |_, _| {
+                *icon_slot.borrow_mut() = icon_sig.read();
+            });
+        }
+        if let Some(title_sig) = spec.title.clone() {
+            let title_slot = title.clone();
+            ctx.create_effect(move |_, _| {
+                *title_slot.borrow_mut() = Some(title_sig.read());
+            });
+        }
+        if let Some(tooltip_sig) = spec.tooltip.clone() {
+            let tooltip_slot = tooltip.clone();
+            ctx.create_effect(move |_, _| {
+                *tooltip_slot.borrow_mut() = Some(tooltip_sig.read());
+            });
+        }
+        {
+            let visible_slot = visible.clone();
+            let visible_sig = spec.visible.clone();
+            ctx.create_effect(move |_, _| {
+                *visible_slot.borrow_mut() = visible_sig.read();
+            });
+        }
+        {
+            let dock_slot = dock_visibility.clone();
+            let dock_sig = spec.dock_visibility.clone();
+            ctx.create_effect(move |_, _| {
+                *dock_slot.borrow_mut() = dock_sig.read();
+            });
+        }
+
+        let menu_items = spec.menu_entries.map(|entries| {
+            let normalized = normalize_tray_entries(entries, false);
+            Rc::new(RefCell::new(mount_mock_entries(ctx, normalized)))
+        });
+
+        let id = NEXT_MOCK_TRAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let live = LiveMockTray {
+            id: spec.id,
+            icon,
+            title,
+            tooltip,
+            visible,
+            keep_alive: spec.keep_alive,
+            dock_visibility,
+            menu_on_left_click,
+            menu_items,
+            handlers: spec.handlers,
+        };
+        store.borrow_mut().push((id, live));
+        ctx.on_cleanup(move || {
+            store.borrow_mut().retain(|(entry_id, _)| *entry_id != id);
+        });
+    }
+
+    fn quit_app() {
+        MOCK_QUIT_COUNT.with(|c| c.set(c.get().saturating_add(1)));
+    }
+}
+
 impl DesktopPlatform for MockPlatform {}
 
 /// Drives a reactive component tree mounted on [`MockPlatform`] synchronously
@@ -2375,6 +2506,8 @@ pub struct TestHarness {
     content_bounds: StoredSignal<ContentBounds>,
     shortcuts: Rc<ShortcutRegistry>,
     app_menu_bars: MockMenuBarStack,
+    app_trays: MockTrayStore,
+    quit_baseline: std::cell::Cell<usize>,
 }
 
 impl TestHarness {
@@ -2391,8 +2524,11 @@ impl TestHarness {
         let content_bounds = root_ctx.provide_context(&CONTENT_BOUNDS, ContentBounds::ZERO);
         let shortcuts = Rc::new(ShortcutRegistry::new());
         let app_menu_bars: MockMenuBarStack = Rc::new(RefCell::new(Vec::new()));
+        let app_trays: MockTrayStore = Rc::new(RefCell::new(Vec::new()));
+        let quit_baseline = std::cell::Cell::new(MOCK_QUIT_COUNT.with(|c| c.get()));
         root_ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         root_ctx.set_static_context(&APP_MENU_BAR_STACK, app_menu_bars.clone());
+        root_ctx.set_static_context(&APP_TRAY_ITEMS, app_trays.clone());
         root_ctx.set_static_context(&MOCK_BOUNDS_SIGNAL, content_bounds.clone());
         root_ctx.provide_context(&WINDOW_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&CONTENT_INSETS, WindowInsets::default());
@@ -2419,6 +2555,8 @@ impl TestHarness {
             content_bounds,
             shortcuts,
             app_menu_bars,
+            app_trays,
+            quit_baseline,
         };
         harness.tick();
         harness
@@ -2876,6 +3014,86 @@ impl TestHarness {
         invoker();
         self.tick();
         true
+    }
+
+    /// Returns snapshots of all currently mounted [`SystemTray`] items in mount
+    /// order.
+    pub fn tray_icons(&self) -> Vec<MockTraySnapshot> {
+        self.app_trays
+            .borrow()
+            .iter()
+            .map(|(_, tray)| tray.snapshot())
+            .collect()
+    }
+
+    /// Dispatches a [`TrayEvent`] to the tray item at `index` and ticks.
+    /// Returns `false` if no tray exists at `index` or it is hidden.
+    pub fn trigger_tray_event(&self, index: usize, event: TrayEvent) -> bool {
+        let tray = self
+            .app_trays
+            .borrow()
+            .get(index)
+            .map(|(_, tray)| tray.clone());
+        let Some(tray) = tray else {
+            return false;
+        };
+        if !*tray.visible.borrow() {
+            return false;
+        }
+        tray.handlers.dispatch(event);
+        self.tick();
+        true
+    }
+
+    /// Triggers an enabled menu entry in the tray item at `index` along `path`
+    /// (for example `&["Open Window"]` or `&["Mode", "Dark"]`) and ticks.
+    /// Supports action items, checkboxes, radio options, and `StandardMenuItem::Quit`.
+    pub fn trigger_tray_menu_item(&self, index: usize, path: &[&str]) -> bool {
+        let tray = self
+            .app_trays
+            .borrow()
+            .get(index)
+            .map(|(_, tray)| tray.clone());
+        let Some(tray) = tray else {
+            return false;
+        };
+        let Some(items) = tray.menu_items.as_ref() else {
+            return false;
+        };
+        let invoker = find_mock_item_invoker(&items.borrow(), path);
+        if let Some(invoker) = invoker {
+            tray.handlers.dispatch(TrayEvent::MenuOpening);
+            invoker();
+            tray.handlers.dispatch(TrayEvent::MenuClosed);
+            self.tick();
+            return true;
+        }
+        // Check if path targets StandardMenuItem::Quit by title.
+        if path.len() == 1 {
+            let is_quit = snapshot_mock_items(&items.borrow()).into_iter().any(|e| {
+                matches!(e.kind, MockMenuEntryKind::Standard(StandardMenuItem::Quit))
+                    && e.title == path[0]
+            });
+            if is_quit {
+                tray.handlers.dispatch(TrayEvent::MenuOpening);
+                MockPlatform::quit_app();
+                tray.handlers.dispatch(TrayEvent::MenuClosed);
+                self.tick();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns whether `quit_app()` has been called since this harness was
+    /// created (or since [`reset_quit_requested`](Self::reset_quit_requested)).
+    pub fn quit_requested(&self) -> bool {
+        MOCK_QUIT_COUNT.with(|c| c.get() > self.quit_baseline.get())
+    }
+
+    /// Resets the quit-requested watermark for subsequent assertions.
+    pub fn reset_quit_requested(&self) {
+        self.quit_baseline.set(MOCK_QUIT_COUNT.with(|c| c.get()));
     }
 
     /// Delivers one native input event to the first visible window with the
@@ -5389,5 +5607,194 @@ mod tests {
             harness.window_menu_bar("Main").unwrap()[0].title,
             "MainFile"
         );
+    }
+
+    #[test]
+    fn system_tray_reactive_props_events_menu_and_disposal() {
+        use crate::widgets::{
+            DockVisibility, StandardMenuItem, SystemTray, TrayEvent, TrayIcon,
+            TrayScrollOrientation,
+        };
+        use kale_core::{Show, Signal};
+        use std::cell::{Cell, RefCell};
+
+        let icon_a = VectorAsset {
+            name: "tray_locked",
+            width: 18.0,
+            height: 18.0,
+            light_bytes: Some(b"<svg/>"),
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+        let icon_b = VectorAsset {
+            name: "tray_unlocked",
+            width: 18.0,
+            height: 18.0,
+            light_bytes: Some(b"<svg/>"),
+            dark_bytes: None,
+            light_pdf_bytes: None,
+            dark_pdf_bytes: None,
+        };
+
+        let show_tray_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let locked_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let visible_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let dock_slot: Rc<RefCell<Option<StoredSignal<DockVisibility>>>> =
+            Rc::new(RefCell::new(None));
+        let events: Rc<RefCell<Vec<TrayEvent>>> = Rc::new(RefCell::new(Vec::new()));
+        let opens = Rc::new(Cell::new(0usize));
+
+        let harness = TestHarness::new({
+            let show_tray_slot = show_tray_slot.clone();
+            let locked_slot = locked_slot.clone();
+            let visible_slot = visible_slot.clone();
+            let dock_slot = dock_slot.clone();
+            let events = events.clone();
+            let opens = opens.clone();
+            move |ctx| {
+                let show_tray = ctx.create_signal(true);
+                let locked = ctx.create_signal(true);
+                let visible = ctx.create_signal(true);
+                let dock = ctx.create_signal(DockVisibility::WhenWindowOpen);
+                *show_tray_slot.borrow_mut() = Some(show_tray.clone());
+                *locked_slot.borrow_mut() = Some(locked.clone());
+                *visible_slot.borrow_mut() = Some(visible.clone());
+                *dock_slot.borrow_mut() = Some(dock.clone());
+
+                ctx.child(Show::new(
+                    move || show_tray.read(),
+                    move || {
+                        let locked_icon = locked.clone();
+                        let locked_tip = locked.clone();
+                        let locked_title = locked.clone();
+                        let locked_menu = locked.clone();
+                        let locked_when = locked.clone();
+                        let visible = visible.clone();
+                        let dock = dock.clone();
+                        let events = events.clone();
+                        let opens = opens.clone();
+                        Box::new(
+                            SystemTray::<MockPlatform>::new(move || {
+                                if locked_icon.read() {
+                                    TrayIcon::template(icon_a)
+                                } else {
+                                    TrayIcon::vector(icon_b)
+                                }
+                            })
+                            .id("kale.test.tray")
+                            .title(move || {
+                                if locked_title.read() {
+                                    "Locked"
+                                } else {
+                                    "Open"
+                                }
+                                .into()
+                            })
+                            .tooltip(move || {
+                                if locked_tip.read() {
+                                    "Vault locked".into()
+                                } else {
+                                    "Vault unlocked".into()
+                                }
+                            })
+                            .visible(visible)
+                            .dock_visibility(dock)
+                            .on_click(move || opens.set(opens.get() + 1))
+                            .on_event(move |ev| events.borrow_mut().push(ev))
+                            .menu(move |m| {
+                                let l = locked_menu.clone();
+                                m.checkbox("Locked", locked_menu.clone(), move |v| {
+                                    l.update_if_changes(v);
+                                });
+                                m.when(
+                                    move || !locked_when.read(),
+                                    |sub| {
+                                        sub.item("Copy Password", || {});
+                                    },
+                                );
+                                m.separator();
+                                m.standard(StandardMenuItem::Cut); // filtered out
+                                m.standard(StandardMenuItem::Quit);
+                            }),
+                        )
+                    },
+                    || Box::new(()),
+                ));
+            }
+        });
+
+        let trays = harness.tray_icons();
+        assert_eq!(trays.len(), 1);
+        assert_eq!(trays[0].id.as_deref(), Some("kale.test.tray"));
+        assert_eq!(trays[0].icon, TrayIcon::template(icon_a));
+        assert_eq!(trays[0].title.as_deref(), Some("Locked"));
+        assert_eq!(trays[0].tooltip.as_deref(), Some("Vault locked"));
+        assert!(trays[0].visible);
+        assert!(trays[0].keep_alive);
+        assert_eq!(trays[0].dock_visibility, DockVisibility::WhenWindowOpen);
+        assert!(!trays[0].menu_on_left_click);
+
+        // Window-bound StandardMenuItem::Cut was stripped; Locked, Separator, Quit remain.
+        let menu = trays[0].menu.as_ref().unwrap();
+        assert_eq!(menu.len(), 3);
+        assert_eq!(menu[0].title, "Locked");
+        assert!(matches!(menu[1].kind, MockMenuEntryKind::Separator));
+        assert!(matches!(
+            menu[2].kind,
+            MockMenuEntryKind::Standard(StandardMenuItem::Quit)
+        ));
+
+        // Events dispatch cleanly.
+        assert!(harness.trigger_tray_event(0, TrayEvent::Click));
+        assert!(harness.trigger_tray_event(0, TrayEvent::DoubleClick));
+        assert!(harness.trigger_tray_event(0, TrayEvent::MiddleClick));
+        assert!(harness.trigger_tray_event(
+            0,
+            TrayEvent::Scroll {
+                delta: 1,
+                orientation: TrayScrollOrientation::Vertical,
+            }
+        ));
+        assert_eq!(opens.get(), 1);
+        assert_eq!(events.borrow().len(), 4);
+
+        // Toggling Locked checkbox updates icon, title, tooltip, and `.when(...)` item.
+        assert!(harness.trigger_tray_menu_item(0, &["Locked"]));
+        let trays = harness.tray_icons();
+        assert_eq!(trays[0].icon, TrayIcon::vector(icon_b));
+        assert_eq!(trays[0].title.as_deref(), Some("Open"));
+        assert_eq!(trays[0].tooltip.as_deref(), Some("Vault unlocked"));
+        let menu = trays[0].menu.as_ref().unwrap();
+        assert_eq!(menu.len(), 4); // Locked, Copy Password, Separator, Quit
+        assert_eq!(menu[1].title, "Copy Password");
+
+        // StandardMenuItem::Quit triggers MockPlatform::quit_app().
+        assert!(!harness.quit_requested());
+        assert!(harness.trigger_tray_menu_item(0, &["Quit"]));
+        assert!(harness.quit_requested());
+
+        // Hiding tray suppresses events while keeping it mounted.
+        visible_slot.borrow().as_ref().unwrap().update(false);
+        harness.tick();
+        assert!(!harness.tray_icons()[0].visible);
+        assert!(!harness.trigger_tray_event(0, TrayEvent::Click));
+
+        // Reactive dock visibility update.
+        dock_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(DockVisibility::Never);
+        harness.tick();
+        assert_eq!(
+            harness.tray_icons()[0].dock_visibility,
+            DockVisibility::Never
+        );
+
+        // Unmounting via Show disposes the tray cleanly.
+        show_tray_slot.borrow().as_ref().unwrap().update(false);
+        harness.tick();
+        assert!(harness.tray_icons().is_empty());
     }
 }

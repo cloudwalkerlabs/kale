@@ -31,6 +31,7 @@ mod surface;
 mod tab_view;
 pub mod text_input;
 pub mod toggle;
+mod tray;
 pub mod window;
 
 pub(crate) static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<Widget>>> =

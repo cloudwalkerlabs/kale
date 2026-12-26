@@ -304,7 +304,7 @@ impl Component for Window {
                     {
                         return glib::Propagation::Stop;
                     }
-                    if app_for_close.windows().len() <= 1 {
+                    if app_for_close.windows().len() <= 1 && !super::tray::has_keep_alive() {
                         crate::gtk::stop_app();
                     }
                     glib::Propagation::Proceed

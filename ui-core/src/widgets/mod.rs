@@ -58,6 +58,7 @@ mod shortcut;
 mod slider;
 pub(crate) mod stack;
 pub(crate) mod surface;
+mod system_tray;
 mod tab_view;
 pub mod taffy;
 mod taffy_modifier;
@@ -106,7 +107,7 @@ pub use file_picker::{FilePickResult, FilePicker, FilePickerPlatform, PickedFile
 pub use flex::*;
 pub use focus::FocusHandle;
 pub use hosted_view::HostedView;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", feature = "gtk"))]
 pub(crate) use image::tint_svg_xml;
 pub use image::{ContentFit, Image, VectorAsset};
 pub use image_codec::ImageCodec;
@@ -194,6 +195,20 @@ pub(crate) use shortcut::{SHORTCUT_ACTIVE, scope_shortcuts_active};
 pub use slider::Slider;
 pub use stack::*;
 pub use surface::SurfaceStyle;
+pub use system_tray::{
+    DockVisibility, SystemTray, SystemTrayPlatform, TrayEvent, TrayIcon, TrayScrollOrientation,
+};
+#[cfg(any(
+    test,
+    feature = "appkit",
+    feature = "gtk",
+    feature = "winui",
+    feature = "test-utils"
+))]
+#[allow(unused_imports)]
+pub(crate) use system_tray::{
+    SystemTraySpec, TrayEventHandlers, is_supported_tray_standard_item, normalize_tray_entries,
+};
 pub use text_editor::*;
 pub use text_input::*;
 pub use theme::{

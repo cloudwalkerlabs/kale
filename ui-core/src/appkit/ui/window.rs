@@ -65,7 +65,8 @@ define_class!(
                     count.set(next);
                     next
                 });
-                if remaining == 0 {
+                super::tray::on_window_count_changed(remaining);
+                if remaining == 0 && !super::tray::has_keep_alive() {
                     crate::appkit::stop_app();
                 }
             }
@@ -673,7 +674,12 @@ impl Component for Window {
         if window.ivars().on_input.borrow().is_some() {
             window.setAcceptsMouseMovedEvents(true);
         }
-        OPEN_WINDOWS.with(|count| count.set(count.get() + 1));
+        let open_count = OPEN_WINDOWS.with(|count| {
+            let next = count.get() + 1;
+            count.set(next);
+            next
+        });
+        super::tray::on_window_count_changed(open_count);
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.center();
         window.makeKeyAndOrderFront(None);
@@ -684,7 +690,12 @@ impl Component for Window {
                 window.ivars().on_input.take();
                 window.setDelegate(None);
                 if !delegate.ivars().closed.replace(true) {
-                    OPEN_WINDOWS.with(|count| count.set(count.get().saturating_sub(1)));
+                    let remaining = OPEN_WINDOWS.with(|count| {
+                        let next = count.get().saturating_sub(1);
+                        count.set(next);
+                        next
+                    });
+                    super::tray::on_window_count_changed(remaining);
                 }
                 window.orderOut(None);
                 drop(delegate);

@@ -139,11 +139,18 @@ pub mod desktop {
     use crate::DefaultPlatform;
 
     pub type MenuBar = kale_ui_core::widgets::MenuBar<DefaultPlatform>;
+    pub type SystemTray = kale_ui_core::widgets::SystemTray<DefaultPlatform>;
 
     pub use kale_ui_core::widgets::{
-        DesktopPlatform, Menu, MenuActionItem, MenuActionRole, MenuBarBuilder, MenuBarPlatform,
-        MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry, MenuToggleItem, StandardMenuItem,
+        DesktopPlatform, DockVisibility, Menu, MenuActionItem, MenuActionRole, MenuBarBuilder,
+        MenuBarPlatform, MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry, MenuToggleItem,
+        StandardMenuItem, SystemTrayPlatform, TrayEvent, TrayIcon, TrayScrollOrientation,
     };
+
+    /// Cleanly terminates the desktop application event loop.
+    pub fn quit() {
+        <DefaultPlatform as SystemTrayPlatform>::quit_app();
+    }
 }
 
 /// Compiles the enclosed items or statements only on desktop targets (`macos`,

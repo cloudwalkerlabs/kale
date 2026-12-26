@@ -1,0 +1,25 @@
+[package]
+name = "tray-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+gtk = ["kale/gtk"]
+
+[dependencies]
+kale = { path = "../../kale" }
+kale-resources = { path = "../../resources", features = ["reactive"] }
+
+[build-dependencies]
+kale-resources-build = { path = "../../resources-build" }
+
+[package.metadata.kale]
+name = "Tray Demo"
+identifier = "io.cloudwalkerlabs.kale.traydemo"
+
+[package.metadata.kale.android]
+min_sdk = 26

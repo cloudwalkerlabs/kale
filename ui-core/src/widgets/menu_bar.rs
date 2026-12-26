@@ -370,6 +370,18 @@ impl MenuDynamicSection {
         }
         normalize_entries(entries, strip_macos_only)
     }
+
+    #[cfg_attr(not(any(feature = "appkit", feature = "winui")), allow(dead_code))]
+    pub(crate) fn build_flat_tray(&self, is_macos: bool) -> Vec<MenuEntry> {
+        let mut entries = Vec::new();
+        for entry in (self.build)() {
+            match entry {
+                MenuEntry::Dynamic(nested) => entries.extend(nested.build_flat_tray(is_macos)),
+                other => entries.push(other),
+            }
+        }
+        super::normalize_tray_entries(entries, is_macos)
+    }
 }
 
 /// One node in a [`Menu`]'s entry list.
@@ -443,6 +455,10 @@ impl MenuBuilder {
         Self {
             entries: Vec::new(),
         }
+    }
+
+    pub(crate) fn into_entries(self) -> Vec<MenuEntry> {
+        self.entries
     }
 
     /// Adds a clickable action item. Chain `.shortcut(...)`, `.enabled(...)`,
@@ -685,8 +701,8 @@ pub trait MenuBarPlatform: Platform {
 }
 
 /// Marker supertrait for desktop platforms that support desktop-only APIs such
-/// as [`MenuBar`].
-pub trait DesktopPlatform: Platform + MenuBarPlatform {}
+/// as [`MenuBar`] and [`SystemTray`](super::SystemTray).
+pub trait DesktopPlatform: Platform + MenuBarPlatform + super::SystemTrayPlatform {}
 
 impl<P: MenuBarPlatform> Component for MenuBar<P> {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
