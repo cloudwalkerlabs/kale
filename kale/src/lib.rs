@@ -169,6 +169,10 @@ macro_rules! cfg_desktop {
     ($($tt:tt)*) => {};
 }
 
+/// Returns the app-scoped local notification service installed by the native
+/// app runner.
+pub use kale_ui_core::notifications::use_notifications;
+
 /// Creates a native file picker scoped to the calling component.
 #[cfg(any(target_os = "android", all(target_os = "macos", not(feature = "gtk"))))]
 pub fn use_file_picker(ctx: &core::SetupContext) -> widgets::FilePicker {

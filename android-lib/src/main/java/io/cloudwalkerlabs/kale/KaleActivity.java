@@ -138,7 +138,10 @@ public class KaleActivity extends ComponentActivity {
         if (handle != 0) {
             nativeDestroy(handle);
         }
-        notifications = null;
+        if (notifications != null) {
+            notifications.destroy(isChangingConfigurations());
+            notifications = null;
+        }
         super.onDestroy();
     }
 

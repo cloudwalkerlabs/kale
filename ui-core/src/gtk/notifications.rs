@@ -14,7 +14,10 @@ pub(super) fn register(app: &gtk4::Application) -> OpenEvents {
                     && let Some(app) = weak.upgrade()
                 {
                     app.activate();
-                    if let Some(window) = app.active_window() {
+                    if let Some(window) = app
+                        .active_window()
+                        .or_else(|| app.windows().into_iter().next())
+                    {
                         window.present();
                     }
                 }

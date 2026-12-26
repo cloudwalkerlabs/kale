@@ -4,7 +4,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use kale_core::{ContextKey, SetupContext, Signal};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -233,9 +233,14 @@ impl Notifications {
         if !self.0.bindings.borrow_mut().insert(id) {
             return Err(NotificationError::AlreadyBound);
         }
+        let active = Rc::new(Cell::new(true));
         let state = self.0.clone();
-        ctx.on_cleanup(move || {
-            state.bindings.borrow_mut().remove(&id);
+        ctx.on_cleanup({
+            let active = active.clone();
+            move || {
+                active.set(false);
+                state.bindings.borrow_mut().remove(&id);
+            }
         });
 
         // The effect only queues changes. Restarting a resource on every read
@@ -254,9 +259,16 @@ impl Notifications {
         ctx.create_resource((), move |()| {
             let (mut receiver, mut on_result) = worker.take().unwrap();
             let state = state.clone();
+            let active = active.clone();
             async move {
                 let mut submitted = last_submitted;
-                while let Some(mut next) = receiver.next().await {
+                while active.get() {
+                    let Some(mut next) = receiver.next().await else {
+                        break;
+                    };
+                    if !active.get() {
+                        break;
+                    }
                     while let Ok(latest) = receiver.try_recv() {
                         next = latest;
                     }
@@ -273,6 +285,9 @@ impl Notifications {
                         }
                         None => state.backend.withdraw(id).await.map(|()| None),
                     };
+                    if !active.get() {
+                        break;
+                    }
                     on_result(result);
                 }
             }

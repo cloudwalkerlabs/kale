@@ -168,3 +168,32 @@ fn taps_wait_for_a_handler_and_survive_cleanup_during_dispatch() {
     tick(&ctx);
     assert_eq!(*taps.borrow(), [1, 2, 2]);
 }
+
+#[test]
+fn disposing_a_binding_inside_on_result_stops_buffered_operations() {
+    let ctx = SetupContext::new_root(&ReactiveScope::default());
+    let fake = Fake::default();
+    let (done, pending) = oneshot::channel();
+    fake.pending.replace(Some(pending));
+    Notifications::install(&ctx, fake.clone(), OpenEvents::new());
+    let child = ctx.new_child();
+    let child_id = child.component_id();
+    let scope = ctx.scope();
+    let desired = ctx.create_signal(content(1));
+    let id = NotificationId::new(1);
+    let service = use_notifications(&ctx).unwrap();
+    service
+        .bind(&child, id, desired.clone(), None, move |_| {
+            scope.dispose_component(child_id);
+        })
+        .unwrap();
+    tick(&ctx);
+    desired.update(None);
+    tick(&ctx);
+    assert_eq!(*fake.operations.borrow(), [Some(1)]);
+    done.send(()).unwrap();
+    tick(&ctx);
+    assert_eq!(*fake.operations.borrow(), [Some(1)]);
+    // The disposed binding also released its ID for reuse.
+    assert!(service.bind(&ctx, id, desired, None, |_| {}).is_ok());
+}

@@ -242,6 +242,8 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
 
     Application::Start(&callback).expect("failed to start WinUI application");
 
+    notifications::shutdown();
+
     APP_INSTANCE.with(|slot| {
         slot.borrow_mut().take();
     });

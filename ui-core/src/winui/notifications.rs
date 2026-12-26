@@ -1,22 +1,31 @@
 use super::notifications_bindings::*;
 use crate::notifications::*;
 use kale_core::SetupContext;
-use std::cell::OnceCell;
+use std::cell::RefCell;
 use windows::Foundation::TypedEventHandler;
 use windows_core::{HSTRING, Interface};
+
+thread_local! {
+    static REGISTRATION: RefCell<Option<Result<Registration, NotificationError>>> =
+        const { RefCell::new(None) };
+}
 
 pub(super) fn install(ctx: &SetupContext) {
     let events = OpenEvents::new();
     let backend = Windows {
         sender: events.sender.clone(),
-        registration: OnceCell::new(),
     };
     Notifications::install(ctx, backend, events);
 }
 
+pub(super) fn shutdown() {
+    REGISTRATION.with(|slot| {
+        slot.borrow_mut().take();
+    });
+}
+
 struct Windows {
     sender: OpenSender,
-    registration: OnceCell<Result<Registration, NotificationError>>,
 }
 
 struct Registration {
@@ -62,21 +71,32 @@ impl Drop for Registration {
 
 impl Windows {
     fn manager(&self) -> Result<AppNotificationManager, NotificationError> {
-        self.registration
-            .get_or_init(|| {
-                Registration::register(self.sender.clone()).map_err(|error| {
-                    if error.code() == windows::Win32::Foundation::REGDB_E_CLASSNOTREG {
-                        return NotificationError::Native(
-                            "Windows App Runtime Singleton package required for notifications"
-                                .into(),
-                        );
-                    }
-                    native(error)
-                })
+        if let Some(existing) = REGISTRATION.with(|slot| {
+            slot.borrow().as_ref().map(|entry| {
+                entry
+                    .as_ref()
+                    .map(|registration| registration.manager.clone())
+                    .map_err(Clone::clone)
             })
+        }) {
+            return existing;
+        }
+        let created = Registration::register(self.sender.clone()).map_err(|error| {
+            if error.code() == windows::Win32::Foundation::REGDB_E_CLASSNOTREG {
+                return NotificationError::Native(
+                    "Windows App Runtime Singleton package required for notifications".into(),
+                );
+            }
+            native(error)
+        });
+        let result = created
             .as_ref()
             .map(|registration| registration.manager.clone())
-            .map_err(Clone::clone)
+            .map_err(Clone::clone);
+        REGISTRATION.with(|slot| {
+            *slot.borrow_mut() = Some(created);
+        });
+        result
     }
 }
 
@@ -85,9 +105,20 @@ fn native(error: windows_core::Error) -> NotificationError {
 }
 
 fn xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            '\t' | '\n' | '\r' => escaped.push(ch),
+            ch if matches!(ch as u32, 0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F) => {}
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 impl Backend for Windows {

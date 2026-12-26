@@ -30,12 +30,23 @@ final class KaleNotifications {
                 granted -> nativePermissionResult());
     }
 
+    void destroy(boolean changingConfigurations) {
+        if (host.get() == this) {
+            host.clear();
+            if (!changingConfigurations) {
+                nativePermissionResult();
+            }
+        }
+    }
+
     static void consume(Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction())) return;
+        boolean fromHistory = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         Uri data = intent.getData();
         // Consume once, including when Android recreates the activity.
         intent.setAction(null);
         intent.setData(null);
+        if (fromHistory) return;
         if (data != null && "kale".equals(data.getScheme()) && "notification".equals(data.getHost())) {
             String id = data.getLastPathSegment();
             if (id != null) nativeOpen(id);
@@ -49,12 +60,14 @@ final class KaleNotifications {
     // Keep in sync with the Rust adapter. No channel is created just to query settings.
     static int permission() {
         if (context == null) return -1;
+        NotificationManager manager = manager();
+        if (manager == null) return -1;
         if (Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("asked", false) ? 2 : 0;
         }
-        NotificationChannel channel = manager().getNotificationChannel(CHANNEL);
-        return manager().areNotificationsEnabled() &&
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        return manager.areNotificationsEnabled() &&
                 (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE) ? 1 : 2;
     }
 

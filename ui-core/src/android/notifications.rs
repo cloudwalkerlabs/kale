@@ -97,8 +97,15 @@ impl Backend for Android {
                     "A permission request is already pending".into(),
                 ));
             }
+            struct PromptGuard;
+            impl Drop for PromptGuard {
+                fn drop(&mut self) {
+                    PROMPT.with(|slot| slot.take());
+                }
+            }
             let (sender, receiver) = oneshot::channel();
             PROMPT.with(|slot| slot.replace(Some(sender)));
+            let _guard = PromptGuard;
             let launched = java::with_env(|env| {
                 let result = java::static_method(env, CLASS, "request", "()Z", &[]);
                 java::clear_exception(env, result)
@@ -106,7 +113,6 @@ impl Backend for Android {
                     .map_err(native)
             });
             if !matches!(launched, Ok(true)) {
-                PROMPT.with(|slot| slot.take());
                 return launched.map(|_| current);
             }
             receiver.await.map_err(|_| NotificationError::Unavailable)?;

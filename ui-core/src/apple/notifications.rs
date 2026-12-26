@@ -110,25 +110,34 @@ fn start() -> (Apple, OpenEvents) {
 #[cfg(target_os = "ios")]
 thread_local! {
     static STARTUP: RefCell<Option<(Apple, OpenEvents)>> = const { RefCell::new(None) };
+    // Retained separately so scene_response keeps working after install() takes
+    // STARTUP (for example when iOS disconnects and later reconnects a scene).
+    static DELEGATE: RefCell<Option<Retained<Delegate>>> = const { RefCell::new(None) };
 }
 
 #[cfg(target_os = "ios")]
 pub fn prepare() {
-    STARTUP.with(|slot| slot.replace(Some(start())));
+    let (apple, events) = start();
+    DELEGATE.with(|slot| slot.replace(Some(apple._delegate.clone())));
+    STARTUP.with(|slot| slot.replace(Some((apple, events))));
 }
 
 #[cfg(target_os = "ios")]
 pub fn scene_response(response: &UNNotificationResponse) {
-    STARTUP.with(|slot| {
-        if let Some((apple, _)) = &*slot.borrow() {
-            apple._delegate.ivars().receive(response, true);
+    DELEGATE.with(|slot| {
+        if let Some(delegate) = &*slot.borrow() {
+            delegate.ivars().receive(response, true);
         }
     });
 }
 
 pub fn install(ctx: &SetupContext) {
     #[cfg(target_os = "ios")]
-    let (apple, events) = STARTUP.with(|slot| slot.take().unwrap());
+    let (apple, events) = STARTUP.with(|slot| slot.take()).unwrap_or_else(|| {
+        let (apple, events) = start();
+        DELEGATE.with(|slot| slot.replace(Some(apple._delegate.clone())));
+        (apple, events)
+    });
     #[cfg(target_os = "macos")]
     let (apple, events) = start();
     Notifications::install(ctx, apple, events);
