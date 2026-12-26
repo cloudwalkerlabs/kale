@@ -446,7 +446,7 @@ fn main_content(ctx: &mut SetupContext, state: TrayDemoState) {
             })
         })
         .with_child(move |_| {
-            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            #[cfg(target_os = "macos")]
             {
                 let dock_sig = state.dock_visibility.clone();
                 let s_dock = state.clone();
@@ -477,8 +477,9 @@ fn main_content(ctx: &mut SetupContext, state: TrayDemoState) {
                     })
                 })
             }
-            #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+            #[cfg(not(target_os = "macos"))]
             {
+                let _ = state;
                 Label::new("")
             }
         }),

@@ -107,7 +107,7 @@ pub use file_picker::{FilePickResult, FilePicker, FilePickerPlatform, PickedFile
 pub use flex::*;
 pub use focus::FocusHandle;
 pub use hosted_view::HostedView;
-#[cfg(any(target_os = "windows", feature = "gtk"))]
+#[cfg(any(feature = "winui", feature = "gtk"))]
 pub(crate) use image::tint_svg_xml;
 pub use image::{ContentFit, Image, VectorAsset};
 pub use image_codec::ImageCodec;

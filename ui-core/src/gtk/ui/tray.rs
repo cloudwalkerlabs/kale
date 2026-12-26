@@ -39,6 +39,7 @@ const SNI_INTROSPECTION_XML: &str = r#"
     <property name="Status" type="s" access="read"/>
     <property name="WindowId" type="u" access="read"/>
     <property name="IconName" type="s" access="read"/>
+    <property name="IconThemePath" type="s" access="read"/>
     <property name="IconPixmap" type="a(iiay)" access="read"/>
     <property name="OverlayIconName" type="s" access="read"/>
     <property name="OverlayIconPixmap" type="a(iiay)" access="read"/>
@@ -900,7 +901,21 @@ struct SniState {
     visible: Cell<bool>,
     item_is_menu: bool,
     menu_path: String,
+    icon_theme_dir: Option<std::path::PathBuf>,
+    icon_name: RefCell<String>,
     pixmaps: RefCell<Vec<ArgbPixmap>>,
+}
+
+/// Writes a freedesktop `-symbolic.svg` file into `dir` so panels like XFCE,
+/// GNOME AppIndicator, KDE Plasma, and Waybar can recolor template tray icons
+/// to match the exact panel foreground (even on custom dark panels under a
+/// light window theme).
+fn write_symbolic_svg(dir: &std::path::Path, icon_name: &str, raw_svg: &[u8]) -> Option<String> {
+    let symbolic_name = format!("{icon_name}-symbolic");
+    let svg = tint_svg_xml(raw_svg, "#bebebe");
+    let path = dir.join(format!("{symbolic_name}.svg"));
+    std::fs::write(&path, svg).ok()?;
+    Some(symbolic_name)
 }
 
 fn register_with_watcher(conn: &gio::DBusConnection, service_or_path: &str) {
@@ -980,6 +995,14 @@ impl SystemTrayPlatform for super::platform::Gtk {
             .unwrap_or_else(|| format!("kale-tray-{tray_id}"));
         let item_id = spec.id.clone().unwrap_or_else(|| app_id.clone());
 
+        let icon_theme_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("kale-tray-{}-{tray_id}", std::process::id()));
+        let icon_theme_dir = std::fs::create_dir_all(&icon_theme_dir)
+            .ok()
+            .map(|()| icon_theme_dir);
+
         let sni_state = Rc::new(SniState {
             id: item_id.clone(),
             title: RefCell::new(item_id),
@@ -988,6 +1011,8 @@ impl SystemTrayPlatform for super::platform::Gtk {
             visible: Cell::new(true),
             item_is_menu: opens_menu_on_left_click,
             menu_path: menu_path.clone(),
+            icon_theme_dir,
+            icon_name: RefCell::new(String::new()),
             pixmaps: RefCell::new(Vec::new()),
         });
 
@@ -1126,19 +1151,34 @@ impl SystemTrayPlatform for super::platform::Gtk {
             }
         }
 
-        // Reactive icon -> IconPixmap + NewIcon signal.
+        // Reactive icon -> symbolic IconName (for template icons) + IconPixmap + NewIcon signal.
         {
             let st = sni_state.clone();
             let icon_sig = spec.icon.clone();
             let color_scheme = ctx.use_context(&COLOR_SCHEME);
             let conn_sig = conn.clone();
             let path_sig = sni_path.clone();
+            let icon_rev = Cell::new(0u64);
             ctx.create_effect(move |_, prev: Option<bool>| {
                 let icon = icon_sig.read();
                 let scheme = color_scheme
                     .as_ref()
                     .map(Signal::read)
                     .unwrap_or(ColorScheme::Light);
+                let sym_name = match &icon {
+                    TrayIcon::Template(asset) => st.icon_theme_dir.as_deref().and_then(|dir| {
+                        let raw = match scheme {
+                            ColorScheme::Dark => asset.dark_bytes.or(asset.light_bytes),
+                            ColorScheme::Light => asset.light_bytes,
+                        }?;
+                        let rev = icon_rev.get().wrapping_add(1);
+                        icon_rev.set(rev);
+                        let base = format!("kale-{}-{rev}", asset.name.replace('_', "-"));
+                        write_symbolic_svg(dir, &base, raw)
+                    }),
+                    _ => None,
+                };
+                *st.icon_name.borrow_mut() = sym_name.unwrap_or_default();
                 *st.pixmaps.borrow_mut() = pixmaps_for_tray_icon(&icon, scheme);
                 if prev.is_some() {
                     let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewIcon", None);
@@ -1256,7 +1296,13 @@ impl SystemTrayPlatform for super::platform::Gtk {
                 })
                 .to_variant(),
                 "WindowId" => 0u32.to_variant(),
-                "IconName" => "".to_variant(),
+                "IconName" => st_for_props.icon_name.borrow().to_variant(),
+                "IconThemePath" => st_for_props
+                    .icon_theme_dir
+                    .as_deref()
+                    .and_then(|p| p.to_str())
+                    .unwrap_or("")
+                    .to_variant(),
                 "IconPixmap" => pixmaps_to_variant(&st_for_props.pixmaps.borrow()),
                 "OverlayIconName" | "AttentionIconName" | "AttentionMovieName" => "".to_variant(),
                 "OverlayIconPixmap" | "AttentionIconPixmap" => pixmaps_to_variant(&[]),
@@ -1319,6 +1365,7 @@ impl SystemTrayPlatform for super::platform::Gtk {
             |_, _| {},
         );
 
+        let icon_dir_for_cleanup = sni_state.icon_theme_dir.clone();
         ctx.on_cleanup(move || {
             gio::bus_unwatch_name(watcher_id);
             if let Some(owner) = owner_id {
@@ -1329,6 +1376,9 @@ impl SystemTrayPlatform for super::platform::Gtk {
             }
             if let Some(reg) = menu_reg_id {
                 let _ = conn.unregister_object(reg);
+            }
+            if let Some(dir) = icon_dir_for_cleanup {
+                let _ = std::fs::remove_dir_all(dir);
             }
             if use_primary_path {
                 PRIMARY_PATH_IN_USE.with(|used| used.set(false));

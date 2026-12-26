@@ -34,7 +34,7 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_KEYSELECT, NIN_SELECT, NIS_HIDDEN, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NIM_SETVERSION, NIN_SELECT, NIS_HIDDEN, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
     SHCreateMemStream, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -51,6 +51,7 @@ use windows_core::{Interface, PCSTR, PCWSTR};
 use windows_numerics::Matrix3x2;
 
 const WM_TRAY_CALLBACK: u32 = WM_APP + 0x54;
+const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 const TRAY_WINDOW_CLASS: &str = "KaleSystemTrayWindowClass";
 
 static NEXT_TRAY_UID: AtomicU32 = AtomicU32::new(1);
