@@ -17,7 +17,33 @@ pub struct Metadata {
     /// Square PNG, relative to the crate directory.
     pub icon: Option<PathBuf>,
     pub android: AndroidMetadata,
+    pub apple: AppleMetadata,
     pub ios: IosMetadata,
+}
+
+/// Purpose strings shared by generated macOS and iOS apps.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppleMetadata {
+    pub camera_usage_description: Option<String>,
+    pub microphone_usage_description: Option<String>,
+}
+
+impl AppleMetadata {
+    pub fn usage_descriptions(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            (
+                "NSCameraUsageDescription",
+                self.camera_usage_description.as_deref(),
+            ),
+            (
+                "NSMicrophoneUsageDescription",
+                self.microphone_usage_description.as_deref(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.filter(|s| !s.trim().is_empty()).map(|s| (key, s)))
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]

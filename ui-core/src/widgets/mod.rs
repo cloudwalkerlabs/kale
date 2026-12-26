@@ -40,6 +40,7 @@ mod modifier;
 mod native;
 mod nav_stack;
 mod navigation_stack;
+pub(crate) mod permission;
 mod picker;
 mod platform;
 pub(crate) mod pressable;
@@ -167,6 +168,10 @@ pub use navigation_stack::{
 };
 #[cfg(any(feature = "appkit", feature = "android", feature = "winui"))]
 pub(crate) use navigation_stack::{NavBarLayoutInput, layout_nav_bar};
+pub use permission::{
+    Permission, PermissionError, PermissionHandle, PermissionPlatform, PermissionResult,
+    PermissionStatus,
+};
 pub use picker::Picker;
 pub use platform::{APP_LIFECYCLE, AppLifecycle, Platform};
 #[cfg(any(feature = "android", feature = "uikit"))]

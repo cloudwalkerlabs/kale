@@ -83,6 +83,11 @@ version_code = 1                    # default: derived from the crate version
 permissions = ["android.permission.INTERNET"]
 abis = ["arm64-v8a", "x86_64"]      # release builds; debug runs build only the device's ABI
 
+[package.metadata.kale.apple]
+# For camera or microphone access on iOS and macOS, explain the app's use.
+# camera_usage_description = "Take a photo for your profile."
+# microphone_usage_description = "Record a voice note."
+
 [package.metadata.kale.ios]
 deployment_target = "16.0"
 development_team = "ABCDE12345"     # needed for device builds
