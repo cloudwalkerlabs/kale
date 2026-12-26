@@ -383,6 +383,7 @@ fn build_entries_into_vec(
     app_name: &str,
     services_slot: &mut Option<Retained<NSMenu>>,
     handles: &mut RetainedHandles,
+    is_tray: bool,
 ) -> Vec<Retained<NSMenuItem>> {
     let mut out = Vec::new();
     for entry in entries {
@@ -515,8 +516,14 @@ fn build_entries_into_vec(
             }
             MenuEntry::Submenu(mut submenu) => {
                 submenu.enabled = combined_enabled(parent_enabled, submenu.enabled);
-                let (ns_submenu, sub_handles) =
-                    build_ns_menu(ctx, mtm, submenu.clone(), app_name, services_slot);
+                let (ns_submenu, sub_handles) = build_ns_menu_inner(
+                    ctx,
+                    mtm,
+                    submenu.clone(),
+                    app_name,
+                    services_slot,
+                    is_tray,
+                );
                 let item = unsafe {
                     NSMenuItem::initWithTitle_action_keyEquivalent(
                         mtm.alloc(),
@@ -629,6 +636,7 @@ fn build_ns_menu_inner(
                     app_name,
                     services_slot,
                     &mut h,
+                    is_tray,
                 )
             };
             slots.borrow_mut().push(MenuSlot::Static(items.len()));
@@ -682,6 +690,7 @@ fn build_ns_menu_inner(
                     &app_name_owned,
                     &mut dummy_services,
                     &mut h,
+                    is_tray,
                 )
             });
             *child_for_effect.borrow_mut() = Some(comp_id);

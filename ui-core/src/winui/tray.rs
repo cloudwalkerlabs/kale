@@ -64,6 +64,18 @@ thread_local! {
     static ACTIVE_TRAYS: RefCell<HashMap<isize, Rc<WinTrayInstance>>> = RefCell::new(HashMap::new());
 }
 
+fn tray_uid(id: Option<&str>) -> u32 {
+    let Some(id) = id else {
+        return NEXT_TRAY_UID.fetch_add(1, Ordering::Relaxed) & 0xffff;
+    };
+    // Use a fixed FNV-1a hash across launches. Version 4 callbacks carry
+    // only 16 bits of the ID, and each tray has its own HWND.
+    let hash = id.bytes().fold(0x811c9dc5u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x01000193)
+    });
+    (hash ^ (hash >> 16)) & 0xffff
+}
+
 fn wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -124,7 +136,7 @@ fn tray_icon_pixel_size() -> i32 {
 
 /// Creates a Win32 `HICON` from top-down 32bpp BGRA pixel data.
 fn hicon_from_bgra(width: i32, height: i32, bgra: &[u8]) -> Option<HICON> {
-    if width <= 0 || height <= 0 || bgra.len() != (width as usize) * (height as usize) * 4 {
+    if width <= 0 || height <= 0 || !TrayIcon::valid_rgba(width as u32, height as u32, bgra) {
         return None;
     }
     unsafe {
@@ -511,9 +523,13 @@ fn mount_win_menu_entries(
                     let slot = title.clone();
                     ctx.create_effect(move |_, _| *slot.borrow_mut() = title_sig.read());
                 }
+                let enabled = Rc::new(RefCell::new(true));
+                let slot = enabled.clone();
+                let parent = parent_enabled.clone();
+                ctx.create_effect(move |_, _| *slot.borrow_mut() = parent.read());
                 out.push(WinMenuNode::Action {
                     title,
-                    enabled: Rc::new(RefCell::new(true)),
+                    enabled,
                     shortcut: std_item.kind.default_shortcut(),
                     on_invoke: Rc::new(quit_winui_app),
                 });
@@ -1033,7 +1049,7 @@ impl SystemTrayPlatform for super::platform::WinUI {
             )))
         });
 
-        let uid = NEXT_TRAY_UID.fetch_add(1, Ordering::Relaxed);
+        let uid = tray_uid(spec.id.as_deref());
         let instance = Rc::new(WinTrayInstance {
             hwnd,
             uid,
@@ -1105,5 +1121,18 @@ impl SystemTrayPlatform for super::platform::WinUI {
 
     fn quit_app() {
         quit_winui_app();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_tray_ids_are_stable_across_mounts() {
+        let first = tray_uid(Some("sync"));
+        assert_ne!(first, tray_uid(Some("status")));
+        assert!(first <= u16::MAX as u32);
+        assert_eq!(first, tray_uid(Some("sync")));
     }
 }

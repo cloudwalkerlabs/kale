@@ -232,6 +232,9 @@ fn pixmaps_for_tray_icon(icon: &TrayIcon, scheme: ColorScheme) -> Vec<ArgbPixmap
             height,
             pixels,
         } => {
+            if !TrayIcon::valid_rgba(*width, *height, pixels) {
+                return Vec::new();
+            }
             let mut argb = Vec::with_capacity(pixels.len());
             for px in pixels.chunks_exact(4) {
                 argb.push(px[3]); // A
@@ -561,9 +564,10 @@ impl DbusMenuState {
     }
 
     fn invoke_item(&self, target_id: i32) {
+        let node = Self::find_node(&self.root_children.borrow(), target_id);
         if let Some(DbusMenuNode::Item {
             enabled, on_invoke, ..
-        }) = Self::find_node(&self.root_children.borrow(), target_id)
+        }) = node
             && *enabled.borrow()
         {
             on_invoke();
@@ -846,6 +850,20 @@ fn mount_dbus_menu_entries(
                     });
                 }
                 let enabled = Rc::new(RefCell::new(true));
+                let enabled_slot = enabled.clone();
+                let parent = parent_enabled.clone();
+                let st = state.clone();
+                ctx.create_effect(move |_, prev: Option<bool>| {
+                    let next = parent.read();
+                    *enabled_slot.borrow_mut() = next;
+                    if prev.is_some() {
+                        st.emit_item_props_updated(
+                            id,
+                            HashMap::from([("enabled".into(), next.to_variant())]),
+                        );
+                    }
+                    true
+                });
                 let shortcut = std_item.kind.default_shortcut().and_then(dbusmenu_shortcut);
                 out.push(DbusMenuNode::Item {
                     id,
@@ -895,7 +913,6 @@ fn mount_dbus_menu_entries(
 
 struct SniState {
     id: String,
-    title: RefCell<String>,
     tooltip: RefCell<String>,
     label: RefCell<String>,
     visible: Cell<bool>,
@@ -906,6 +923,48 @@ struct SniState {
     pixmaps: RefCell<Vec<ArgbPixmap>>,
 }
 
+impl SniState {
+    fn new(
+        id: String,
+        item_is_menu: bool,
+        menu_path: String,
+        icon_theme_dir: Option<std::path::PathBuf>,
+    ) -> Self {
+        Self {
+            id,
+            tooltip: RefCell::new(String::new()),
+            label: RefCell::new(String::new()),
+            visible: Cell::new(true),
+            item_is_menu,
+            menu_path,
+            icon_theme_dir,
+            icon_name: RefCell::new(String::new()),
+            pixmaps: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn title(&self) -> glib::Variant {
+        let tooltip = self.tooltip.borrow();
+        if !tooltip.is_empty() {
+            return tooltip.to_variant();
+        }
+        let label = self.label.borrow();
+        if !label.is_empty() {
+            return label.to_variant();
+        }
+        self.id.to_variant()
+    }
+
+    fn replace_icon_name(&self, name: String) {
+        let previous = self.icon_name.replace(name);
+        if !previous.is_empty()
+            && let Some(dir) = &self.icon_theme_dir
+        {
+            let _ = std::fs::remove_file(dir.join(format!("{previous}.svg")));
+        }
+    }
+}
+
 /// Writes a freedesktop `-symbolic.svg` file into `dir` so panels like XFCE,
 /// GNOME AppIndicator, KDE Plasma, and Waybar can recolor template tray icons
 /// to match the exact panel foreground (even on custom dark panels under a
@@ -914,7 +973,10 @@ fn write_symbolic_svg(dir: &std::path::Path, icon_name: &str, raw_svg: &[u8]) ->
     let symbolic_name = format!("{icon_name}-symbolic");
     let svg = tint_svg_xml(raw_svg, "#bebebe");
     let path = dir.join(format!("{symbolic_name}.svg"));
-    std::fs::write(&path, svg).ok()?;
+    if std::fs::write(&path, svg).is_err() {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
     Some(symbolic_name)
 }
 
@@ -943,25 +1005,10 @@ impl SystemTrayPlatform for super::platform::Gtk {
         let tray_id = NEXT_TRAY_ID.fetch_add(1, Ordering::Relaxed);
         let opens_menu_on_left_click = spec.opens_menu_on_left_click();
 
-        // Keep-alive hold on gtk4::Application.
-        let hold_guard = if spec.keep_alive {
-            KEEP_ALIVE_COUNT.with(|c| c.set(c.get() + 1));
-            gio::Application::default().map(|app| app.hold())
-        } else {
-            None
-        };
-
-        let keep_alive = spec.keep_alive;
         let conn = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
             Ok(conn) => conn,
             Err(err) => {
                 tracing::warn!("SystemTray: session D-Bus unavailable ({err})");
-                ctx.on_cleanup(move || {
-                    drop(hold_guard);
-                    if keep_alive {
-                        KEEP_ALIVE_COUNT.with(|c| c.set(c.get().saturating_sub(1)));
-                    }
-                });
                 return;
             }
         };
@@ -995,26 +1042,19 @@ impl SystemTrayPlatform for super::platform::Gtk {
             .unwrap_or_else(|| format!("kale-tray-{tray_id}"));
         let item_id = spec.id.clone().unwrap_or_else(|| app_id.clone());
 
-        let icon_theme_dir = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join(format!("kale-tray-{}-{tray_id}", std::process::id()));
-        let icon_theme_dir = std::fs::create_dir_all(&icon_theme_dir)
-            .ok()
-            .map(|()| icon_theme_dir);
+        let icon_theme_dir = glib::mkdtemp(
+            std::env::var_os("XDG_RUNTIME_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join("kale-tray-XXXXXX"),
+        );
 
-        let sni_state = Rc::new(SniState {
-            id: item_id.clone(),
-            title: RefCell::new(item_id),
-            tooltip: RefCell::new(String::new()),
-            label: RefCell::new(String::new()),
-            visible: Cell::new(true),
-            item_is_menu: opens_menu_on_left_click,
-            menu_path: menu_path.clone(),
+        let sni_state = Rc::new(SniState::new(
+            item_id,
+            opens_menu_on_left_click,
+            menu_path.clone(),
             icon_theme_dir,
-            icon_name: RefCell::new(String::new()),
-            pixmaps: RefCell::new(Vec::new()),
-        });
+        ));
 
         // Register optional com.canonical.dbusmenu object first so it is ready
         // before StatusNotifierWatcher introspects our StatusNotifierItem.
@@ -1173,12 +1213,12 @@ impl SystemTrayPlatform for super::platform::Gtk {
                         }?;
                         let rev = icon_rev.get().wrapping_add(1);
                         icon_rev.set(rev);
-                        let base = format!("kale-{}-{rev}", asset.name.replace('_', "-"));
+                        let base = format!("kale-{}-{rev}", asset.name.replace(['/', '_'], "-"));
                         write_symbolic_svg(dir, &base, raw)
                     }),
                     _ => None,
                 };
-                *st.icon_name.borrow_mut() = sym_name.unwrap_or_default();
+                st.replace_icon_name(sym_name.unwrap_or_default());
                 *st.pixmaps.borrow_mut() = pixmaps_for_tray_icon(&icon, scheme);
                 if prev.is_some() {
                     let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewIcon", None);
@@ -1195,9 +1235,6 @@ impl SystemTrayPlatform for super::platform::Gtk {
             ctx.create_effect(move |_, prev: Option<bool>| {
                 let text = title_sig.read();
                 *st.label.borrow_mut() = text.clone();
-                if st.tooltip.borrow().is_empty() && !text.is_empty() {
-                    *st.title.borrow_mut() = text.clone();
-                }
                 if prev.is_some() {
                     let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewTitle", None);
                     let _ = conn_sig.emit_signal(
@@ -1218,11 +1255,7 @@ impl SystemTrayPlatform for super::platform::Gtk {
             let conn_sig = conn.clone();
             let path_sig = sni_path.clone();
             ctx.create_effect(move |_, prev: Option<bool>| {
-                let tip = tooltip_sig.read();
-                *st.tooltip.borrow_mut() = tip.clone();
-                if !tip.is_empty() {
-                    *st.title.borrow_mut() = tip;
-                }
+                *st.tooltip.borrow_mut() = tooltip_sig.read();
                 if prev.is_some() {
                     let _ =
                         conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewToolTip", None);
@@ -1288,7 +1321,7 @@ impl SystemTrayPlatform for super::platform::Gtk {
             .property(move |_conn, _sender, _path, _iface, prop| match prop {
                 "Category" => "ApplicationStatus".to_variant(),
                 "Id" => st_for_props.id.to_variant(),
-                "Title" => st_for_props.title.borrow().to_variant(),
+                "Title" => st_for_props.title(),
                 "Status" => (if st_for_props.visible.get() {
                     "Active"
                 } else {
@@ -1331,6 +1364,14 @@ impl SystemTrayPlatform for super::platform::Gtk {
             })
             .build()
             .ok();
+
+        let keep_alive = spec.keep_alive && sni_reg_id.is_some();
+        let hold_guard = if keep_alive {
+            KEEP_ALIVE_COUNT.with(|c| c.set(c.get() + 1));
+            gio::Application::default().map(|app| app.hold())
+        } else {
+            None
+        };
 
         // Own well-known SNI bus name (for the primary tray item) and watch
         // StatusNotifierWatcher so we register immediately and re-register if
@@ -1392,5 +1433,40 @@ impl SystemTrayPlatform for super::platform::Gtk {
 
     fn quit_app() {
         crate::gtk::stop_app();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_tracks_current_tooltip_and_label() {
+        let state = SniState::new("app".into(), false, "/NO_DBUSMENU".into(), None);
+        state.tooltip.replace("Running".into());
+        state.label.replace("Ready".into());
+        assert_eq!(state.title().str(), Some("Running"));
+        state.tooltip.replace(String::new());
+        assert_eq!(state.title().str(), Some("Ready"));
+        state.label.replace(String::new());
+        assert_eq!(state.title().str(), Some("app"));
+    }
+
+    #[test]
+    fn replacing_symbolic_icons_removes_stale_files() {
+        let dir = glib::mkdtemp(std::env::temp_dir().join("kale-tray-XXXXXX")).unwrap();
+        let state = SniState::new(
+            "app".into(),
+            false,
+            "/NO_DBUSMENU".into(),
+            Some(dir.clone()),
+        );
+        for name in ["first", "second"] {
+            let icon = write_symbolic_svg(&dir, name, b"<svg/>").unwrap();
+            state.replace_icon_name(icon);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        state.replace_icon_name(String::new());
+        std::fs::remove_dir(dir).unwrap();
     }
 }

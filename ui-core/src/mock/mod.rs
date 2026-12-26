@@ -417,6 +417,7 @@ enum LiveMockMenuItem {
         kind: StandardMenuItem,
         title: Rc<RefCell<String>>,
         shortcut: Option<KeyShortcut>,
+        tray_quit: bool,
     },
     Dynamic(Rc<RefCell<Vec<LiveMockMenuItem>>>),
 }
@@ -530,6 +531,7 @@ fn snapshot_mock_items(items: &[LiveMockMenuItem]) -> Vec<MockMenuEntrySnapshot>
                 kind,
                 title,
                 shortcut,
+                ..
             } => out.push(MockMenuEntrySnapshot {
                 title: title.borrow().clone(),
                 enabled: *kind != StandardMenuItem::Preferences,
@@ -630,13 +632,24 @@ fn find_mock_item_invoker(items: &[LiveMockMenuItem], path: &[&str]) -> Option<R
                     return Some(on_invoke.clone());
                 }
             }
+            LiveMockMenuItem::Standard {
+                title,
+                tray_quit: true,
+                ..
+            } if rest.is_empty() && title.borrow().as_str() == head => {
+                return Some(Rc::new(MockPlatform::quit_app));
+            }
             _ => {}
         }
     }
     None
 }
 
-fn mount_mock_entries(ctx: &SetupContext, entries: Vec<MenuEntry>) -> Vec<LiveMockMenuItem> {
+fn mount_mock_entries(
+    ctx: &SetupContext,
+    entries: Vec<MenuEntry>,
+    is_tray: bool,
+) -> Vec<LiveMockMenuItem> {
     let mut out = Vec::new();
     for entry in entries {
         match entry {
@@ -726,7 +739,9 @@ fn mount_mock_entries(ctx: &SetupContext, entries: Vec<MenuEntry>) -> Vec<LiveMo
                 }
             }
             MenuEntry::Submenu(submenu) => {
-                out.push(LiveMockMenuItem::Submenu(mount_mock_menu(ctx, submenu)));
+                out.push(LiveMockMenuItem::Submenu(mount_mock_menu(
+                    ctx, submenu, is_tray,
+                )));
             }
             MenuEntry::Separator => out.push(LiveMockMenuItem::Separator),
             MenuEntry::Standard(std_item) => {
@@ -741,6 +756,7 @@ fn mount_mock_entries(ctx: &SetupContext, entries: Vec<MenuEntry>) -> Vec<LiveMo
                     kind: std_item.kind,
                     title,
                     shortcut: std_item.kind.default_shortcut(),
+                    tray_quit: is_tray && std_item.kind == StandardMenuItem::Quit,
                 });
             }
             MenuEntry::Dynamic(section) => {
@@ -750,12 +766,18 @@ fn mount_mock_entries(ctx: &SetupContext, entries: Vec<MenuEntry>) -> Vec<LiveMo
                 let slot_for_effect = slot.clone();
                 let child_for_effect = child_scope.clone();
                 ctx.create_effect(move |scope, _| {
-                    let entries = normalize_entries((section.build)(), true);
+                    let entries = (section.build)();
+                    let entries = if is_tray {
+                        normalize_tray_entries(entries, false)
+                    } else {
+                        normalize_entries(entries, true)
+                    };
                     if let Some(prev) = child_for_effect.borrow_mut().take() {
                         scope.dispose_component(prev);
                     }
-                    let (id, mounted) = scope
-                        .setup_child(parent, |child_ctx| mount_mock_entries(child_ctx, entries));
+                    let (id, mounted) = scope.setup_child(parent, |child_ctx| {
+                        mount_mock_entries(child_ctx, entries, is_tray)
+                    });
                     *child_for_effect.borrow_mut() = Some(id);
                     *slot_for_effect.borrow_mut() = mounted;
                 });
@@ -772,7 +794,7 @@ fn mount_mock_entries(ctx: &SetupContext, entries: Vec<MenuEntry>) -> Vec<LiveMo
     out
 }
 
-fn mount_mock_menu(ctx: &SetupContext, menu: Menu) -> LiveMockMenu {
+fn mount_mock_menu(ctx: &SetupContext, menu: Menu, is_tray: bool) -> LiveMockMenu {
     let title = Rc::new(RefCell::new(String::new()));
     let enabled = Rc::new(RefCell::new(true));
     let title_slot = title.clone();
@@ -785,7 +807,7 @@ fn mount_mock_menu(ctx: &SetupContext, menu: Menu) -> LiveMockMenu {
     ctx.create_effect(move |_, _| {
         *enabled_slot.borrow_mut() = enabled_sig.read();
     });
-    let items = Rc::new(RefCell::new(mount_mock_entries(ctx, menu.entries)));
+    let items = Rc::new(RefCell::new(mount_mock_entries(ctx, menu.entries, is_tray)));
     LiveMockMenu {
         title,
         role: menu.role,
@@ -2405,7 +2427,7 @@ impl MenuBarPlatform for MockPlatform {
         let resolved = resolve_standard_menu_bar(&menu_bar.into_spec());
         let menus = resolved
             .into_iter()
-            .map(|menu| mount_mock_menu(ctx, menu))
+            .map(|menu| mount_mock_menu(ctx, menu, false))
             .collect();
         let id = NEXT_MOCK_MENU_BAR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         stack.borrow_mut().push((id, LiveMockMenuBar { menus }));
@@ -2464,7 +2486,7 @@ impl SystemTrayPlatform for MockPlatform {
 
         let menu_items = spec.menu_entries.map(|entries| {
             let normalized = normalize_tray_entries(entries, false);
-            Rc::new(RefCell::new(mount_mock_entries(ctx, normalized)))
+            Rc::new(RefCell::new(mount_mock_entries(ctx, normalized, true)))
         });
 
         let id = NEXT_MOCK_TRAY_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3057,32 +3079,20 @@ impl TestHarness {
         let Some(tray) = tray else {
             return false;
         };
+        if !*tray.visible.borrow() {
+            return false;
+        }
         let Some(items) = tray.menu_items.as_ref() else {
             return false;
         };
-        let invoker = find_mock_item_invoker(&items.borrow(), path);
-        if let Some(invoker) = invoker {
-            tray.handlers.dispatch(TrayEvent::MenuOpening);
-            invoker();
-            tray.handlers.dispatch(TrayEvent::MenuClosed);
-            self.tick();
-            return true;
-        }
-        // Check if path targets StandardMenuItem::Quit by title.
-        if path.len() == 1 {
-            let is_quit = snapshot_mock_items(&items.borrow()).into_iter().any(|e| {
-                matches!(e.kind, MockMenuEntryKind::Standard(StandardMenuItem::Quit))
-                    && e.title == path[0]
-            });
-            if is_quit {
-                tray.handlers.dispatch(TrayEvent::MenuOpening);
-                MockPlatform::quit_app();
-                tray.handlers.dispatch(TrayEvent::MenuClosed);
-                self.tick();
-                return true;
-            }
-        }
-        false
+        let Some(invoker) = find_mock_item_invoker(&items.borrow(), path) else {
+            return false;
+        };
+        tray.handlers.dispatch(TrayEvent::MenuOpening);
+        invoker();
+        tray.handlers.dispatch(TrayEvent::MenuClosed);
+        self.tick();
+        true
     }
 
     /// Returns whether `quit_app()` has been called since this harness was
@@ -5610,6 +5620,31 @@ mod tests {
     }
 
     #[test]
+    fn tray_dynamic_submenu_filters_window_items_and_invokes_quit() {
+        let harness = TestHarness::new(|ctx| {
+            ctx.child(
+                SystemTray::<MockPlatform>::new(TrayIcon::None).menu(|menu| {
+                    menu.submenu("More", |sub| {
+                        sub.when(true, |items| {
+                            items.standard(StandardMenuItem::Cut);
+                            items.separator();
+                            items.standard(StandardMenuItem::Quit).title("Exit");
+                        });
+                    });
+                }),
+            );
+        });
+        let trays = harness.tray_icons();
+        let MockMenuEntryKind::Submenu(items) = &trays[0].menu.as_ref().unwrap()[0].kind else {
+            panic!("expected submenu");
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Exit");
+        assert!(harness.trigger_tray_menu_item(0, &["More", "Exit"]));
+        assert!(harness.quit_requested());
+    }
+
+    #[test]
     fn system_tray_reactive_props_events_menu_and_disposal() {
         use crate::widgets::{
             DockVisibility, StandardMenuItem, SystemTray, TrayEvent, TrayIcon,
@@ -5779,6 +5814,7 @@ mod tests {
         harness.tick();
         assert!(!harness.tray_icons()[0].visible);
         assert!(!harness.trigger_tray_event(0, TrayEvent::Click));
+        assert!(!harness.trigger_tray_menu_item(0, &["Locked"]));
 
         // Reactive dock visibility update.
         dock_slot

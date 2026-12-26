@@ -200,7 +200,7 @@ impl KaleTrayButtonTarget {
 fn ns_image_from_rgba(width: u32, height: u32, pixels: &[u8]) -> Option<Retained<NSImage>> {
     let w = width as isize;
     let h = height as isize;
-    if w <= 0 || h <= 0 || pixels.len() != (width as usize) * (height as usize) * 4 {
+    if !TrayIcon::valid_rgba(width, height, pixels) {
         return None;
     }
     let rep = unsafe {
