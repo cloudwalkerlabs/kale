@@ -7,6 +7,7 @@ mod flex;
 mod image;
 mod label;
 mod list;
+mod menu_bar;
 mod navigation_stack;
 mod overlay;
 mod panel;
@@ -181,6 +182,8 @@ impl IApplicationOverrides_Impl for KaleApp_Impl {
             let mut ctx = SetupContext::new_root(&scope);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
             ctx.set_static_context(&window::LIFECYCLE, window::Lifecycle::new(lifecycle));
+            let app_menu_rev = ctx.create_signal(0u64);
+            ctx.set_static_context(&menu_bar::APP_MENU_REVISION, app_menu_rev);
             setup(&mut ctx);
             scheduler.schedule();
         }

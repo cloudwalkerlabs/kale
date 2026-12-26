@@ -10,7 +10,18 @@ pub enum Key {
     Escape,
     Enter,
     Backspace,
+    Delete,
     Tab,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// Function key (`1..=12`, e.g. `Key::F(11)` for F11).
+    F(u8),
 }
 
 impl Key {
@@ -116,7 +127,7 @@ impl KeyShortcut {
     /// text inputs; unmodified character or editing keys (such as `/`, `Enter`,
     /// `Backspace`, or `Tab`) yield to the focused text field.
     pub const fn allows_when_text_focused(&self) -> bool {
-        matches!(self.key, Key::Escape) || self.modifiers.primary || self.modifiers.alt
+        matches!(self.key, Key::Escape | Key::F(_)) || self.modifiers.primary || self.modifiers.alt
     }
 
     /// Returns `true` on backends that wire native key events into
@@ -149,7 +160,20 @@ impl KeyShortcut {
             Key::Escape => out.push_str("Esc"),
             Key::Enter => out.push_str(if apple { "↩" } else { "Enter" }),
             Key::Backspace => out.push_str(if apple { "⌫" } else { "Backspace" }),
+            Key::Delete => out.push_str(if apple { "⌦" } else { "Del" }),
             Key::Tab => out.push_str(if apple { "⇥" } else { "Tab" }),
+            Key::Up => out.push_str(if apple { "↑" } else { "Up" }),
+            Key::Down => out.push_str(if apple { "↓" } else { "Down" }),
+            Key::Left => out.push_str(if apple { "←" } else { "Left" }),
+            Key::Right => out.push_str(if apple { "→" } else { "Right" }),
+            Key::Home => out.push_str(if apple { "↖" } else { "Home" }),
+            Key::End => out.push_str(if apple { "↘" } else { "End" }),
+            Key::PageUp => out.push_str(if apple { "⇞" } else { "PgUp" }),
+            Key::PageDown => out.push_str(if apple { "⇟" } else { "PgDn" }),
+            Key::F(n) => {
+                use std::fmt::Write;
+                let _ = write!(out, "F{n}");
+            }
         }
         out
     }
@@ -158,6 +182,7 @@ impl KeyShortcut {
 struct ShortcutBinding {
     id: u64,
     shortcut: KeyShortcut,
+    fallback: bool,
     is_active: Option<Rc<dyn Fn() -> bool>>,
     handler: Rc<dyn Fn() -> bool>,
 }
@@ -190,6 +215,27 @@ impl ShortcutRegistry {
         self.register_scoped(shortcut, None, handler)
     }
 
+    /// Registers a lower-priority shortcut (such as a menu bar accelerator)
+    /// that only runs if no regular [`register_shortcut`] handler consumes the
+    /// key event.
+    #[cfg_attr(not(any(test, feature = "winui")), allow(dead_code))]
+    pub(crate) fn register_fallback(
+        &self,
+        shortcut: KeyShortcut,
+        handler: Rc<dyn Fn() -> bool>,
+    ) -> u64 {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        self.bindings.borrow_mut().push(ShortcutBinding {
+            id,
+            shortcut,
+            fallback: true,
+            is_active: None,
+            handler,
+        });
+        id
+    }
+
     pub(crate) fn register_scoped(
         &self,
         shortcut: KeyShortcut,
@@ -201,6 +247,7 @@ impl ShortcutRegistry {
         self.bindings.borrow_mut().push(ShortcutBinding {
             id,
             shortcut,
+            fallback: false,
             is_active,
             handler,
         });
@@ -213,22 +260,33 @@ impl ShortcutRegistry {
             .retain(|binding| binding.id != id);
     }
 
-    /// Dispatches `shortcut` to matching active handlers from newest to oldest.
-    /// Returns `true` if a handler consumed the key event.
+    /// Dispatches `shortcut` to matching active handlers from newest to oldest
+    /// (regular bindings before fallback menu accelerators). Returns `true` if
+    /// a handler consumed the key event.
     pub fn dispatch(&self, shortcut: KeyShortcut, text_input_focused: bool) -> bool {
-        let candidates: Vec<(Option<Rc<dyn Fn() -> bool>>, Rc<dyn Fn() -> bool>)> = self
-            .bindings
-            .borrow()
-            .iter()
-            .rev()
-            .filter(|binding| {
+        let (primary, fallback): (
+            Vec<(Option<Rc<dyn Fn() -> bool>>, Rc<dyn Fn() -> bool>)>,
+            Vec<(Option<Rc<dyn Fn() -> bool>>, Rc<dyn Fn() -> bool>)>,
+        ) = {
+            let bindings = self.bindings.borrow();
+            let matching = bindings.iter().rev().filter(|binding| {
                 binding.shortcut == shortcut
                     && (!text_input_focused || binding.shortcut.allows_when_text_focused())
-            })
-            .map(|binding| (binding.is_active.clone(), binding.handler.clone()))
-            .collect();
+            });
+            let mut primary = Vec::new();
+            let mut fallback = Vec::new();
+            for binding in matching {
+                let entry = (binding.is_active.clone(), binding.handler.clone());
+                if binding.fallback {
+                    fallback.push(entry);
+                } else {
+                    primary.push(entry);
+                }
+            }
+            (primary, fallback)
+        };
 
-        for (is_active, handler) in candidates {
+        for (is_active, handler) in primary.into_iter().chain(fallback) {
             if is_active.as_ref().is_some_and(|active| !active()) {
                 continue;
             }
@@ -374,5 +432,39 @@ mod tests {
         registry.unregister(id2);
         registry.unregister(id1);
         assert!(!registry.dispatch(KeyShortcut::plain(Key::Escape), false));
+    }
+
+    #[test]
+    fn regular_shortcuts_take_precedence_over_fallback_menu_shortcuts() {
+        let registry = ShortcutRegistry::new();
+        let hits = Rc::new(RefCell::new(Vec::new()));
+
+        let h_fb = hits.clone();
+        let fb_id = registry.register_fallback(
+            KeyShortcut::primary(Key::char('s')),
+            Rc::new(move || {
+                h_fb.borrow_mut().push("menu");
+                true
+            }),
+        );
+        let h_reg = hits.clone();
+        let reg_id = registry.register(
+            KeyShortcut::primary(Key::char('s')),
+            Rc::new(move || {
+                h_reg.borrow_mut().push("modal");
+                true
+            }),
+        );
+
+        assert!(registry.dispatch(KeyShortcut::primary(Key::char('s')), false));
+        assert_eq!(*hits.borrow(), vec!["modal"]);
+
+        hits.borrow_mut().clear();
+        registry.unregister(reg_id);
+        assert!(registry.dispatch(KeyShortcut::primary(Key::char('s')), false));
+        assert_eq!(*hits.borrow(), vec!["menu"]);
+
+        registry.unregister(fb_id);
+        assert!(!registry.dispatch(KeyShortcut::primary(Key::char('s')), false));
     }
 }

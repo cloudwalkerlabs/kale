@@ -7,18 +7,19 @@ use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
     Button, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, Canvas, CanvasSize, Color,
     ColorScheme, CommonFlex, CommonWindow, ContentBounds, ContentFit, ContextMenu,
-    ContextMenuPlatform, Divider, DividerOrientation, DrawCommand, DrawContext, DrawerPlatform,
-    Edit, FocusHandle, FontFamily, FontWeight, HostedView, Image, ImageCodec, KeyShortcut,
-    LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData, ListItems,
-    ListOrientation, ListRow, ListState, MenuItem, Modifier, NativeAccessibility, NativeDivider,
-    NativePressable, NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer,
-    NavigationPlatform, NavigationStack, Picker, Platform, Pressable, ProgressIndicator,
-    RecordingDrawContext, ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection,
-    ScrollView, SecureInput, Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack,
-    StackWithBounds, SurfaceStyle, TabPlatform, TabView, TextAlignment, TextEditor, TextInput,
-    ToastController, ToastHost, ToastPlatform, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets,
-    WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, provide_toast,
-    row_content, row_factory,
+    ContextMenuPlatform, DesktopPlatform, Divider, DividerOrientation, DrawCommand, DrawContext,
+    DrawerPlatform, Edit, FocusHandle, FontFamily, FontWeight, HostedView, Image, ImageCodec,
+    KeyShortcut, LAYOUT_DIRECTION, LOCALE, Label, LayoutDirection, List, ListComparator, ListData,
+    ListItems, ListOrientation, ListRow, ListState, Menu, MenuActionRole, MenuBar, MenuBarPlatform,
+    MenuEntry, MenuItem, MenuRole, Modifier, NativeAccessibility, NativeDivider, NativePressable,
+    NativeView, NativeViewRegistry, NavBarAction, NavigationDrawer, NavigationPlatform,
+    NavigationStack, Picker, Platform, Pressable, ProgressIndicator, RecordingDrawContext,
+    ReturnKey, RichLabel, RichText, SHORTCUT_REGISTRY, ScrollDirection, ScrollView, SecureInput,
+    Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack, StackWithBounds, StandardMenuItem,
+    SurfaceStyle, TabPlatform, TabView, TextAlignment, TextEditor, TextInput, ToastController,
+    ToastHost, ToastPlatform, Toggle, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
+    bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, normalize_entries, provide_toast,
+    resolve_standard_menu_bar, row_content, row_factory,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -113,6 +114,7 @@ pub struct MockNode {
     toast_action_label: Option<String>,
     toast_controller: Option<ToastController>,
     menu_items: Vec<MenuItem>,
+    menu_bar_stack: Option<MockMenuBarStack>,
     pub sheet_options: Option<crate::widgets::SheetOptions>,
     dismiss_sheet: Option<Rc<dyn Fn()>>,
     pub drawer_open: bool,
@@ -173,6 +175,7 @@ impl MockNode {
             toast_action_label: None,
             toast_controller: None,
             menu_items: Vec::new(),
+            menu_bar_stack: None,
             sheet_options: None,
             dismiss_sheet: None,
             drawer_open: false,
@@ -295,6 +298,424 @@ impl NativeAccessibility for MockView {
 static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<MockView>>> = ContextKey::new();
 static OVERLAY_ROOT_KEY: ContextKey<MockView> = ContextKey::new();
 static MOCK_BOUNDS_SIGNAL: ContextKey<StoredSignal<ContentBounds>> = ContextKey::new();
+static APP_MENU_BAR_STACK: ContextKey<MockMenuBarStack> = ContextKey::new();
+static WINDOW_MENU_BAR_STACK: ContextKey<MockMenuBarStack> = ContextKey::new();
+
+type MockMenuBarStack = Rc<RefCell<Vec<(u64, LiveMockMenuBar)>>>;
+
+static NEXT_MOCK_MENU_BAR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Kind and state of one entry in a [`MockMenuSnapshot`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MockMenuEntryKind {
+    Action { role: MenuActionRole },
+    Toggle { checked: bool },
+    Radio { group_id: u64, checked: bool },
+    Submenu(Vec<MockMenuEntrySnapshot>),
+    Separator,
+    Standard(StandardMenuItem),
+}
+
+/// Snapshot of one entry inside a [`MockMenuSnapshot`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MockMenuEntrySnapshot {
+    pub title: String,
+    pub enabled: bool,
+    pub shortcut: Option<KeyShortcut>,
+    pub kind: MockMenuEntryKind,
+}
+
+/// Snapshot of one top-level menu in a [`MenuBar`] mounted on [`MockPlatform`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MockMenuSnapshot {
+    pub title: String,
+    pub role: MenuRole,
+    pub enabled: bool,
+    pub entries: Vec<MockMenuEntrySnapshot>,
+}
+
+enum LiveMockMenuItem {
+    Action {
+        title: Rc<RefCell<String>>,
+        enabled: Rc<RefCell<bool>>,
+        shortcut: Option<KeyShortcut>,
+        role: MenuActionRole,
+        on_invoke: Rc<dyn Fn()>,
+    },
+    Toggle {
+        title: Rc<RefCell<String>>,
+        checked: Rc<RefCell<bool>>,
+        enabled: Rc<RefCell<bool>>,
+        shortcut: Option<KeyShortcut>,
+        on_invoke: Rc<dyn Fn()>,
+    },
+    Radio {
+        group_id: u64,
+        title: Rc<RefCell<String>>,
+        checked: Rc<RefCell<bool>>,
+        enabled: Rc<RefCell<bool>>,
+        on_invoke: Rc<dyn Fn()>,
+    },
+    Submenu(LiveMockMenu),
+    Separator,
+    Standard {
+        kind: StandardMenuItem,
+        title: Rc<RefCell<String>>,
+        shortcut: Option<KeyShortcut>,
+    },
+    Dynamic(Rc<RefCell<Vec<LiveMockMenuItem>>>),
+}
+
+#[derive(Clone)]
+struct LiveMockMenu {
+    title: Rc<RefCell<String>>,
+    role: MenuRole,
+    enabled: Rc<RefCell<bool>>,
+    items: Rc<RefCell<Vec<LiveMockMenuItem>>>,
+}
+
+#[derive(Clone)]
+struct LiveMockMenuBar {
+    menus: Vec<LiveMockMenu>,
+}
+
+impl LiveMockMenu {
+    fn snapshot(&self) -> MockMenuSnapshot {
+        MockMenuSnapshot {
+            title: self.title.borrow().clone(),
+            role: self.role,
+            enabled: *self.enabled.borrow(),
+            entries: snapshot_mock_items(&self.items.borrow()),
+        }
+    }
+}
+
+impl LiveMockMenuBar {
+    fn snapshot(&self) -> Vec<MockMenuSnapshot> {
+        self.menus.iter().map(LiveMockMenu::snapshot).collect()
+    }
+
+    fn find_invoker(&self, path: &[&str]) -> Option<Rc<dyn Fn()>> {
+        let (&head, rest) = path.split_first()?;
+        let menu = self
+            .menus
+            .iter()
+            .find(|m| *m.enabled.borrow() && m.title.borrow().as_str() == head)?;
+        find_mock_item_invoker(&menu.items.borrow(), rest)
+    }
+}
+
+fn snapshot_mock_items(items: &[LiveMockMenuItem]) -> Vec<MockMenuEntrySnapshot> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            LiveMockMenuItem::Action {
+                title,
+                enabled,
+                shortcut,
+                role,
+                ..
+            } => out.push(MockMenuEntrySnapshot {
+                title: title.borrow().clone(),
+                enabled: *enabled.borrow(),
+                shortcut: *shortcut,
+                kind: MockMenuEntryKind::Action { role: *role },
+            }),
+            LiveMockMenuItem::Toggle {
+                title,
+                checked,
+                enabled,
+                shortcut,
+                ..
+            } => out.push(MockMenuEntrySnapshot {
+                title: title.borrow().clone(),
+                enabled: *enabled.borrow(),
+                shortcut: *shortcut,
+                kind: MockMenuEntryKind::Toggle {
+                    checked: *checked.borrow(),
+                },
+            }),
+            LiveMockMenuItem::Radio {
+                group_id,
+                title,
+                checked,
+                enabled,
+                ..
+            } => out.push(MockMenuEntrySnapshot {
+                title: title.borrow().clone(),
+                enabled: *enabled.borrow(),
+                shortcut: None,
+                kind: MockMenuEntryKind::Radio {
+                    group_id: *group_id,
+                    checked: *checked.borrow(),
+                },
+            }),
+            LiveMockMenuItem::Submenu(sub) => out.push(MockMenuEntrySnapshot {
+                title: sub.title.borrow().clone(),
+                enabled: *sub.enabled.borrow(),
+                shortcut: None,
+                kind: MockMenuEntryKind::Submenu(snapshot_mock_items(&sub.items.borrow())),
+            }),
+            LiveMockMenuItem::Separator => {
+                if !out.is_empty()
+                    && !matches!(
+                        out.last().map(|e| &e.kind),
+                        Some(MockMenuEntryKind::Separator)
+                    )
+                {
+                    out.push(MockMenuEntrySnapshot {
+                        title: String::new(),
+                        enabled: false,
+                        shortcut: None,
+                        kind: MockMenuEntryKind::Separator,
+                    });
+                }
+            }
+            LiveMockMenuItem::Standard {
+                kind,
+                title,
+                shortcut,
+            } => out.push(MockMenuEntrySnapshot {
+                title: title.borrow().clone(),
+                enabled: true,
+                shortcut: *shortcut,
+                kind: MockMenuEntryKind::Standard(*kind),
+            }),
+            LiveMockMenuItem::Dynamic(slot) => {
+                for entry in snapshot_mock_items(&slot.borrow()) {
+                    if matches!(entry.kind, MockMenuEntryKind::Separator)
+                        && (out.is_empty()
+                            || matches!(
+                                out.last().map(|e| &e.kind),
+                                Some(MockMenuEntryKind::Separator)
+                            ))
+                    {
+                        continue;
+                    }
+                    out.push(entry);
+                }
+            }
+        }
+    }
+    while matches!(
+        out.last().map(|e| &e.kind),
+        Some(MockMenuEntryKind::Separator)
+    ) {
+        out.pop();
+    }
+    out
+}
+
+fn find_mock_item_invoker(items: &[LiveMockMenuItem], path: &[&str]) -> Option<Rc<dyn Fn()>> {
+    let (&head, rest) = path.split_first()?;
+    for item in items {
+        match item {
+            LiveMockMenuItem::Dynamic(slot) => {
+                if let Some(cb) = find_mock_item_invoker(&slot.borrow(), path) {
+                    return Some(cb);
+                }
+            }
+            LiveMockMenuItem::Submenu(sub) if !rest.is_empty() => {
+                if *sub.enabled.borrow()
+                    && sub.title.borrow().as_str() == head
+                    && let Some(cb) = find_mock_item_invoker(&sub.items.borrow(), rest)
+                {
+                    return Some(cb);
+                }
+            }
+            LiveMockMenuItem::Action {
+                title,
+                enabled,
+                on_invoke,
+                ..
+            } if rest.is_empty() => {
+                if *enabled.borrow() && title.borrow().as_str() == head {
+                    return Some(on_invoke.clone());
+                }
+            }
+            LiveMockMenuItem::Toggle {
+                title,
+                enabled,
+                on_invoke,
+                ..
+            } if rest.is_empty() => {
+                if *enabled.borrow() && title.borrow().as_str() == head {
+                    return Some(on_invoke.clone());
+                }
+            }
+            LiveMockMenuItem::Radio {
+                title,
+                enabled,
+                on_invoke,
+                ..
+            } if rest.is_empty() => {
+                if *enabled.borrow() && title.borrow().as_str() == head {
+                    return Some(on_invoke.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn mount_mock_entries(ctx: &SetupContext, entries: Vec<MenuEntry>) -> Vec<LiveMockMenuItem> {
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry {
+            MenuEntry::Action(action) => {
+                let title = Rc::new(RefCell::new(String::new()));
+                let enabled = Rc::new(RefCell::new(true));
+                let title_slot = title.clone();
+                let title_sig = action.title.clone();
+                ctx.create_effect(move |_, _| {
+                    *title_slot.borrow_mut() = title_sig.read();
+                });
+                let enabled_slot = enabled.clone();
+                let enabled_sig = action.enabled.clone();
+                ctx.create_effect(move |_, _| {
+                    *enabled_slot.borrow_mut() = enabled_sig.read();
+                });
+                let shortcut = action.shortcut;
+                let role = action.role;
+                let on_invoke: Rc<dyn Fn()> = Rc::new(move || action.invoke());
+                out.push(LiveMockMenuItem::Action {
+                    title,
+                    enabled,
+                    shortcut,
+                    role,
+                    on_invoke,
+                });
+            }
+            MenuEntry::Toggle(toggle) => {
+                let title = Rc::new(RefCell::new(String::new()));
+                let checked = Rc::new(RefCell::new(false));
+                let enabled = Rc::new(RefCell::new(true));
+                let title_slot = title.clone();
+                let title_sig = toggle.title.clone();
+                ctx.create_effect(move |_, _| {
+                    *title_slot.borrow_mut() = title_sig.read();
+                });
+                let checked_slot = checked.clone();
+                let checked_sig = toggle.checked.clone();
+                ctx.create_effect(move |_, _| {
+                    *checked_slot.borrow_mut() = checked_sig.read();
+                });
+                let enabled_slot = enabled.clone();
+                let enabled_sig = toggle.enabled.clone();
+                ctx.create_effect(move |_, _| {
+                    *enabled_slot.borrow_mut() = enabled_sig.read();
+                });
+                let shortcut = toggle.shortcut;
+                let on_invoke: Rc<dyn Fn()> = Rc::new(move || toggle.toggle());
+                out.push(LiveMockMenuItem::Toggle {
+                    title,
+                    checked,
+                    enabled,
+                    shortcut,
+                    on_invoke,
+                });
+            }
+            MenuEntry::RadioGroup(group) => {
+                let group = Rc::new(group);
+                for (index, option) in group.options.iter().enumerate() {
+                    let title = Rc::new(RefCell::new(String::new()));
+                    let checked = Rc::new(RefCell::new(false));
+                    let enabled = Rc::new(RefCell::new(true));
+                    let title_slot = title.clone();
+                    let title_sig = option.title.clone();
+                    ctx.create_effect(move |_, _| {
+                        *title_slot.borrow_mut() = title_sig.read();
+                    });
+                    let checked_slot = checked.clone();
+                    let selected_sig = group.selected.clone();
+                    ctx.create_effect(move |_, _| {
+                        *checked_slot.borrow_mut() = selected_sig.read() == Some(index);
+                    });
+                    let enabled_slot = enabled.clone();
+                    let enabled_sig = group.enabled.clone();
+                    ctx.create_effect(move |_, _| {
+                        *enabled_slot.borrow_mut() = enabled_sig.read();
+                    });
+                    let group_cb = group.clone();
+                    let on_invoke: Rc<dyn Fn()> = Rc::new(move || group_cb.select(index));
+                    out.push(LiveMockMenuItem::Radio {
+                        group_id: group.group_id,
+                        title,
+                        checked,
+                        enabled,
+                        on_invoke,
+                    });
+                }
+            }
+            MenuEntry::Submenu(submenu) => {
+                out.push(LiveMockMenuItem::Submenu(mount_mock_menu(ctx, submenu)));
+            }
+            MenuEntry::Separator => out.push(LiveMockMenuItem::Separator),
+            MenuEntry::Standard(std_item) => {
+                let title = Rc::new(RefCell::new(std_item.kind.default_title(None)));
+                if let Some(title_sig) = std_item.title {
+                    let title_slot = title.clone();
+                    ctx.create_effect(move |_, _| {
+                        *title_slot.borrow_mut() = title_sig.read();
+                    });
+                }
+                out.push(LiveMockMenuItem::Standard {
+                    kind: std_item.kind,
+                    title,
+                    shortcut: std_item.kind.default_shortcut(),
+                });
+            }
+            MenuEntry::Dynamic(section) => {
+                let slot: Rc<RefCell<Vec<LiveMockMenuItem>>> = Rc::new(RefCell::new(Vec::new()));
+                let parent = ctx.component_id();
+                let child_scope: Rc<RefCell<Option<ComponentId>>> = Rc::new(RefCell::new(None));
+                let slot_for_effect = slot.clone();
+                let child_for_effect = child_scope.clone();
+                ctx.create_effect(move |scope, _| {
+                    let entries = normalize_entries((section.build)(), true);
+                    if let Some(prev) = child_for_effect.borrow_mut().take() {
+                        scope.dispose_component(prev);
+                    }
+                    let (id, mounted) = scope
+                        .setup_child(parent, |child_ctx| mount_mock_entries(child_ctx, entries));
+                    *child_for_effect.borrow_mut() = Some(id);
+                    *slot_for_effect.borrow_mut() = mounted;
+                });
+                let scope_for_cleanup = ctx.scope();
+                ctx.on_cleanup(move || {
+                    if let Some(prev) = child_scope.borrow_mut().take() {
+                        scope_for_cleanup.dispose_component(prev);
+                    }
+                });
+                out.push(LiveMockMenuItem::Dynamic(slot));
+            }
+        }
+    }
+    out
+}
+
+fn mount_mock_menu(ctx: &SetupContext, menu: Menu) -> LiveMockMenu {
+    let title = Rc::new(RefCell::new(String::new()));
+    let enabled = Rc::new(RefCell::new(true));
+    let title_slot = title.clone();
+    let title_sig = menu.title.clone();
+    ctx.create_effect(move |_, _| {
+        *title_slot.borrow_mut() = title_sig.read();
+    });
+    let enabled_slot = enabled.clone();
+    let enabled_sig = menu.enabled.clone();
+    ctx.create_effect(move |_, _| {
+        *enabled_slot.borrow_mut() = enabled_sig.read();
+    });
+    let items = Rc::new(RefCell::new(mount_mock_entries(ctx, menu.entries)));
+    LiveMockMenu {
+        title,
+        role: menu.role,
+        enabled,
+        items,
+    }
+}
 
 struct MockRegistry {
     scope: ReactiveScope,
@@ -1333,6 +1754,8 @@ impl Component for MockWindow {
                 })
             });
         }
+        let menu_bar_stack: MockMenuBarStack = Rc::new(RefCell::new(Vec::new()));
+        let stack_for_node = menu_bar_stack.clone();
         let view = NativeView::from_parts(
             move |_| {
                 let view = MockView::new(MockKind::Window);
@@ -1340,6 +1763,7 @@ impl Component for MockWindow {
                     let mut node = view.borrow_mut();
                     node.on_close_request = on_close_request;
                     node.on_input = on_input;
+                    node.menu_bar_stack = Some(stack_for_node);
                 }
                 view
             },
@@ -1361,6 +1785,7 @@ impl Component for MockWindow {
             scope: ctx.scope(),
             parent: view,
         });
+        ctx.set_static_context(&WINDOW_MENU_BAR_STACK, menu_bar_stack);
         ctx.set_static_context(&VIEW_REGISTRY_KEY, registry);
         ctx.boxed_child(child);
     }
@@ -1891,6 +2316,30 @@ impl ContextMenuPlatform for MockPlatform {
     }
 }
 
+impl MenuBarPlatform for MockPlatform {
+    fn mount_menu_bar(ctx: &mut SetupContext, menu_bar: MenuBar<Self>) {
+        let stack = ctx
+            .use_context(&WINDOW_MENU_BAR_STACK)
+            .or_else(|| ctx.use_context(&APP_MENU_BAR_STACK))
+            .map(|signal| signal.read());
+        let Some(stack) = stack else {
+            return;
+        };
+        let resolved = resolve_standard_menu_bar(&menu_bar.into_spec());
+        let menus = resolved
+            .into_iter()
+            .map(|menu| mount_mock_menu(ctx, menu))
+            .collect();
+        let id = NEXT_MOCK_MENU_BAR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        stack.borrow_mut().push((id, LiveMockMenuBar { menus }));
+        ctx.on_cleanup(move || {
+            stack.borrow_mut().retain(|(entry_id, _)| *entry_id != id);
+        });
+    }
+}
+
+impl DesktopPlatform for MockPlatform {}
+
 /// Drives a reactive component tree mounted on [`MockPlatform`] synchronously
 /// for unit tests.
 pub struct TestHarness {
@@ -1903,6 +2352,7 @@ pub struct TestHarness {
     lifecycle: StoredSignal<AppLifecycle>,
     content_bounds: StoredSignal<ContentBounds>,
     shortcuts: Rc<ShortcutRegistry>,
+    app_menu_bars: MockMenuBarStack,
 }
 
 impl TestHarness {
@@ -1918,7 +2368,9 @@ impl TestHarness {
         let lifecycle = root_ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Active);
         let content_bounds = root_ctx.provide_context(&CONTENT_BOUNDS, ContentBounds::ZERO);
         let shortcuts = Rc::new(ShortcutRegistry::new());
+        let app_menu_bars: MockMenuBarStack = Rc::new(RefCell::new(Vec::new()));
         root_ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+        root_ctx.set_static_context(&APP_MENU_BAR_STACK, app_menu_bars.clone());
         root_ctx.set_static_context(&MOCK_BOUNDS_SIGNAL, content_bounds.clone());
         root_ctx.provide_context(&WINDOW_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&CONTENT_INSETS, WindowInsets::default());
@@ -1944,6 +2396,7 @@ impl TestHarness {
             lifecycle,
             content_bounds,
             shortcuts,
+            app_menu_bars,
         };
         harness.tick();
         harness
@@ -2321,6 +2774,82 @@ impl TestHarness {
         } else {
             false
         }
+    }
+
+    /// Returns the active app-level [`MenuBar`] snapshot, if one is mounted at
+    /// the application root.
+    pub fn app_menu_bar(&self) -> Option<Vec<MockMenuSnapshot>> {
+        self.app_menu_bars
+            .borrow()
+            .last()
+            .map(|(_, bar)| bar.snapshot())
+    }
+
+    fn find_window_menu_bar(&self, window_title: Option<&str>) -> Option<LiveMockMenuBar> {
+        let mut found = None;
+        self.root_view.visit_visible(&mut |view| {
+            let node = view.borrow();
+            if node.kind == MockKind::Window
+                && window_title.is_none_or(|title| node.text == title)
+                && let Some(stack) = &node.menu_bar_stack
+                && let Some((_, bar)) = stack.borrow().last()
+            {
+                found = Some(bar.clone());
+            }
+        });
+        found
+    }
+
+    /// Returns the active [`MenuBar`] snapshot for the window matching
+    /// `window_title` (falling back to the app-level menu bar if that window
+    /// does not mount its own).
+    pub fn window_menu_bar(&self, window_title: &str) -> Option<Vec<MockMenuSnapshot>> {
+        self.find_window_menu_bar(Some(window_title))
+            .map(|bar| bar.snapshot())
+            .or_else(|| self.app_menu_bar())
+    }
+
+    /// Returns the effective active [`MenuBar`] snapshot (the topmost visible
+    /// window's menu bar, or the app-level menu bar if none).
+    pub fn menu_bar(&self) -> Option<Vec<MockMenuSnapshot>> {
+        self.find_window_menu_bar(None)
+            .map(|bar| bar.snapshot())
+            .or_else(|| self.app_menu_bar())
+    }
+
+    /// Triggers an enabled item in the effective [`MenuBar`] along `path`
+    /// (for example `&["File", "Save"]` or `&["View", "Theme", "Dark"]`) and
+    /// ticks. Works for action items, checkboxes, and radio options.
+    pub fn trigger_menu_bar_item(&self, path: &[&str]) -> bool {
+        let bar = self.find_window_menu_bar(None).or_else(|| {
+            self.app_menu_bars
+                .borrow()
+                .last()
+                .map(|(_, bar)| bar.clone())
+        });
+        let Some(invoker) = bar.and_then(|bar| bar.find_invoker(path)) else {
+            return false;
+        };
+        invoker();
+        self.tick();
+        true
+    }
+
+    /// Triggers an enabled item in the named window's [`MenuBar`] (or app-level
+    /// fallback) along `path` and ticks.
+    pub fn trigger_window_menu_bar_item(&self, window_title: &str, path: &[&str]) -> bool {
+        let bar = self.find_window_menu_bar(Some(window_title)).or_else(|| {
+            self.app_menu_bars
+                .borrow()
+                .last()
+                .map(|(_, bar)| bar.clone())
+        });
+        let Some(invoker) = bar.and_then(|bar| bar.find_invoker(path)) else {
+            return false;
+        };
+        invoker();
+        self.tick();
+        true
     }
 
     /// Delivers one native input event to the first visible window with the
@@ -4570,6 +5099,244 @@ mod tests {
         assert_eq!(
             copy_btn.borrow().layout_invalidations,
             invalidations_before + 2
+        );
+    }
+
+    #[test]
+    fn menu_bar_reactive_items_checkbox_radio_and_dynamic_sections() {
+        use crate::widgets::{
+            DesktopPlatform, Key, KeyShortcut, MenuActionRole, MenuBar, MenuRole, StandardMenuItem,
+            Window,
+        };
+        use kale_core::{IntoSignal, Signal};
+        use std::cell::{Cell, RefCell};
+
+        fn assert_desktop<P: DesktopPlatform>() {}
+        assert_desktop::<MockPlatform>();
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Mode {
+            System,
+            Light,
+            Dark,
+        }
+
+        let saves = Rc::new(Cell::new(0));
+        let opened_recent = Rc::new(RefCell::new(String::new()));
+        let dirty_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let wrap_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+        let mode_slot: Rc<RefCell<Option<StoredSignal<Mode>>>> = Rc::new(RefCell::new(None));
+        let recent_slot: Rc<RefCell<Option<StoredSignal<Rc<[String]>>>>> =
+            Rc::new(RefCell::new(None));
+        let dev_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let saves = saves.clone();
+            let opened_recent = opened_recent.clone();
+            let dirty_slot = dirty_slot.clone();
+            let wrap_slot = wrap_slot.clone();
+            let mode_slot = mode_slot.clone();
+            let recent_slot = recent_slot.clone();
+            let dev_slot = dev_slot.clone();
+            move |ctx| {
+                let dirty = ctx.create_signal(false);
+                let wrap = ctx.create_signal(true);
+                let mode = ctx.create_signal(Mode::System);
+                let recent = ctx.create_signal(Rc::<[String]>::from(["a.md".to_string()]));
+                let dev = ctx.create_signal(false);
+                *dirty_slot.borrow_mut() = Some(dirty.clone());
+                *wrap_slot.borrow_mut() = Some(wrap.clone());
+                *mode_slot.borrow_mut() = Some(mode.clone());
+                *recent_slot.borrow_mut() = Some(recent.clone());
+                *dev_slot.borrow_mut() = Some(dev.clone());
+
+                ctx.child(MockWindow::new(
+                    "Editor".to_string().into_signal(),
+                    move |ctx: &mut SetupContext| {
+                        ctx.child(MenuBar::<MockPlatform>::new(move |bar| {
+                            bar.menu("File", move |m| {
+                                let saves = saves.clone();
+                                m.item("Save", move || saves.set(saves.get() + 1))
+                                    .shortcut(KeyShortcut::primary(Key::char('s')))
+                                    .enabled(dirty.clone());
+                                m.submenu("Open Recent", move |sub| {
+                                    let opened = opened_recent.clone();
+                                    sub.dynamic(recent, move |files, dm| {
+                                        for f in files.iter().cloned() {
+                                            let opened = opened.clone();
+                                            let label = f.clone();
+                                            dm.item(f, move || {
+                                                *opened.borrow_mut() = label.clone()
+                                            });
+                                        }
+                                    });
+                                });
+                                m.separator();
+                                m.standard(StandardMenuItem::Quit);
+                            });
+
+                            bar.menu("View", move |m| {
+                                let wrap_cb = wrap.clone();
+                                m.checkbox("Word Wrap", wrap.clone(), move |checked| {
+                                    wrap_cb.update_if_changes(checked);
+                                });
+                                let mode_cb = mode.clone();
+                                m.submenu("Theme", move |sub| {
+                                    sub.radio_group(
+                                        mode,
+                                        [
+                                            (Mode::System, "System"),
+                                            (Mode::Light, "Light"),
+                                            (Mode::Dark, "Dark"),
+                                        ],
+                                        move |next| mode_cb.update_if_changes(next),
+                                    );
+                                });
+                                m.when(dev, |dm| {
+                                    dm.separator();
+                                    dm.item("Inspect", || {});
+                                });
+                            });
+
+                            bar.menu("Help", |m| {
+                                m.item("About", || {}).role(MenuActionRole::About);
+                            })
+                            .role(MenuRole::Help);
+                        }));
+                    },
+                    800.0,
+                    600.0,
+                ));
+            }
+        });
+
+        let bar = harness.menu_bar().expect("window menu bar mounted");
+        assert_eq!(bar.len(), 3);
+        assert_eq!(bar[0].title, "File");
+        assert_eq!(bar[2].role, MenuRole::Help);
+
+        // Save starts disabled so triggering fails.
+        assert!(!bar[0].entries[0].enabled);
+        assert!(!harness.trigger_menu_bar_item(&["File", "Save"]));
+        assert_eq!(saves.get(), 0);
+
+        // Enabling Save reactively lets it trigger.
+        dirty_slot.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.trigger_menu_bar_item(&["File", "Save"]));
+        assert_eq!(saves.get(), 1);
+
+        // Checkbox toggles reactively.
+        assert!(harness.trigger_menu_bar_item(&["View", "Word Wrap"]));
+        assert!(!wrap_slot.borrow().as_ref().unwrap().read());
+
+        // Radio group switches selection.
+        assert!(harness.trigger_menu_bar_item(&["View", "Theme", "Dark"]));
+        assert_eq!(mode_slot.borrow().as_ref().unwrap().read(), Mode::Dark);
+
+        // Dynamic submenu updates in place.
+        assert!(harness.trigger_menu_bar_item(&["File", "Open Recent", "a.md"]));
+        assert_eq!(*opened_recent.borrow(), "a.md");
+        recent_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .update(Rc::from(["b.md".to_string(), "c.md".to_string()]));
+        harness.tick();
+        assert!(!harness.trigger_menu_bar_item(&["File", "Open Recent", "a.md"]));
+        assert!(harness.trigger_menu_bar_item(&["File", "Open Recent", "c.md"]));
+        assert_eq!(*opened_recent.borrow(), "c.md");
+
+        // Conditional `.when(...)` reveals and hides Inspect cleanly.
+        assert!(!harness.trigger_menu_bar_item(&["View", "Inspect"]));
+        dev_slot.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert!(harness.trigger_menu_bar_item(&["View", "Inspect"]));
+        dev_slot.borrow().as_ref().unwrap().update(false);
+        harness.tick();
+        assert!(!harness.trigger_menu_bar_item(&["View", "Inspect"]));
+    }
+
+    #[test]
+    fn menu_bar_supports_app_scope_window_override_and_lifo_restoration() {
+        use crate::widgets::{MenuBar, Window};
+        use kale_core::{IntoSignal, Show, Signal};
+        use std::cell::RefCell;
+
+        let override_slot: Rc<RefCell<Option<StoredSignal<bool>>>> = Rc::new(RefCell::new(None));
+
+        let harness = TestHarness::new({
+            let override_slot = override_slot.clone();
+            move |ctx| {
+                let show_override = ctx.create_signal(false);
+                *override_slot.borrow_mut() = Some(show_override.clone());
+
+                // App-level default menu bar.
+                ctx.child(MenuBar::<MockPlatform>::new(|bar| {
+                    bar.menu("AppFile", |m| {
+                        m.item("AppAction", || {});
+                    });
+                }));
+
+                // Secondary window without its own menu bar inherits app menu.
+                ctx.child(MockWindow::new(
+                    "Settings".to_string().into_signal(),
+                    |_: &mut SetupContext| {},
+                    400.0,
+                    300.0,
+                ));
+
+                // Main window with a base menu bar and a Show-mounted LIFO override.
+                ctx.child(MockWindow::new(
+                    "Main".to_string().into_signal(),
+                    move |ctx: &mut SetupContext| {
+                        ctx.child(MenuBar::<MockPlatform>::new(|bar| {
+                            bar.menu("MainFile", |m| {
+                                m.item("MainAction", || {});
+                            });
+                        }));
+                        ctx.child(Show::new(
+                            move || show_override.read(),
+                            || {
+                                Box::new(MenuBar::<MockPlatform>::new(|bar| {
+                                    bar.menu("ModalFile", |m| {
+                                        m.item("ModalAction", || {});
+                                    });
+                                }))
+                            },
+                            || Box::new(()),
+                        ));
+                    },
+                    800.0,
+                    600.0,
+                ));
+            }
+        });
+
+        assert_eq!(harness.app_menu_bar().unwrap()[0].title, "AppFile");
+        assert_eq!(
+            harness.window_menu_bar("Settings").unwrap()[0].title,
+            "AppFile"
+        );
+        assert_eq!(
+            harness.window_menu_bar("Main").unwrap()[0].title,
+            "MainFile"
+        );
+
+        // Showing nested MenuBar pushes onto Main's LIFO stack.
+        override_slot.borrow().as_ref().unwrap().update(true);
+        harness.tick();
+        assert_eq!(
+            harness.window_menu_bar("Main").unwrap()[0].title,
+            "ModalFile"
+        );
+
+        // Hiding nested MenuBar pops and restores MainFile.
+        override_slot.borrow().as_ref().unwrap().update(false);
+        harness.tick();
+        assert_eq!(
+            harness.window_menu_bar("Main").unwrap()[0].title,
+            "MainFile"
         );
     }
 }

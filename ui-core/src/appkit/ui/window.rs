@@ -35,6 +35,15 @@ define_class!(
     unsafe impl NSObjectProtocol for AppWindowDelegate {}
 
     unsafe impl NSWindowDelegate for AppWindowDelegate {
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, notification: &NSNotification) {
+            if let Some(obj) = notification.object()
+                && let Ok(window) = obj.downcast::<NSWindow>()
+            {
+                super::menu_bar::on_window_became_key(Retained::as_ptr(&window) as usize);
+            }
+        }
+
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _: &NSWindow) -> bool {
             self.ivars()
@@ -44,7 +53,12 @@ define_class!(
         }
 
         #[unsafe(method(windowWillClose:))]
-        fn window_will_close(&self, _: &AnyObject) {
+        fn window_will_close(&self, notification: &NSNotification) {
+            if let Some(obj) = notification.object()
+                && let Ok(window) = obj.downcast::<NSWindow>()
+            {
+                super::menu_bar::on_window_closed(Retained::as_ptr(&window) as usize);
+            }
             if !self.ivars().closed.replace(true) {
                 let remaining = OPEN_WINDOWS.with(|count| {
                     let next = count.get().saturating_sub(1);
@@ -484,7 +498,28 @@ fn logical_key(event: &NSEvent) -> Option<Key> {
         53 => Key::Escape,
         36 | 76 => Key::Enter,
         51 => Key::Backspace,
+        117 => Key::Delete,
         48 => Key::Tab,
+        126 => Key::Up,
+        125 => Key::Down,
+        123 => Key::Left,
+        124 => Key::Right,
+        115 => Key::Home,
+        119 => Key::End,
+        116 => Key::PageUp,
+        121 => Key::PageDown,
+        122 => Key::F(1),
+        120 => Key::F(2),
+        99 => Key::F(3),
+        118 => Key::F(4),
+        96 => Key::F(5),
+        97 => Key::F(6),
+        98 => Key::F(7),
+        100 => Key::F(8),
+        101 => Key::F(9),
+        109 => Key::F(10),
+        103 => Key::F(11),
+        111 => Key::F(12),
         _ => return Key::from_characters(&event.charactersIgnoringModifiers()?.to_string()),
     };
     Some(key)
@@ -645,6 +680,7 @@ impl Component for Window {
         ctx.on_cleanup({
             let window = window.clone();
             move || {
+                super::menu_bar::on_window_closed(Retained::as_ptr(&window) as usize);
                 window.ivars().on_input.take();
                 window.setDelegate(None);
                 if !delegate.ivars().closed.replace(true) {

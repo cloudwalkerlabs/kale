@@ -35,6 +35,7 @@ mod list_diff;
 )]
 pub(crate) mod list_state;
 mod locale;
+mod menu_bar;
 mod modifier;
 mod native;
 mod nav_stack;
@@ -122,6 +123,25 @@ pub use list_state::{ListState, ScrollAlign};
 #[allow(unused_imports)]
 pub(crate) use locale::HorizontalAlignment;
 pub use locale::{LAYOUT_DIRECTION, LOCALE, LayoutDirection};
+#[cfg(feature = "winui")]
+pub(crate) use menu_bar::MenuBarSpec;
+#[cfg(feature = "appkit")]
+pub(crate) use menu_bar::resolve_macos_menu_bar;
+#[cfg(any(test, feature = "gtk", feature = "winui", feature = "test-utils"))]
+pub(crate) use menu_bar::resolve_standard_menu_bar;
+pub use menu_bar::{
+    DesktopPlatform, Menu, MenuActionItem, MenuActionRole, MenuBar, MenuBarBuilder,
+    MenuBarPlatform, MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry, MenuToggleItem,
+    StandardMenuItem,
+};
+#[cfg(any(
+    test,
+    feature = "appkit",
+    feature = "gtk",
+    feature = "winui",
+    feature = "test-utils"
+))]
+pub(crate) use menu_bar::{MenuEntry, normalize_entries};
 pub use modifier::*;
 pub use native::*;
 pub use nav_stack::NavStack;

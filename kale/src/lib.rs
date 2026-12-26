@@ -120,6 +120,55 @@ pub mod ui {
     pub type Window = <DefaultPlatform as Platform>::Window;
 }
 
+/// `true` on desktop targets (`macos`, `linux`, `windows`) and `false` on
+/// mobile targets (`ios`, `android`). Use for lightweight runtime checks that
+/// do not reference desktop-only types; use [`cfg_desktop!`] to guard
+/// [`desktop`] APIs at compile time.
+pub const IS_DESKTOP: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows"
+));
+
+/// Desktop-only APIs available on macOS, Linux, and Windows.
+///
+/// Intentionally excluded from [`prelude`] so cross-platform apps explicitly
+/// scope desktop-only UI (for example with [`cfg_desktop!`]).
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub mod desktop {
+    use crate::DefaultPlatform;
+
+    pub type MenuBar = kale_ui_core::widgets::MenuBar<DefaultPlatform>;
+
+    pub use kale_ui_core::widgets::{
+        DesktopPlatform, Menu, MenuActionItem, MenuActionRole, MenuBarBuilder, MenuBarPlatform,
+        MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry, MenuToggleItem, StandardMenuItem,
+    };
+}
+
+/// Compiles the enclosed items or statements only on desktop targets (`macos`,
+/// `linux`, `windows`). On mobile targets (`ios`, `android`), expands to
+/// nothing.
+///
+/// Use this to guard references to [`desktop`] APIs in cross-platform apps
+/// without repeating target `#[cfg(...)]` predicates.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[macro_export]
+macro_rules! cfg_desktop {
+    ($($tt:tt)*) => {
+        $($tt)*
+    };
+}
+
+/// Compiles the enclosed items or statements only on desktop targets (`macos`,
+/// `linux`, `windows`). On mobile targets (`ios`, `android`), expands to
+/// nothing.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[macro_export]
+macro_rules! cfg_desktop {
+    ($($tt:tt)*) => {};
+}
+
 /// Creates a native file picker scoped to the calling component.
 #[cfg(any(target_os = "android", all(target_os = "macos", not(feature = "gtk"))))]
 pub fn use_file_picker(ctx: &core::SetupContext) -> widgets::FilePicker {
