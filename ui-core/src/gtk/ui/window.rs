@@ -324,8 +324,16 @@ impl Component for Window {
         .bind(PROP_TITLE, title)
         .setup_in_component(ctx);
 
+        let shell = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let menu_slot = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        menu_slot.set_visible(false);
         let host = KaleViewportHost::new();
-        app_window.set_child(Some(&host));
+        shell.append(&menu_slot);
+        shell.append(&host);
+        app_window.set_child(Some(&shell));
+        let menu_host = super::menu_bar::GtkWindowMenuHost::new(app_window.clone(), menu_slot);
+        super::menu_bar::register_window_host(&menu_host);
+        ctx.set_static_context(&super::menu_bar::WINDOW_MENU_HOST, menu_host);
         if let Some(handler) = on_input {
             let controller = gtk4::EventControllerLegacy::new();
             controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -346,6 +354,8 @@ impl Component for Window {
         let shortcuts = Rc::new(ShortcutRegistry::new());
         ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         let key_controller = gtk4::EventControllerKey::new();
+        // Give scoped handlers first refusal before GTK dispatches menu accelerators.
+        key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
         key_controller.connect_key_pressed(move |controller, keyval, _, state| {
             let Some(shortcut) = shortcut_from_gdk(keyval, state) else {
                 return glib::Propagation::Proceed;
@@ -463,7 +473,28 @@ fn shortcut_from_gdk(
         GdkKey::Escape => Key::Escape,
         GdkKey::Return | GdkKey::KP_Enter => Key::Enter,
         GdkKey::BackSpace => Key::Backspace,
+        GdkKey::Delete | GdkKey::KP_Delete => Key::Delete,
         GdkKey::Tab | GdkKey::ISO_Left_Tab => Key::Tab,
+        GdkKey::Up | GdkKey::KP_Up => Key::Up,
+        GdkKey::Down | GdkKey::KP_Down => Key::Down,
+        GdkKey::Left | GdkKey::KP_Left => Key::Left,
+        GdkKey::Right | GdkKey::KP_Right => Key::Right,
+        GdkKey::Home | GdkKey::KP_Home => Key::Home,
+        GdkKey::End | GdkKey::KP_End => Key::End,
+        GdkKey::Page_Up | GdkKey::KP_Page_Up => Key::PageUp,
+        GdkKey::Page_Down | GdkKey::KP_Page_Down => Key::PageDown,
+        GdkKey::F1 => Key::F(1),
+        GdkKey::F2 => Key::F(2),
+        GdkKey::F3 => Key::F(3),
+        GdkKey::F4 => Key::F(4),
+        GdkKey::F5 => Key::F(5),
+        GdkKey::F6 => Key::F(6),
+        GdkKey::F7 => Key::F(7),
+        GdkKey::F8 => Key::F(8),
+        GdkKey::F9 => Key::F(9),
+        GdkKey::F10 => Key::F(10),
+        GdkKey::F11 => Key::F(11),
+        GdkKey::F12 => Key::F(12),
         GdkKey::KP_Divide => {
             shift = false;
             Key::Char('/')

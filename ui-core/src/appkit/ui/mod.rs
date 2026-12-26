@@ -15,6 +15,7 @@ pub mod image_codec;
 pub mod image_view;
 pub mod label;
 pub mod list_view;
+mod menu_bar;
 mod navigation_stack;
 mod overlay;
 pub mod picker;

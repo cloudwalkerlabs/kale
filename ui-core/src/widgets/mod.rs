@@ -35,6 +35,7 @@ mod list_diff;
 )]
 pub(crate) mod list_state;
 mod locale;
+mod menu_bar;
 mod modifier;
 mod native;
 mod nav_stack;
@@ -122,6 +123,29 @@ pub use list_state::{ListState, ScrollAlign};
 #[allow(unused_imports)]
 pub(crate) use locale::HorizontalAlignment;
 pub use locale::{LAYOUT_DIRECTION, LOCALE, LayoutDirection};
+#[cfg(feature = "winui")]
+pub(crate) use menu_bar::MenuBarSpec;
+#[cfg(any(
+    test,
+    feature = "appkit",
+    feature = "gtk",
+    feature = "winui",
+    feature = "test-utils"
+))]
+pub(crate) use menu_bar::MenuEntry;
+#[cfg(any(feature = "appkit", feature = "gtk", feature = "winui"))]
+pub(crate) use menu_bar::combined_enabled;
+#[cfg(any(test, feature = "gtk", feature = "test-utils"))]
+pub(crate) use menu_bar::normalize_entries;
+#[cfg(feature = "appkit")]
+pub(crate) use menu_bar::resolve_macos_menu_bar;
+#[cfg(any(test, feature = "gtk", feature = "winui", feature = "test-utils"))]
+pub(crate) use menu_bar::resolve_standard_menu_bar;
+pub use menu_bar::{
+    DesktopPlatform, Menu, MenuActionItem, MenuActionRole, MenuBar, MenuBarBuilder,
+    MenuBarPlatform, MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry, MenuToggleItem,
+    StandardMenuItem,
+};
 pub use modifier::*;
 pub use native::*;
 pub use nav_stack::NavStack;
@@ -165,6 +189,8 @@ pub use sheet::{Sheet, SheetOptions, SheetPlatform};
 pub use shortcut::{
     Key, KeyModifiers, KeyShortcut, SHORTCUT_REGISTRY, ShortcutRegistry, register_shortcut,
 };
+#[cfg(feature = "winui")]
+pub(crate) use shortcut::{SHORTCUT_ACTIVE, scope_shortcuts_active};
 pub use slider::Slider;
 pub use stack::*;
 pub use surface::SurfaceStyle;

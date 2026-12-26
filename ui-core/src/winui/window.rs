@@ -10,13 +10,15 @@ use kale_core::{
 use naui_winui3::IWindowNative;
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
-use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, Grid, PasswordBox, TextBox};
+use naui_winui3::Microsoft::UI::Xaml::Controls::{
+    Border, Grid, PasswordBox, RowDefinition, TextBox,
+};
 use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
 use naui_winui3::Microsoft::UI::Xaml::Media::{Brush, SolidColorBrush};
 use naui_winui3::Microsoft::UI::Xaml::{
-    Application, ApplicationTheme, ElementTheme, FrameworkElement, HorizontalAlignment,
-    ResourceDictionary, SizeChangedEventHandler, Thickness, UIElement, VerticalAlignment,
-    Visibility, Window as XamlWindow,
+    Application, ApplicationTheme, ElementTheme, FrameworkElement, GridLength, GridUnitType,
+    HorizontalAlignment, ResourceDictionary, SizeChangedEventHandler, Thickness, UIElement,
+    VerticalAlignment, Visibility, Window as XamlWindow,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -470,7 +472,19 @@ fn shortcut_from_virtual_key(vkey: VirtualKey) -> Option<KeyShortcut> {
         VirtualKey::Escape => Key::Escape,
         VirtualKey::Enter => Key::Enter,
         VirtualKey::Back => Key::Backspace,
+        VirtualKey::Delete => Key::Delete,
         VirtualKey::Tab => Key::Tab,
+        VirtualKey::Up => Key::Up,
+        VirtualKey::Down => Key::Down,
+        VirtualKey::Left => Key::Left,
+        VirtualKey::Right => Key::Right,
+        VirtualKey::Home => Key::Home,
+        VirtualKey::End => Key::End,
+        VirtualKey::PageUp => Key::PageUp,
+        VirtualKey::PageDown => Key::PageDown,
+        other if (VirtualKey::F1.0..=VirtualKey::F12.0).contains(&other.0) => {
+            Key::F((other.0 - VirtualKey::F1.0 + 1) as u8)
+        }
         VirtualKey::Divide => {
             shift = false;
             Key::Char('/')
@@ -564,10 +578,35 @@ impl Component for Window {
         });
 
         let root = Border::new().expect("failed to create WinUI root Border");
+        let shell = Grid::new().expect("failed to create WinUI shell Grid");
         if let Some(brush) = page_background_brush() {
             super::ignore_error(root.SetBackground(&brush));
+            super::ignore_error(shell.SetBackground(&brush));
         }
-        let shell = Grid::new().expect("failed to create WinUI shell Grid");
+        if let Ok(rows) = shell.RowDefinitions() {
+            if let Ok(menu_row) = RowDefinition::new() {
+                super::ignore_error(menu_row.SetHeight(GridLength {
+                    Value: 0.0,
+                    GridUnitType: GridUnitType::Auto,
+                }));
+                super::ignore_error(rows.Append(&menu_row));
+            }
+            if let Ok(content_row) = RowDefinition::new() {
+                super::ignore_error(content_row.SetHeight(GridLength {
+                    Value: 1.0,
+                    GridUnitType: GridUnitType::Star,
+                }));
+                super::ignore_error(rows.Append(&content_row));
+            }
+        }
+        let menu_slot = Border::new().expect("failed to create menu bar slot");
+        super::ignore_error(menu_slot.SetVisibility(Visibility::Collapsed));
+        if let Ok(fe) = menu_slot.cast::<FrameworkElement>() {
+            super::ignore_error(Grid::SetRow(&fe, 0));
+        }
+        if let Ok(fe) = root.cast::<FrameworkElement>() {
+            super::ignore_error(Grid::SetRow(&fe, 1));
+        }
         let toast_overlay = Border::new().expect("failed to create toast overlay");
         super::ignore_error(toast_overlay.SetHorizontalAlignment(HorizontalAlignment::Center));
         super::ignore_error(toast_overlay.SetVerticalAlignment(VerticalAlignment::Bottom));
@@ -578,7 +617,13 @@ impl Component for Window {
             Bottom: 28.0,
         }));
         super::ignore_error(toast_overlay.SetVisibility(Visibility::Collapsed));
+        if let Ok(fe) = toast_overlay.cast::<FrameworkElement>() {
+            super::ignore_error(Grid::SetRow(&fe, 1));
+        }
         if let Ok(children) = shell.Children() {
+            if let Ok(el) = menu_slot.cast::<UIElement>() {
+                super::ignore_error(children.Append(&el));
+            }
             if let Ok(el) = root.cast::<UIElement>() {
                 super::ignore_error(children.Append(&el));
             }
@@ -630,6 +675,13 @@ impl Component for Window {
                 };
                 apply_titlebar_dark_mode(&window, effective_dark);
                 apply_root_background(&root, effective_dark, overridden.is_some());
+                if let Some(brush) = if overridden.is_some() {
+                    page_background_brush_for_scheme(effective_dark).or_else(page_background_brush)
+                } else {
+                    page_background_brush()
+                } {
+                    super::ignore_error(shell.SetBackground(&brush));
+                }
             });
         }
         let toast = crate::widgets::provide_toast(ctx);
@@ -639,6 +691,13 @@ impl Component for Window {
 
         let shortcuts = Rc::new(ShortcutRegistry::new());
         ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+        let menu_host = super::menu_bar::WinUiWindowMenuHost::new(
+            ctx,
+            window.clone(),
+            menu_slot,
+            shortcuts.clone(),
+        );
+        ctx.set_static_context(&super::menu_bar::WINDOW_MENU_HOST, menu_host);
         let shortcut_id = NEXT_SHORTCUT_REGISTRY.with(|next| next.replace(next.get() + 1));
         SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().insert(shortcut_id, shortcuts));
         let key_token = root.KeyDown(&KeyEventHandler::new(move |_, args| {
@@ -690,7 +749,7 @@ impl Component for Window {
         ctx.boxed_child(child);
         super::ignore_error(window.Activate());
         #[cfg(debug_assertions)]
-        super::screenshot::maybe_schedule(&window, &super::to_element(&root));
+        super::screenshot::maybe_schedule(&window, &super::to_element(&shell));
     }
 }
 

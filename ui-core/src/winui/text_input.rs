@@ -406,8 +406,21 @@ impl widgets::TextInput for TextInput {
                     Ok(())
                 }));
 
+                let focus_track_token = textbox
+                    .GotFocus(&RoutedEventHandler::new(move |_, _| {
+                        with_state(state_id, |state| {
+                            super::menu_bar::note_focused_textbox(&state.textbox);
+                        });
+                        Ok(())
+                    }))
+                    .ok();
+
                 let cleanup_box = textbox.clone();
                 ctx.on_cleanup(move || {
+                    super::menu_bar::clear_focused_textbox(&cleanup_box);
+                    if let Some(t) = focus_track_token {
+                        super::ignore_error(cleanup_box.RemoveGotFocus(t));
+                    }
                     if let Some(t) = text_token {
                         super::ignore_error(cleanup_box.RemoveTextChanged(t));
                     }
