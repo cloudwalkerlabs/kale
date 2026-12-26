@@ -232,7 +232,7 @@ fn pixmaps_for_tray_icon(icon: &TrayIcon, scheme: ColorScheme) -> Vec<ArgbPixmap
             height,
             pixels,
         } => {
-            if !TrayIcon::valid_rgba(*width, *height, pixels) {
+            if !crate::widgets::valid_rgba(*width, *height, pixels) {
                 return Vec::new();
             }
             let mut argb = Vec::with_capacity(pixels.len());

@@ -23,6 +23,7 @@ thread_local! {
 struct WindowDelegateState {
     on_close_request: Option<Rc<dyn Fn() -> bool>>,
     closed: Cell<bool>,
+    report_focus: RefCell<Option<Rc<dyn Fn(bool)>>>,
 }
 
 define_class!(
@@ -37,11 +38,17 @@ define_class!(
     unsafe impl NSWindowDelegate for AppWindowDelegate {
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, notification: &NSNotification) {
+            self.report_focus(true);
             if let Some(obj) = notification.object()
                 && let Ok(window) = obj.downcast::<NSWindow>()
             {
                 super::menu_bar::on_window_became_key(Retained::as_ptr(&window) as usize);
             }
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _: &NSNotification) {
+            self.report_focus(false);
         }
 
         #[unsafe(method(windowShouldClose:))]
@@ -59,6 +66,7 @@ define_class!(
             {
                 super::menu_bar::on_window_closed(Retained::as_ptr(&window) as usize);
             }
+            self.report_focus(false);
             if !self.ivars().closed.replace(true) {
                 let remaining = OPEN_WINDOWS.with(|count| {
                     let next = count.get().saturating_sub(1);
@@ -75,6 +83,12 @@ define_class!(
 );
 
 impl AppWindowDelegate {
+    fn report_focus(&self, focused: bool) {
+        if let Some(report) = self.ivars().report_focus.borrow().as_ref() {
+            report(focused);
+        }
+    }
+
     pub(super) fn new(
         mtm: MainThreadMarker,
         on_close_request: Option<Rc<dyn Fn() -> bool>>,
@@ -82,6 +96,7 @@ impl AppWindowDelegate {
         let this = Self::alloc(mtm).set_ivars(WindowDelegateState {
             on_close_request,
             closed: Cell::new(false),
+            report_focus: Default::default(),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -650,6 +665,7 @@ impl Component for Window {
             initial_size: (initial_width, initial_height),
             on_input,
             on_close_request,
+            mut desktop,
             color_scheme_override,
             ..
         } = *self;
@@ -671,6 +687,27 @@ impl Component for Window {
             msg_send![super(window), initWithContentRect: rect, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
         };
 
+        // Kale retains the window until component cleanup, including after
+        // AppKit has already accepted a user-initiated close.
+        unsafe { window.setReleasedWhenClosed(false) };
+        desktop.bind_min_size(ctx, {
+            let window = window.clone();
+            let delegate = delegate.clone();
+            move |size| {
+                if delegate.ivars().closed.get() {
+                    return;
+                }
+                let min = NSSize::new(size.width.into(), size.height.into());
+                window.setContentMinSize(min);
+                let current = window.contentRectForFrameRect(window.frame()).size;
+                if current.width < min.width || current.height < min.height {
+                    window.setContentSize(NSSize::new(
+                        current.width.max(min.width),
+                        current.height.max(min.height),
+                    ));
+                }
+            }
+        });
         if window.ivars().on_input.borrow().is_some() {
             window.setAcceptsMouseMovedEvents(true);
         }
@@ -683,6 +720,21 @@ impl Component for Window {
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.center();
         window.makeKeyAndOrderFront(None);
+        let report = desktop.bind_focus(ctx, {
+            let window = window.clone();
+            let delegate = delegate.clone();
+            move || {
+                if !delegate.ivars().closed.get() {
+                    NSApplication::sharedApplication(mtm).activate();
+                    if window.isMiniaturized() {
+                        window.deminiaturize(None);
+                    }
+                    window.makeKeyAndOrderFront(None);
+                }
+            }
+        });
+        delegate.ivars().report_focus.replace(report);
+        delegate.report_focus(window.isKeyWindow());
         ctx.on_cleanup({
             let window = window.clone();
             move || {
@@ -696,8 +748,8 @@ impl Component for Window {
                         next
                     });
                     super::tray::on_window_count_changed(remaining);
+                    window.close();
                 }
-                window.orderOut(None);
                 drop(delegate);
             }
         });

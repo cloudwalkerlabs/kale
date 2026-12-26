@@ -26,7 +26,7 @@ use std::rc::Rc;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::SizeInt32;
 use windows::System::VirtualKey;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -35,8 +35,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, WM_ACTIVATEAPP,
-    WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE,
+    DestroyIcon, GetClientRect, GetForegroundWindow, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
+    IsIconic, IsWindowVisible, MINMAXINFO, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED,
+    SW_RESTORE, SendMessageW, SetForegroundWindow, ShowWindow, WM_ACTIVATE, WM_ACTIVATEAPP,
+    WM_GETMINMAXINFO, WM_NCDESTROY, WM_SETICON, WM_SHOWWINDOW, WM_SIZE,
 };
 use windows_core::{BOOL, IInspectable, Interface};
 
@@ -64,6 +66,30 @@ impl Lifecycle {
         })
     }
 
+    fn handle_message(&self, hwnd: HWND, message: u32, wparam: WPARAM) {
+        let window = hwnd.0 as usize;
+        match message {
+            WM_ACTIVATEAPP => self.active.set(wparam.0 != 0),
+            WM_SHOWWINDOW if wparam.0 != 0 && !unsafe { IsIconic(hwnd) }.as_bool() => {
+                self.visible.borrow_mut().insert(window);
+            }
+            WM_SHOWWINDOW | WM_NCDESTROY => {
+                self.visible.borrow_mut().remove(&window);
+            }
+            WM_SIZE => match wparam.0 as u32 {
+                SIZE_MINIMIZED => {
+                    self.visible.borrow_mut().remove(&window);
+                }
+                SIZE_RESTORED | SIZE_MAXIMIZED if unsafe { IsWindowVisible(hwnd) }.as_bool() => {
+                    self.visible.borrow_mut().insert(window);
+                }
+                _ => {}
+            },
+            _ => return,
+        }
+        self.publish();
+    }
+
     fn publish(&self) {
         let value = if self.visible.borrow().is_empty() {
             AppLifecycle::Background
@@ -76,7 +102,74 @@ impl Lifecycle {
     }
 }
 
-unsafe extern "system" fn lifecycle_message(
+#[derive(Default)]
+struct WindowState {
+    lifecycle: Option<Rc<Lifecycle>>,
+    min_size: Cell<ContentBounds>,
+    report_focus: RefCell<Option<Rc<dyn Fn(bool)>>>,
+    icon: Cell<Option<HICON>>,
+    closed: Cell<bool>,
+}
+
+impl WindowState {
+    fn set_icon(&self, hwnd: HWND, icon: Option<HICON>) {
+        if !self.closed.get() {
+            // AppWindow::SetIcon in naui takes a file path. Both HWND icon
+            // slots accept an in-memory HICON and borrow it until replaced.
+            let handle = LPARAM(icon.map_or(0, |icon| icon.0 as isize));
+            for slot in [ICON_SMALL, ICON_BIG] {
+                unsafe {
+                    SendMessageW(hwnd, WM_SETICON, Some(WPARAM(slot as usize)), Some(handle))
+                };
+            }
+        }
+        if let Some(previous) = self.icon.replace(icon) {
+            super::ignore_error(unsafe { DestroyIcon(previous) });
+        }
+    }
+}
+
+impl Drop for WindowState {
+    fn drop(&mut self) {
+        if let Some(icon) = self.icon.take() {
+            super::ignore_error(unsafe { DestroyIcon(icon) });
+        }
+    }
+}
+
+fn window_scale(hwnd: HWND) -> f32 {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+fn constrain_size(hwnd: HWND, min: ContentBounds, info: &mut MINMAXINFO) {
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        return;
+    }
+    let mut frame = RECT::default();
+    let mut client = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut frame) }.is_err()
+        || unsafe { GetClientRect(hwnd, &mut client) }.is_err()
+    {
+        return;
+    }
+    let scale = window_scale(hwnd);
+    let width = (min.width * scale).ceil() as i32;
+    let height = (min.height * scale).ceil() as i32;
+    // Track sizes include the non-client frame. Measure it on each request
+    // because the window can move between monitors with different DPI.
+    let chrome_width = (frame.right - frame.left - client.right).max(0);
+    let chrome_height = (frame.bottom - frame.top - client.bottom).max(0);
+    let track = &mut info.ptMinTrackSize;
+    if width > 0 {
+        track.x = track.x.max(width.saturating_add(chrome_width));
+    }
+    if height > 0 {
+        track.y = track.y.max(height.saturating_add(chrome_height));
+    }
+}
+
+unsafe extern "system" fn window_message(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
@@ -84,53 +177,129 @@ unsafe extern "system" fn lifecycle_message(
     id: usize,
     data: usize,
 ) -> LRESULT {
-    let lifecycle = unsafe { &*(data as *const Lifecycle) };
-    let window = hwnd.0 as usize;
-    match message {
-        WM_ACTIVATEAPP => lifecycle.active.set(wparam.0 != 0),
-        WM_SHOWWINDOW if wparam.0 != 0 && !unsafe { IsIconic(hwnd) }.as_bool() => {
-            lifecycle.visible.borrow_mut().insert(window);
+    // Keep the state alive across DefSubclassProc, which can dispatch
+    // nested messages, including destruction of the HWND.
+    let state = unsafe {
+        let ptr = data as *const WindowState;
+        Rc::increment_strong_count(ptr);
+        Rc::from_raw(ptr)
+    };
+    if message == WM_GETMINMAXINFO {
+        let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+        let min = state.min_size.get();
+        if min != ContentBounds::ZERO && lparam.0 != 0 {
+            constrain_size(hwnd, min, unsafe { &mut *(lparam.0 as *mut MINMAXINFO) });
         }
-        WM_SHOWWINDOW | WM_NCDESTROY => {
-            lifecycle.visible.borrow_mut().remove(&window);
-        }
-        WM_SIZE => match wparam.0 as u32 {
-            SIZE_MINIMIZED => {
-                lifecycle.visible.borrow_mut().remove(&window);
-            }
-            SIZE_RESTORED | SIZE_MAXIMIZED if unsafe { IsWindowVisible(hwnd) }.as_bool() => {
-                lifecycle.visible.borrow_mut().insert(window);
-            }
-            _ => {}
-        },
-        _ => return unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
+        return result;
     }
-    lifecycle.publish();
-    if message == WM_NCDESTROY {
+    if (message == WM_ACTIVATE || message == WM_NCDESTROY)
+        && let Some(report) = state.report_focus.borrow().as_ref()
+    {
+        report(message == WM_ACTIVATE && wparam.0 & 0xffff != 0);
+    }
+    if let Some(lifecycle) = &state.lifecycle {
+        lifecycle.handle_message(hwnd, message, wparam);
+    }
+    if message == WM_NCDESTROY && !state.closed.replace(true) {
+        state.set_icon(hwnd, None);
         input::remove(hwnd);
         unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(lifecycle_message), id);
-            drop(Rc::from_raw(data as *const Lifecycle));
+            let _ = RemoveWindowSubclass(hwnd, Some(window_message), id);
+            drop(Rc::from_raw(data as *const WindowState));
         }
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-fn watch_lifecycle(ctx: &SetupContext, window: &XamlWindow) {
-    let Some(lifecycle) = ctx.use_context(&LIFECYCLE).map(|signal| signal.read()) else {
-        return;
-    };
-    if let Ok(hwnd) = window
+fn watch_window(
+    ctx: &SetupContext,
+    window: &XamlWindow,
+    desktop: &mut crate::widgets::DesktopWindowProps,
+) -> (Rc<WindowState>, Option<HWND>) {
+    let state = Rc::new(WindowState {
+        lifecycle: ctx.use_context(&LIFECYCLE).map(|signal| signal.read()),
+        min_size: Cell::new(ContentBounds::ZERO),
+        report_focus: RefCell::new(None),
+        icon: Cell::new(None),
+        closed: Cell::new(false),
+    });
+    let Ok(hwnd) = window
         .cast::<IWindowNative>()
         .and_then(|native| unsafe { native.WindowHandle() })
-    {
-        let data = Rc::into_raw(lifecycle) as usize;
-        if !unsafe { SetWindowSubclass(hwnd, Some(lifecycle_message), data, data) }.as_bool() {
-            unsafe {
-                drop(Rc::from_raw(data as *const Lifecycle));
-            }
-            tracing::warn!("could not observe WinUI window lifecycle");
+    else {
+        return (state, None);
+    };
+    let data = Rc::into_raw(state.clone()) as usize;
+    if !unsafe { SetWindowSubclass(hwnd, Some(window_message), data, data) }.as_bool() {
+        unsafe {
+            drop(Rc::from_raw(data as *const WindowState));
         }
+        tracing::warn!("could not observe WinUI window lifecycle");
+        return (state, None);
+    }
+    desktop.bind_min_size(ctx, {
+        let state = state.clone();
+        let window = window.clone();
+        move |min| {
+            state.min_size.set(min);
+            let mut client = RECT::default();
+            if state.closed.get()
+                || unsafe { IsIconic(hwnd) }.as_bool()
+                || unsafe { GetClientRect(hwnd, &mut client) }.is_err()
+            {
+                return;
+            }
+            let scale = window_scale(hwnd);
+            let width = (min.width * scale).ceil() as i32;
+            let height = (min.height * scale).ceil() as i32;
+            let needs_width = width > 0 && client.right < width;
+            let needs_height = height > 0 && client.bottom < height;
+            if (needs_width || needs_height)
+                && let Ok(app_window) = window.AppWindow()
+            {
+                super::ignore_error(app_window.ResizeClient(SizeInt32 {
+                    Width: width.max(client.right),
+                    Height: height.max(client.bottom),
+                }));
+            }
+        }
+    });
+    desktop.bind_icon(ctx, {
+        let state = state.clone();
+        move |icon| {
+            if !state.closed.get() {
+                let icon = icon.and_then(|icon| {
+                    super::tray::hicon_from_rgba(icon.width, icon.height, &icon.pixels)
+                });
+                state.set_icon(hwnd, icon);
+            }
+        }
+    });
+    (state, Some(hwnd))
+}
+
+fn bind_window_focus(
+    ctx: &SetupContext,
+    hwnd: HWND,
+    state: &Rc<WindowState>,
+    desktop: &mut crate::widgets::DesktopWindowProps,
+) {
+    let report = desktop.bind_focus(ctx, {
+        let state = state.clone();
+        move || {
+            if !state.closed.get() {
+                unsafe {
+                    if IsIconic(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+        }
+    });
+    if let Some(report) = report {
+        report(unsafe { GetForegroundWindow() } == hwnd);
+        state.report_focus.replace(Some(report));
     }
 }
 
@@ -407,10 +576,7 @@ fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
     let scale = window
         .cast::<IWindowNative>()
         .and_then(|native| unsafe { native.WindowHandle() })
-        .map(|hwnd| {
-            let dpi = unsafe { GetDpiForWindow(hwnd) };
-            if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
-        })
+        .map(window_scale)
         .unwrap_or(1.0);
 
     if let Ok(app_window) = window.AppWindow() {
@@ -532,17 +698,19 @@ impl Component for Window {
             child,
             initial_size: (width, height),
             on_close_request,
+            mut desktop,
             on_input,
             color_scheme_override,
             ..
         } = *self;
 
         let window = XamlWindow::new().expect("failed to create WinUI Window");
-        watch_lifecycle(ctx, &window);
+
         if let Some(handler) = on_input {
             input::observe(ctx, &window, handler);
         }
         apply_initial_size(&window, width, height);
+        let (state, hwnd) = watch_window(ctx, &window, &mut desktop);
 
         if let Some(handler) = on_close_request
             && let Ok(app_window) = window.AppWindow()
@@ -572,8 +740,11 @@ impl Component for Window {
 
         ctx.on_cleanup({
             let window = window.clone();
+            let state = state.clone();
             move || {
-                super::ignore_error(window.Close());
+                if !state.closed.get() {
+                    super::ignore_error(window.Close());
+                }
             }
         });
 
@@ -748,6 +919,9 @@ impl Component for Window {
 
         ctx.boxed_child(child);
         super::ignore_error(window.Activate());
+        if let Some(hwnd) = hwnd {
+            bind_window_focus(ctx, hwnd, &state, &mut desktop);
+        }
         #[cfg(debug_assertions)]
         super::screenshot::maybe_schedule(&window, &super::to_element(&shell));
     }

@@ -136,7 +136,7 @@ fn tray_icon_pixel_size() -> i32 {
 
 /// Creates a Win32 `HICON` from top-down 32bpp BGRA pixel data.
 fn hicon_from_bgra(width: i32, height: i32, bgra: &[u8]) -> Option<HICON> {
-    if width <= 0 || height <= 0 || !TrayIcon::valid_rgba(width as u32, height as u32, bgra) {
+    if width <= 0 || height <= 0 || !crate::widgets::valid_rgba(width as u32, height as u32, bgra) {
         return None;
     }
     unsafe {
@@ -280,6 +280,24 @@ fn render_svg_to_hicon(
     }
 }
 
+pub(super) fn hicon_from_rgba(width: u32, height: u32, pixels: &[u8]) -> Option<HICON> {
+    if !crate::widgets::valid_rgba(width, height, pixels) {
+        return None;
+    }
+    let mut bgra = Vec::with_capacity(pixels.len());
+    for px in pixels.chunks_exact(4) {
+        let a = u16::from(px[3]);
+        let pr = ((u16::from(px[0]) * a + 127) / 255) as u8;
+        let pg = ((u16::from(px[1]) * a + 127) / 255) as u8;
+        let pb = ((u16::from(px[2]) * a + 127) / 255) as u8;
+        bgra.push(pb);
+        bgra.push(pg);
+        bgra.push(pr);
+        bgra.push(px[3]);
+    }
+    hicon_from_bgra(width as i32, height as i32, &bgra)
+}
+
 fn hicon_for_tray_icon(icon: &TrayIcon, scheme: ColorScheme) -> Option<(HICON, bool)> {
     let target_px = tray_icon_pixel_size();
     match icon {
@@ -308,20 +326,7 @@ fn hicon_for_tray_icon(icon: &TrayIcon, scheme: ColorScheme) -> Option<(HICON, b
             width,
             height,
             pixels,
-        } => {
-            let mut bgra = Vec::with_capacity(pixels.len());
-            for px in pixels.chunks_exact(4) {
-                let a = u16::from(px[3]);
-                let pr = ((u16::from(px[0]) * a + 127) / 255) as u8;
-                let pg = ((u16::from(px[1]) * a + 127) / 255) as u8;
-                let pb = ((u16::from(px[2]) * a + 127) / 255) as u8;
-                bgra.push(pb);
-                bgra.push(pg);
-                bgra.push(pr);
-                bgra.push(px[3]);
-            }
-            hicon_from_bgra(*width as i32, *height as i32, &bgra).map(|icon| (icon, true))
-        }
+        } => hicon_from_rgba(*width, *height, pixels).map(|icon| (icon, true)),
         TrayIcon::None => None,
     }
 }

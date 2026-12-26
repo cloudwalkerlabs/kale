@@ -72,7 +72,7 @@ impl TrayIcon {
     /// `pixels.len() != (width as usize) * (height as usize) * 4`.
     pub fn rgba(width: u32, height: u32, pixels: impl Into<Rc<[u8]>>) -> Self {
         let pixels = pixels.into();
-        if !Self::valid_rgba(width, height, &pixels) {
+        if !super::valid_rgba(width, height, &pixels) {
             return Self::None;
         }
         Self::Rgba {
@@ -80,15 +80,6 @@ impl TrayIcon {
             height,
             pixels,
         }
-    }
-
-    pub(crate) fn valid_rgba(width: u32, height: u32, pixels: &[u8]) -> bool {
-        width != 0
-            && height != 0
-            && (width as usize)
-                .checked_mul(height as usize)
-                .and_then(|n| n.checked_mul(4))
-                == Some(pixels.len())
     }
 
     /// Creates an empty icon (title-only status item).

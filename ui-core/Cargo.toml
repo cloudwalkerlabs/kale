@@ -20,7 +20,7 @@ appkit = [
     "dep:objc2-image-io",
     "dep:objc2-app-kit",
 ]
-gtk = ["dep:gtk4", "dep:glib", "dep:libc"]
+gtk = ["dep:gtk4", "dep:glib", "dep:libc", "dep:gdk4-x11", "dep:x11"]
 uikit = [
     "dep:objc2-user-notifications",
     "dep:objc2",
@@ -135,6 +135,10 @@ objc2-app-kit = { version = "0.3", optional = true, features = [
 gtk4 = { version = "0.9", optional = true, features = ["v4_12"] }
 glib = { version = "0.20", optional = true }
 libc = { version = "0.2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gdk4-x11 = { version = "0.9", optional = true, features = ["xlib"] }
+x11 = { version = "2.21", optional = true, features = ["xlib"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = { version = "0.6", optional = true }

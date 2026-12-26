@@ -22,6 +22,52 @@ Window::new("My App", root_view, 480.0, 360.0)
 - `title` is a `Signal<Value = String>` (it can update dynamically, e.g., to show an unsaved indicator).
 - `width` and `height` set the initial window size on desktop; on mobile they are ignored in favor of the screen size.
 
+### Desktop windows
+
+Keep a secondary window's open state in its parent. A user close can update that signal after checking for unsaved changes. An app action such as locking a vault can set it to false directly. In both cases `Show` disposes the window and its children on the next tick.
+
+```rust
+let open = ctx.create_signal(false);
+let settings_focus = FocusHandle::new(ctx);
+
+ctx.child(Show::new(
+    {
+        let open = open.clone();
+        move || open.read()
+    },
+    {
+        let open = open.clone();
+        let focus = settings_focus.clone();
+        move || {
+            let close = open.clone();
+            Box::new(
+                Window::new("Settings", Label::new("Preferences"), 640.0, 480.0)
+                    .min_size(480.0, 320.0)
+                    .focus_handle(focus.clone())
+                    .on_close_request(move || {
+                        close.update(false);
+                        true
+                    }),
+            )
+        }
+    },
+    || Box::new(()),
+));
+
+// In the Open Settings action
+open.update(true);
+settings_focus.request_focus();
+
+// In the Lock action
+open.update(false);
+```
+
+Use a separate `FocusHandle` for each window. `request_focus()` asks the OS to present it, including when it's already open. Observe `is_focused()` for actual activation. The OS can decline the request.
+
+`min_size` uses logical content pixels. For a changing layout, pass a `Signal<Value = ContentBounds>` to `min_size_signal`. A zero dimension leaves that axis to the native minimum.
+
+On Windows and X11, `.icon(move || WindowIcon::rgba(32, 32, pixels.clone()))` supplies a full-color icon. The signal returns `Option<WindowIcon>`. Use `None` to restore the default. On Wayland, match the application ID to the desktop entry with the installed icon. On macOS, set the application icon in the bundle.
+
 ### Window input
 
 Use `Window::on_input` to observe input across the window, including events handled by child controls. The callback runs on the UI thread. A button press still activates the button and a registered shortcut still runs.
@@ -44,6 +90,8 @@ ctx.child(
 - `InputEvent::Key` carries the native key code, modifiers and a logical `Key` when available. Use `TextEditor` for text from software keyboards and IMEs.
 - `InputEvent::Pointer` reports mouse or touch positions in logical pixels from the window's top-left corner. Track simultaneous contacts by their IDs until they end or are cancelled.
 - `InputEvent::Scroll` reports device-dependent increments on desktop and Android. Positive values scroll right and down. On iOS, touch scrolling produces pointer events.
+
+For idle tracking, share a timestamp signal across windows. Also observe `editor.user_edit_revision()` for accepted native edits, including IME composition that may arrive without a key event. App edits and selection changes leave this signal alone.
 
 For headless tests, `TestHarness::send_input("Editor", event)` delivers an event to the window observer and ticks the reactive scope. Use `tap_button` or `press_shortcut` to exercise the corresponding widget or shortcut separately.
 

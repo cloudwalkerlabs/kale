@@ -1,4 +1,4 @@
-use super::{ColorScheme, EdgeInsets, Key, KeyModifiers, Point};
+use super::{ColorScheme, EdgeInsets, FocusHandle, Key, KeyModifiers, Point};
 use kale_core::{BoxedComponent, Component, ContextKey, Signal};
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -40,6 +40,14 @@ impl ContentBounds {
             width: clean(width),
             height: clean(height),
         }
+    }
+}
+
+impl Signal for ContentBounds {
+    type Value = Self;
+
+    fn read(&self) -> Self {
+        *self
     }
 }
 
@@ -108,6 +116,62 @@ mod tests {
     }
 
     #[test]
+    fn window_icon_checks_dimensions_and_pixel_count() {
+        let icon = WindowIcon::rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
+        assert_eq!(icon.width(), 1);
+        assert_eq!(icon.height(), 1);
+        assert_eq!(icon.pixels(), &[10, 20, 30, 255]);
+        assert_eq!(Some(icon.clone()).read(), Some(icon));
+        assert!(WindowIcon::rgba(0, 1, vec![]).is_none());
+        assert!(WindowIcon::rgba(2, 1, vec![0; 4]).is_none());
+        assert!(WindowIcon::rgba(u32::MAX, u32::MAX, vec![]).is_none());
+    }
+
+    #[test]
+    fn bind_icon_deduplicates_equal_values() {
+        use kale_core::{ReactiveScope, SetupContext};
+        use std::cell::Cell;
+        use std::task::{Context, Waker};
+
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let unrelated = ctx.create_signal(0u32);
+        let first = WindowIcon::rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
+        let second = WindowIcon::rgba(1, 1, vec![9, 8, 7, 255]).unwrap();
+        let selected = ctx.create_signal(Some(first.clone()));
+        let updates = Rc::new(Cell::new(0usize));
+
+        let mut props = DesktopWindowProps {
+            icon: Some(Box::new({
+                let unrelated = unrelated.clone();
+                let selected = selected.clone();
+                move || {
+                    let _ = unrelated.read();
+                    selected.read()
+                }
+            })),
+            ..Default::default()
+        };
+        props.bind_icon(&ctx, {
+            let updates = updates.clone();
+            move |_| updates.set(updates.get() + 1)
+        });
+        assert_eq!(updates.get(), 1);
+
+        unrelated.update(1u32);
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(updates.get(), 1);
+
+        selected.update(Some(second));
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(updates.get(), 2);
+
+        selected.update(None);
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(updates.get(), 3);
+    }
+
+    #[test]
     fn content_bounds_sanitizes_negative_and_non_finite_values() {
         assert_eq!(
             ContentBounds::sanitized(1180.0, 720.0),
@@ -169,7 +233,126 @@ pub enum PointerButton {
 
 pub(crate) type InputHandler = Rc<dyn Fn(InputEvent)>;
 
+/// A full-color desktop window icon in straight-alpha RGBA order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowIcon {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: Rc<[u8]>,
+}
+
+impl WindowIcon {
+    /// Returns None for zero dimensions or a buffer of the wrong length.
+    pub fn rgba(width: u32, height: u32, pixels: impl Into<Rc<[u8]>>) -> Option<Self> {
+        let pixels = pixels.into();
+        valid_rgba(width, height, &pixels).then_some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+}
+
+impl Signal for WindowIcon {
+    type Value = Self;
+
+    fn read(&self) -> Self {
+        self.clone()
+    }
+}
+
+pub(crate) fn valid_rgba(width: u32, height: u32, pixels: &[u8]) -> bool {
+    width != 0
+        && height != 0
+        && (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            == Some(pixels.len())
+}
+
+#[derive(Default)]
+#[allow(dead_code)] // Mobile windows are sized and activated by the OS.
+pub(crate) struct DesktopWindowProps {
+    pub min_size: Option<Box<dyn Signal<Value = ContentBounds>>>,
+    pub icon: Option<Box<dyn Signal<Value = Option<WindowIcon>>>>,
+    pub focus: Option<FocusHandle>,
+}
+
+#[cfg(any(
+    test,
+    feature = "test-utils",
+    feature = "appkit",
+    feature = "gtk",
+    feature = "winui"
+))]
+impl DesktopWindowProps {
+    pub fn bind_focus(
+        &mut self,
+        ctx: &kale_core::SetupContext,
+        present: impl Fn() + 'static,
+    ) -> Option<Rc<dyn Fn(bool)>> {
+        let report = self.focus.take()?.bind(ctx, move |requested| {
+            if requested {
+                present();
+            }
+        })?;
+        Some(Rc::new(report))
+    }
+
+    pub fn bind_min_size(
+        &mut self,
+        ctx: &kale_core::SetupContext,
+        apply: impl Fn(ContentBounds) + 'static,
+    ) {
+        if let Some(size) = self.min_size.take() {
+            ctx.create_effect(move |_, previous| {
+                let size = size.read();
+                let next = ContentBounds::sanitized(size.width, size.height);
+                if previous != Some(next) {
+                    apply(next);
+                }
+                next
+            });
+        }
+    }
+
+    #[cfg(any(
+        test,
+        feature = "test-utils",
+        all(feature = "gtk", target_os = "linux"),
+        feature = "winui"
+    ))]
+    pub fn bind_icon(
+        &mut self,
+        ctx: &kale_core::SetupContext,
+        apply: impl Fn(Option<WindowIcon>) + 'static,
+    ) {
+        if let Some(icon) = self.icon.take() {
+            ctx.create_effect(move |_, previous| {
+                let next = icon.read();
+                if previous.as_ref() != Some(&next) {
+                    apply(next.clone());
+                }
+                next
+            });
+        }
+    }
+}
+
 pub struct CommonWindow<N> {
+    pub(crate) desktop: DesktopWindowProps,
     #[allow(dead_code)] // Unused in builds without a backend.
     pub(crate) on_input: Option<InputHandler>,
     pub(crate) title: Box<dyn Signal<Value = String>>,
@@ -193,6 +376,25 @@ pub trait Window: Component + Sized + 'static {
         width: f32,
         height: f32,
     ) -> Self;
+
+    /// Minimum desktop content size in logical pixels. Zero leaves that axis
+    /// to the native minimum. Ignored on mobile.
+    fn min_size(self, width: f32, height: f32) -> Self {
+        self.min_size_signal(move || ContentBounds::new(width, height))
+    }
+
+    /// Updates the desktop minimum as the layout changes. Negative and
+    /// non-finite dimensions are treated as zero.
+    fn min_size_signal(self, size: impl Signal<Value = ContentBounds> + 'static) -> Self;
+
+    /// Sets the per-window icon on Windows and X11. None restores the default.
+    /// Wayland and macOS use application-level icons.
+    fn icon(self, icon: impl Signal<Value = Option<WindowIcon>> + 'static) -> Self;
+
+    /// Requests desktop window activation and observes actual native focus.
+    /// The window manager may decline activation. Blur is ignored for windows.
+    /// Use a separate handle for keyboard focus within the window.
+    fn focus_handle(self, focus: FocusHandle) -> Self;
 
     /// Allows the window's direct content to extend under the system bars.
     /// Read [`CONTENT_INSETS`] to inset interactive elements as needed.
@@ -234,6 +436,7 @@ where
         height: f32,
     ) -> Self {
         Self {
+            desktop: Default::default(),
             title: Box::new(title),
             child: Box::new(child),
             initial_size: (width, height),
@@ -243,6 +446,21 @@ where
             on_input: None,
             color_scheme_override: None,
         }
+    }
+
+    fn min_size_signal(mut self, size: impl Signal<Value = ContentBounds> + 'static) -> Self {
+        self.desktop.min_size = Some(Box::new(size));
+        self
+    }
+
+    fn icon(mut self, icon: impl Signal<Value = Option<WindowIcon>> + 'static) -> Self {
+        self.desktop.icon = Some(Box::new(icon));
+        self
+    }
+
+    fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.desktop.focus = Some(focus);
+        self
     }
 
     fn edge_to_edge(mut self, enabled: bool) -> Self {
