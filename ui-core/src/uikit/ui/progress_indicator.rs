@@ -1,5 +1,5 @@
 use crate::Prop;
-use crate::widgets::{self, NativeView};
+use crate::widgets::{self, Color, Modifier, NativeView, WithModifier};
 use kale_core::{Component, SetupContext, Signal, SignalExt};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -17,6 +17,18 @@ pub enum ProgressIndicator {
 
 pub static PROP_PROGRESS: Prop<ProgressIndicator, Retained<UIProgressView>, f32> =
     Prop::new(|view, progress| view.setProgress(progress));
+
+static PROP_BAR_COLOR: Prop<ProgressIndicator, Retained<UIProgressView>, Color> =
+    Prop::new(|view, color| {
+        let color = super::label::native_color(color);
+        view.setProgressTintColor(Some(&color));
+    });
+
+static PROP_SPINNER_COLOR: Prop<ProgressIndicator, Retained<UIActivityIndicatorView>, Color> =
+    Prop::new(|view, color| {
+        let color = super::label::native_color(color);
+        unsafe { view.setColor(Some(&color)) };
+    });
 
 impl widgets::ProgressIndicator for ProgressIndicator {
     fn new_bar(value: impl Signal<Value = usize> + 'static) -> Self {
@@ -57,6 +69,28 @@ impl widgets::ProgressIndicator for ProgressIndicator {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         ))
+    }
+
+    fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        match self {
+            Self::Bar(bar) => Self::Bar(bar.bind_keyed("color", move |view, ctx| {
+                PROP_BAR_COLOR.bind(ctx, view, color);
+            })),
+            Self::Spinner(spinner) => {
+                Self::Spinner(spinner.bind_keyed("color", move |view, ctx| {
+                    PROP_SPINNER_COLOR.bind(ctx, view, color);
+                }))
+            }
+        }
+    }
+}
+
+impl WithModifier for ProgressIndicator {
+    fn modifier(self, modifier: Modifier) -> Self {
+        match self {
+            Self::Bar(bar) => Self::Bar(bar.modifier(modifier)),
+            Self::Spinner(spinner) => Self::Spinner(spinner.modifier(modifier)),
+        }
     }
 }
 

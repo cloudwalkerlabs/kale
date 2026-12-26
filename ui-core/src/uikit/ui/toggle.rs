@@ -1,6 +1,6 @@
 use crate::Prop;
 use crate::apple::action_target::ActionTarget;
-use crate::widgets::{self, NativeView};
+use crate::widgets::{self, Color, NativeView};
 use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, sel};
@@ -12,6 +12,10 @@ static CHECKED: Prop<Toggle, Retained<UISwitch>, bool> =
     Prop::new(|view, checked| view.setOn(checked));
 static ENABLED: Prop<Toggle, Retained<UISwitch>, bool> =
     Prop::new(|view, enabled| view.setEnabled(enabled));
+static ACCENT: Prop<Toggle, Retained<UISwitch>, Color> = Prop::new(|view, color| {
+    let color = super::label::native_color(color);
+    view.setOnTintColor(Some(&color));
+});
 
 impl widgets::Toggle for Toggle {
     fn new(
@@ -46,9 +50,18 @@ impl widgets::Toggle for Toggle {
             &super::VIEW_REGISTRY_KEY,
         )
         .bind(CHECKED, checked)
+        .bind_theme_default("accent", |view, ctx, theme| {
+            ACCENT.bind(ctx, view, move || theme.read().colors.accent);
+        })
     }
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
         self.bind(ENABLED, enabled)
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            ACCENT.bind(ctx, view, color);
+        })
     }
 }

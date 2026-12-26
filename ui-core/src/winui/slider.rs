@@ -1,15 +1,73 @@
-use crate::widgets::{self, NativeView};
-use kale_core::Signal;
+use crate::widgets::{self, Color, NativeView, shade_color};
+use kale_core::{SetupContext, Signal};
 use naui_winui3::Microsoft::UI::Xaml::Controls::Primitives::{
     RangeBase, RangeBaseValueChangedEventArgs, RangeBaseValueChangedEventHandler,
 };
-use naui_winui3::Microsoft::UI::Xaml::Controls::Slider as XamlSlider;
+use naui_winui3::Microsoft::UI::Xaml::Controls::{Control, Slider as XamlSlider};
+use naui_winui3::Microsoft::UI::Xaml::FrameworkElement;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use windows_core::{IInspectable, Interface, Ref};
 
 pub type Slider = NativeView<super::NativeViewHandle, XamlSlider>;
+
+const SLIDER_ACCENT_KEYS: [&str; 6] = [
+    "SliderTrackValueFill",
+    "SliderTrackValueFillPointerOver",
+    "SliderTrackValueFillPressed",
+    "SliderThumbBackground",
+    "SliderThumbBackgroundPointerOver",
+    "SliderThumbBackgroundPressed",
+];
+
+fn apply_slider_accent(view: &XamlSlider, color: Color, had_override: bool) -> bool {
+    if color == Color::Accent {
+        if had_override {
+            if let Ok(resources) = view.Resources() {
+                super::button::remove_resource_keys(&resources, &SLIDER_ACCENT_KEYS);
+            }
+            if let Ok(prop) = Control::ForegroundProperty() {
+                super::ignore_error(view.ClearValue(&prop));
+            }
+            if let Ok(fe) = view.cast::<FrameworkElement>() {
+                super::button::refresh_theme_resources(&fe);
+            }
+        }
+        return false;
+    }
+    let Ok(bg) = super::label::color_brush(color) else {
+        return had_override;
+    };
+    let hover = super::label::color_brush(shade_color(color, 0.10).unwrap_or(color))
+        .unwrap_or_else(|_| bg.clone());
+    let pressed = super::label::color_brush(shade_color(color, -0.14).unwrap_or(color))
+        .unwrap_or_else(|_| bg.clone());
+
+    if let Ok(resources) = view.Resources() {
+        super::button::set_resource_brush(&resources, "SliderTrackValueFill", &bg);
+        super::button::set_resource_brush(&resources, "SliderTrackValueFillPointerOver", &hover);
+        super::button::set_resource_brush(&resources, "SliderTrackValueFillPressed", &pressed);
+        super::button::set_resource_brush(&resources, "SliderThumbBackground", &bg);
+        super::button::set_resource_brush(&resources, "SliderThumbBackgroundPointerOver", &hover);
+        super::button::set_resource_brush(&resources, "SliderThumbBackgroundPressed", &pressed);
+    }
+    super::ignore_error(view.SetForeground(&bg));
+    if let Ok(fe) = view.cast::<FrameworkElement>() {
+        super::button::refresh_theme_resources(&fe);
+    }
+    true
+}
+
+fn bind_slider_accent(
+    view: XamlSlider,
+    ctx: &SetupContext,
+    color: impl Signal<Value = Color> + 'static,
+) {
+    ctx.create_effect(move |_, had_override: Option<bool>| {
+        apply_slider_accent(&view, color.read(), had_override.unwrap_or(false))
+    });
+}
 
 struct SliderCallback {
     suppress: Rc<Cell<bool>>,
@@ -133,5 +191,14 @@ impl widgets::Slider for Slider {
             Default::default(),
             &super::VIEW_REGISTRY_KEY,
         )
+        .bind_theme_default("accent", |view, ctx, theme| {
+            bind_slider_accent(view, ctx, move || theme.read().colors.accent);
+        })
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            bind_slider_accent(view, ctx, color);
+        })
     }
 }

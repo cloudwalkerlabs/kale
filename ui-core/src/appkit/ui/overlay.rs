@@ -9,9 +9,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSBackingStoreType, NSBox, NSBoxType,
-    NSButton, NSColor, NSFont, NSLayoutConstraint, NSMenu, NSMenuItem, NSModalResponse,
-    NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSAlert, NSAlertFirstButtonReturn, NSAppearanceCustomization, NSApplication,
+    NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSFont, NSLayoutConstraint, NSMenu,
+    NSMenuItem, NSModalResponse, NSTextField, NSView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -19,16 +20,39 @@ use objc2_foundation::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-fn host_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
+fn host_window(ctx: &SetupContext, mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    if let Some(window) = ctx.use_context(&super::window::HOST_WINDOW) {
+        return Some(window.read());
+    }
     let app = NSApplication::sharedApplication(mtm);
     app.keyWindow()
         .or_else(|| app.mainWindow())
         .or_else(|| app.windows().firstObject())
 }
 
+fn current_host_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    let app = NSApplication::sharedApplication(mtm);
+    app.keyWindow()
+        .or_else(|| app.mainWindow())
+        .or_else(|| app.windows().firstObject())
+}
+
+fn apply_override_appearance(
+    window: &NSWindow,
+    override_scheme: Option<crate::widgets::ColorScheme>,
+    parent: Option<&NSWindow>,
+) {
+    let appearance = override_scheme
+        .and_then(crate::appkit::appearance::appearance_for_scheme)
+        .or_else(|| parent.and_then(|p| p.appearance()));
+    window.setAppearance(appearance.as_deref());
+}
+
 impl AlertPlatform for super::platform::AppKit {
     fn mount_alert(ctx: &mut SetupContext, alert: Alert<Self>) {
         let mtm = MainThreadMarker::new().expect("must run on the main thread");
+        let enclosing_window = host_window(ctx, mtm);
+        let appearance_override = ctx.use_context(&crate::appkit::appearance::APPEARANCE_OVERRIDE);
         let open = alert.open.clone();
         let actions = Rc::new(alert.resolved_actions());
         let title = alert.title;
@@ -44,6 +68,18 @@ impl AlertPlatform for super::platform::AppKit {
                 }
             }
         });
+
+        if let Some(override_signal) = appearance_override.clone() {
+            let active = active.clone();
+            ctx.create_effect(move |_, _| {
+                let overridden = override_signal.read();
+                if let Some((_, sheet)) = active.borrow().as_ref() {
+                    let appearance =
+                        overridden.and_then(crate::appkit::appearance::appearance_for_scheme);
+                    sheet.setAppearance(appearance.as_deref());
+                }
+            });
+        }
 
         ctx.create_effect(move |_, _| {
             let should_open = open.read();
@@ -61,7 +97,12 @@ impl AlertPlatform for super::platform::AppKit {
                 let open_cb = open.clone();
                 let actions_cb = actions.clone();
                 let active_cb = active.clone();
-                if let Some(parent) = host_window(mtm) {
+                let parent = enclosing_window
+                    .clone()
+                    .or_else(|| current_host_window(mtm));
+                let overridden = appearance_override.as_ref().and_then(Signal::read);
+                apply_override_appearance(&ns_alert.window(), overridden, parent.as_deref());
+                if let Some(parent) = parent {
                     let sheet_window = ns_alert.window();
                     *active.borrow_mut() = Some((parent.clone(), sheet_window));
                     let block = RcBlock::new(move |response: NSModalResponse| {
@@ -130,6 +171,22 @@ struct AppKitSheetHandle {
 impl SheetPlatform for super::platform::AppKit {
     fn mount_sheet(ctx: &mut SetupContext, sheet: Sheet<Self>) {
         let mtm = MainThreadMarker::new().expect("must run on the main thread");
+        let enclosing_window = host_window(ctx, mtm);
+        let appearance_override = ctx.use_context(&crate::appkit::appearance::APPEARANCE_OVERRIDE);
+        let active_window: Rc<RefCell<Option<Retained<NSWindow>>>> = Rc::new(RefCell::new(None));
+        if let Some(override_signal) = appearance_override.clone() {
+            let active_window = active_window.clone();
+            ctx.create_effect(move |_, _| {
+                let overridden = override_signal.read();
+                if let Some(window) = active_window.borrow().as_ref() {
+                    let appearance =
+                        overridden.and_then(crate::appkit::appearance::appearance_for_scheme);
+                    window.setAppearance(appearance.as_deref());
+                }
+            });
+        }
+        let active_for_open = active_window.clone();
+        let active_for_close = active_window;
         bind_sheet(
             ctx,
             sheet,
@@ -156,10 +213,17 @@ impl SheetPlatform for super::platform::AppKit {
                 let delegate: Retained<SheetWindowDelegate> =
                     unsafe { msg_send![super(delegate), init] };
                 window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-                let parent = host_window(mtm);
+                let parent = enclosing_window
+                    .clone()
+                    .or_else(|| current_host_window(mtm));
+                let overridden = appearance_override.as_ref().and_then(Signal::read);
+                apply_override_appearance(&window, overridden, parent.as_deref());
+                *active_for_open.borrow_mut() = Some(window.clone());
                 if let Some(parent) = &parent {
                     let delegate_cb = delegate.clone();
+                    let active_cb = active_for_open.clone();
                     let block = RcBlock::new(move |_response: NSModalResponse| {
+                        let _ = active_cb.borrow_mut().take();
                         if !delegate_cb.ivars().dismissed.replace(true) {
                             (delegate_cb.ivars().on_dismiss)();
                         }
@@ -175,7 +239,8 @@ impl SheetPlatform for super::platform::AppKit {
                     delegate,
                 }
             },
-            |handle| {
+            move |handle| {
+                let _ = active_for_close.borrow_mut().take();
                 handle.delegate.ivars().dismissed.set(true);
                 handle.window.setDelegate(None);
                 if let Some(parent) = handle.parent {
@@ -283,7 +348,7 @@ impl ToastPlatform for super::platform::AppKit {
             let Some(item) = current.read() else {
                 return;
             };
-            let Some(parent) = host_window(mtm).and_then(|w| w.contentView()) else {
+            let Some(parent) = current_host_window(mtm).and_then(|w| w.contentView()) else {
                 return;
             };
 

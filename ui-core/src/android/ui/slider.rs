@@ -4,7 +4,7 @@
 use super::{SeekBarView, VIEW_REGISTRY_KEY};
 use crate::Prop;
 use crate::android::callback::new_callback;
-use crate::widgets::{self, NativeView};
+use crate::widgets::{self, COLOR_SCHEME, Color, NativeView};
 use jni::objects::{JObject, JValue};
 use kale_core::Signal;
 use std::ops::Range;
@@ -20,6 +20,12 @@ static PROP_RANGE: Prop<Slider, SeekBarView, Range<usize>> = Prop::new(|view, ra
     view.call_void("setMin", "(I)V", &[JValue::Int(0)]);
     view.call_void("setMax", "(I)V", &[JValue::Int(to_int(range.end))]);
     view.call_void("setMin", "(I)V", &[JValue::Int(to_int(range.start))]);
+});
+
+static PROP_ACCENT: Prop<Slider, SeekBarView, Color> = Prop::new(|view, color| {
+    let argb = super::label::native_color(&view.0, color);
+    super::label::apply_color_state_list(&view.0, "setProgressTintList", argb, 0.38);
+    super::label::apply_color_state_list(&view.0, "setThumbTintList", argb, 0.38);
 });
 
 fn to_int(value: usize) -> i32 {
@@ -67,5 +73,22 @@ impl widgets::Slider for Slider {
         // Range first, so the initial value is not clamped to the default 0..100.
         .bind(PROP_RANGE, range)
         .bind(PROP_VALUE, value)
+        .bind_theme_default("accent", |view, ctx, theme| {
+            let scheme = ctx.use_context(&COLOR_SCHEME);
+            PROP_ACCENT.bind(ctx, view, move || {
+                let _ = scheme.as_ref().map(Signal::read);
+                theme.read().colors.accent
+            });
+        })
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            let scheme = ctx.use_context(&COLOR_SCHEME);
+            PROP_ACCENT.bind(ctx, view, move || {
+                let _ = scheme.as_ref().map(Signal::read);
+                color.read()
+            });
+        })
     }
 }

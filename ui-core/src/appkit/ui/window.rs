@@ -5,7 +5,8 @@ use crate::widgets::{
     PointerButton, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use kale_core::{
-    BoxedComponent, Component, ComponentId, IntoSignal, SetupContext, Signal, StoredSignal,
+    BoxedComponent, Component, ComponentId, ContextKey, IntoSignal, SetupContext, Signal,
+    StoredSignal,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -187,6 +188,8 @@ fn scroll_wheel_delta(dx: f64, dy: f64) -> Option<Point> {
 }
 
 pub type Window = CommonWindow<Retained<NSView>>;
+
+pub(super) static HOST_WINDOW: ContextKey<Retained<NSWindow>> = ContextKey::new();
 
 apple_view_props! {
     Window on NSWindow {
@@ -611,6 +614,7 @@ impl Component for Window {
             initial_size: (initial_width, initial_height),
             on_input,
             on_close_request,
+            color_scheme_override,
             ..
         } = *self;
 
@@ -650,6 +654,19 @@ impl Component for Window {
                 drop(delegate);
             }
         });
+        ctx.set_static_context(&HOST_WINDOW, window.clone().into_super());
+        if let Some(scheme_override) = color_scheme_override {
+            let override_signal =
+                ctx.provide_context(&crate::appkit::appearance::APPEARANCE_OVERRIDE, None);
+            let window = window.clone();
+            ctx.create_effect(move |_, _| {
+                let overridden = scheme_override.read();
+                override_signal.update_if_changes(overridden);
+                let appearance =
+                    overridden.and_then(crate::appkit::appearance::appearance_for_scheme);
+                window.setAppearance(appearance.as_deref());
+            });
+        }
         crate::appkit::appearance::watch(
             ctx,
             window.clone().into_super().into_super().into_super(),

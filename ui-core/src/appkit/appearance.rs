@@ -11,6 +11,17 @@ use objc2_foundation::{
 use std::ffi::c_void;
 
 pub(super) static APPEARANCE: ContextKey<Retained<NSAppearance>> = ContextKey::new();
+pub(super) static APPEARANCE_OVERRIDE: ContextKey<Option<ColorScheme>> = ContextKey::new();
+
+pub(super) fn appearance_for_scheme(scheme: ColorScheme) -> Option<Retained<NSAppearance>> {
+    let name = unsafe {
+        match scheme {
+            ColorScheme::Light => NSAppearanceNameAqua,
+            ColorScheme::Dark => NSAppearanceNameDarkAqua,
+        }
+    };
+    NSAppearance::appearanceNamed(name)
+}
 
 pub(super) fn provide(
     ctx: &SetupContext,

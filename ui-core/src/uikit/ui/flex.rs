@@ -235,8 +235,20 @@ fn propose(space: AvailableSpace) -> CGFloat {
 
 fn size_that_fits(view: &UIView, width: CGFloat, height: CGFloat) -> CGSize {
     let size = view.sizeThatFits(CGSize::new(width, height));
+    // UIProgressView can echo CGFloat::MAX during a flex basis probe.
+    // Use its natural size on unbounded axes before converting to f32.
+    let measured = |value: CGFloat, axis: fn(CGSize) -> CGFloat| {
+        if value >= f32::MAX as CGFloat || !value.is_finite() {
+            axis(view.intrinsicContentSize()).max(0.0)
+        } else {
+            value
+        }
+    };
     // Round up so text is never truncated by a fractional frame.
-    CGSize::new(size.width.ceil(), size.height.ceil())
+    CGSize::new(
+        measured(size.width, |s| s.width).ceil(),
+        measured(size.height, |s| s.height).ceil(),
+    )
 }
 
 /// `view`'s whole size, padding included, for a container that isn't a Flex

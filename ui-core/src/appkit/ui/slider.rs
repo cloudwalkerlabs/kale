@@ -2,8 +2,7 @@ use std::ops::Range;
 
 use crate::Prop;
 use crate::apple::action_target::ActionTarget;
-use crate::widgets;
-use crate::widgets::NativeView;
+use crate::widgets::{self, Color, NativeView};
 use kale_core::Signal;
 use objc2::rc::Retained;
 use objc2::{ClassType, sel};
@@ -21,6 +20,15 @@ static PROP_VALUE: Prop<Slider, Retained<NSSlider>, usize> = Prop::new(|view, va
 static PROP_RANGE: Prop<Slider, Retained<NSSlider>, Range<usize>> = Prop::new(|view, range| {
     view.setMinValue(range.start as f64);
     view.setMaxValue(range.end as f64);
+});
+
+static PROP_ACCENT: Prop<Slider, Retained<NSSlider>, Color> = Prop::new(|view, color| {
+    if color == Color::Accent {
+        view.setTrackFillColor(None);
+    } else {
+        let native = super::label::native_color(color);
+        view.setTrackFillColor(Some(&native));
+    }
 });
 
 impl widgets::Slider for Slider {
@@ -61,5 +69,14 @@ impl widgets::Slider for Slider {
         // Range first, so the initial value is not clamped to the default 0..1.
         .bind(PROP_RANGE, range)
         .bind(PROP_VALUE, value)
+        .bind_theme_default("accent", |view, ctx, theme| {
+            PROP_ACCENT.bind(ctx, view, move || theme.read().colors.accent);
+        })
+    }
+
+    fn accent(self, color: impl Signal<Value = Color> + 'static) -> Self {
+        self.bind_keyed("accent", move |view, ctx| {
+            PROP_ACCENT.bind(ctx, view, color);
+        })
     }
 }

@@ -12,11 +12,11 @@ use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHa
 use naui_winui3::Microsoft::UI::Windowing::{AppWindow, AppWindowClosingEventArgs};
 use naui_winui3::Microsoft::UI::Xaml::Controls::{Border, Grid, PasswordBox, TextBox};
 use naui_winui3::Microsoft::UI::Xaml::Input::KeyEventHandler;
-use naui_winui3::Microsoft::UI::Xaml::Media::Brush;
+use naui_winui3::Microsoft::UI::Xaml::Media::{Brush, SolidColorBrush};
 use naui_winui3::Microsoft::UI::Xaml::{
     Application, ApplicationTheme, ElementTheme, FrameworkElement, HorizontalAlignment,
-    SizeChangedEventHandler, Thickness, UIElement, VerticalAlignment, Visibility,
-    Window as XamlWindow,
+    ResourceDictionary, SizeChangedEventHandler, Thickness, UIElement, VerticalAlignment,
+    Visibility, Window as XamlWindow,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +25,7 @@ use windows::Foundation::TypedEventHandler;
 use windows::Graphics::SizeInt32;
 use windows::System::VirtualKey;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardLayout, GetKeyboardState, HKL, MAPVK_VK_TO_VSC_EX, MapVirtualKeyExW,
@@ -35,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, WM_ACTIVATEAPP,
     WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE,
 };
-use windows_core::{IInspectable, Interface};
+use windows_core::{BOOL, IInspectable, Interface};
 
 mod input;
 
@@ -44,6 +45,7 @@ pub type Window = CommonWindow<super::NativeViewHandle>;
 pub(super) static LIFECYCLE: ContextKey<Rc<Lifecycle>> = ContextKey::new();
 pub(super) static ROOT_ELEMENT: ContextKey<FrameworkElement> = ContextKey::new();
 pub(super) static TOAST_OVERLAY: ContextKey<Border> = ContextKey::new();
+pub(super) static REQUESTED_THEME: ContextKey<ElementTheme> = ContextKey::new();
 
 pub(super) struct Lifecycle {
     signal: StoredSignal<AppLifecycle>,
@@ -162,13 +164,87 @@ fn page_background_brush() -> Option<Brush> {
     value.cast::<Brush>().ok()
 }
 
+fn page_background_brush_for_scheme(dark: bool) -> Option<Brush> {
+    if let Ok(app) = Application::Current()
+        && let Ok(resources) = app.Resources()
+        && let Ok(theme_dicts) = resources.ThemeDictionaries()
+        && let Ok(theme_key) =
+            windows::Foundation::PropertyValue::CreateString(&super::hstring(if dark {
+                "Dark"
+            } else {
+                "Light"
+            }))
+        && let Ok(dict_obj) = theme_dicts.Lookup(&theme_key)
+        && let Ok(dict) = dict_obj.cast::<ResourceDictionary>()
+        && let Ok(key) = windows::Foundation::PropertyValue::CreateString(&super::hstring(
+            "ApplicationPageBackgroundThemeBrush",
+        ))
+        && let Ok(value) = dict.Lookup(&key)
+        && let Ok(brush) = value.cast::<Brush>()
+    {
+        return Some(brush);
+    }
+    let brush = SolidColorBrush::new().ok()?;
+    let color = if dark {
+        windows::UI::Color {
+            A: 255,
+            R: 32,
+            G: 32,
+            B: 32,
+        }
+    } else {
+        windows::UI::Color {
+            A: 255,
+            R: 243,
+            G: 243,
+            B: 243,
+        }
+    };
+    brush.SetColor(color).ok()?;
+    brush.cast::<Brush>().ok()
+}
+
+fn apply_titlebar_dark_mode(window: &XamlWindow, dark: bool) {
+    if let Ok(hwnd) = window
+        .cast::<IWindowNative>()
+        .and_then(|native| unsafe { native.WindowHandle() })
+    {
+        let value = BOOL::from(dark);
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &raw const value as *const core::ffi::c_void,
+                core::mem::size_of::<BOOL>() as u32,
+            )
+        };
+    }
+}
+
+fn apply_root_background(root: &Border, dark: bool, is_override: bool) {
+    let brush = if is_override {
+        page_background_brush_for_scheme(dark).or_else(page_background_brush)
+    } else {
+        page_background_brush()
+    };
+    if let Some(brush) = brush {
+        super::ignore_error(root.SetBackground(&brush));
+    }
+}
+
 struct BoundsWatch {
     signal: StoredSignal<ContentBounds>,
     pending: Cell<Option<ContentBounds>>,
 }
 
+struct ThemeWatch {
+    signal: StoredSignal<ColorScheme>,
+    window: XamlWindow,
+    root: Border,
+}
+
 thread_local! {
-    static THEME_WATCHES: RefCell<HashMap<usize, StoredSignal<ColorScheme>>> = RefCell::new(HashMap::new());
+    static THEME_WATCHES: RefCell<HashMap<usize, ThemeWatch>> = RefCell::new(HashMap::new());
     static NEXT_THEME_WATCH: Cell<usize> = const { Cell::new(0) };
     static SHORTCUT_REGISTRIES: RefCell<HashMap<usize, Rc<ShortcutRegistry>>> = RefCell::new(HashMap::new());
     static NEXT_SHORTCUT_REGISTRY: Cell<usize> = const { Cell::new(0) };
@@ -281,27 +357,45 @@ fn color_scheme(view: &FrameworkElement) -> ColorScheme {
     }
 }
 
-fn watch_color_scheme(ctx: &SetupContext, view: &Border) {
-    let view = view
+fn watch_color_scheme(ctx: &SetupContext, window: &XamlWindow, view: &Border) {
+    let element = view
         .cast::<FrameworkElement>()
         .expect("border is a framework element");
-    let scheme = ctx.provide_context(&COLOR_SCHEME, color_scheme(&view));
+    let initial = color_scheme(&element);
+    let scheme = ctx.provide_context(&COLOR_SCHEME, initial);
+    apply_titlebar_dark_mode(window, initial == ColorScheme::Dark);
     let id = NEXT_THEME_WATCH.with(|next| next.replace(next.get() + 1));
-    THEME_WATCHES.with(|watches| watches.borrow_mut().insert(id, scheme));
-    let token = view.ActualThemeChanged(&TypedEventHandler::<FrameworkElement, IInspectable>::new(
-        move |sender, _| {
-            if let Some(sender) = sender.as_ref()
-                && let Some(scheme) =
-                    THEME_WATCHES.with(|watches| watches.borrow().get(&id).cloned())
-            {
-                scheme.update_if_changes(color_scheme(sender));
+    THEME_WATCHES.with(|watches| {
+        watches.borrow_mut().insert(
+            id,
+            ThemeWatch {
+                signal: scheme,
+                window: window.clone(),
+                root: view.clone(),
+            },
+        );
+    });
+    let token = element.ActualThemeChanged(
+        &TypedEventHandler::<FrameworkElement, IInspectable>::new(move |sender, _| {
+            if let Some(sender) = sender.as_ref() {
+                let next = color_scheme(sender);
+                THEME_WATCHES.with(|watches| {
+                    if let Some(watch) = watches.borrow().get(&id) {
+                        watch.signal.update_if_changes(next);
+                        apply_titlebar_dark_mode(&watch.window, next == ColorScheme::Dark);
+                        let is_override = sender
+                            .RequestedTheme()
+                            .is_ok_and(|t| t != ElementTheme::Default);
+                        apply_root_background(&watch.root, next == ColorScheme::Dark, is_override);
+                    }
+                });
             }
             Ok(())
-        },
-    ));
+        }),
+    );
     ctx.on_cleanup(move || {
         if let Ok(token) = token {
-            super::ignore_error(view.RemoveActualThemeChanged(token));
+            super::ignore_error(element.RemoveActualThemeChanged(token));
         }
         THEME_WATCHES.with(|watches| watches.borrow_mut().remove(&id));
     });
@@ -425,6 +519,7 @@ impl Component for Window {
             initial_size: (width, height),
             on_close_request,
             on_input,
+            color_scheme_override,
             ..
         } = *self;
 
@@ -511,9 +606,35 @@ impl Component for Window {
         };
         ctx.provide_context(&crate::widgets::LOCALE, locale);
         ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
+        let requested_theme = ctx.provide_context(&REQUESTED_THEME, ElementTheme::Default);
+        if let Some(scheme_override) = color_scheme_override {
+            let shell = shell.clone();
+            let root = root.clone();
+            let window = window.clone();
+            ctx.create_effect(move |_, _| {
+                let overridden = scheme_override.read();
+                let theme = match overridden {
+                    None => ElementTheme::Default,
+                    Some(ColorScheme::Light) => ElementTheme::Light,
+                    Some(ColorScheme::Dark) => ElementTheme::Dark,
+                };
+                requested_theme.update_if_changes(theme);
+                super::ignore_error(shell.SetRequestedTheme(theme));
+                let effective_dark = match overridden {
+                    Some(ColorScheme::Dark) => true,
+                    Some(ColorScheme::Light) => false,
+                    None => root
+                        .cast::<FrameworkElement>()
+                        .map(|fe| color_scheme(&fe) == ColorScheme::Dark)
+                        .unwrap_or(false),
+                };
+                apply_titlebar_dark_mode(&window, effective_dark);
+                apply_root_background(&root, effective_dark, overridden.is_some());
+            });
+        }
         let toast = crate::widgets::provide_toast(ctx);
         ctx.child(crate::widgets::ToastHost::<super::WinUI>::new(toast));
-        watch_color_scheme(ctx, &root);
+        watch_color_scheme(ctx, &window, &root);
         watch_content_bounds(ctx, &root, ContentBounds::sanitized(width, height));
 
         let shortcuts = Rc::new(ShortcutRegistry::new());

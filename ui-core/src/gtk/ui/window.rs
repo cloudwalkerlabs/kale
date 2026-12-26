@@ -1,13 +1,14 @@
 use crate::Prop;
 use crate::widgets::{
-    CONTENT_BOUNDS, CommonWindow, ContentBounds, InputEvent, Key, KeyModifiers, KeyShortcut,
-    Modifier, NativeView, NativeViewRegistry, Point, PointerButton, PointerPhase,
-    SHORTCUT_REGISTRY, ShortcutRegistry,
+    COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds, InputEvent, Key,
+    KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, Point, PointerButton,
+    PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use glib::object::Cast;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use kale_core::{BoxedComponent, Component, ComponentId, SetupContext};
+use kale_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 pub type Window = CommonWindow<gtk4::Widget>;
@@ -169,14 +170,78 @@ pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
     .setup_in_component(ctx);
 }
 
+// GtkSettings belongs to the display. Restore the most recent remaining
+// override when a window closes or returns to the system preference.
+fn update_display_scheme(window: ComponentId, scheme: Option<ColorScheme>) {
+    thread_local! {
+        static OVERRIDES: RefCell<Vec<(ComponentId, ColorScheme)>> = const { RefCell::new(Vec::new()) };
+    }
+    let change = OVERRIDES.with_borrow_mut(|overrides| {
+        let previous = overrides.last().map(|(_, scheme)| *scheme);
+        overrides.retain(|(owner, _)| *owner != window);
+        if let Some(scheme) = scheme {
+            overrides.push((window, scheme));
+        }
+        let current = overrides.last().map(|(_, scheme)| *scheme);
+        (current != previous).then_some(current)
+    });
+    if let Some(scheme) = change {
+        apply_gtk_color_scheme_override(scheme);
+    }
+}
+
+fn apply_gtk_color_scheme_override(scheme: Option<ColorScheme>) {
+    let Some(settings) = gtk4::Settings::default() else {
+        return;
+    };
+    // GTK 4.20+ prefers `gtk-interface-color-scheme` (`GtkInterfaceColorScheme`)
+    // over `gtk-application-prefer-dark-theme`.
+    if let Some(pspec) = settings.find_property("gtk-interface-color-scheme")
+        && let Some(enum_class) = glib::EnumClass::with_type(pspec.value_type())
+    {
+        match scheme {
+            None => settings.reset_property("gtk-interface-color-scheme"),
+            Some(ColorScheme::Dark) => {
+                if let Some(val) = enum_class.to_value_by_nick("dark") {
+                    settings.set_property_from_value("gtk-interface-color-scheme", &val);
+                }
+            }
+            Some(ColorScheme::Light) => {
+                if let Some(val) = enum_class.to_value_by_nick("light") {
+                    settings.set_property_from_value("gtk-interface-color-scheme", &val);
+                }
+            }
+        }
+        return;
+    }
+    match scheme {
+        None => {
+            settings.reset_property("gtk-application-prefer-dark-theme");
+            settings.reset_property("gtk-theme-name");
+        }
+        Some(ColorScheme::Dark) => {
+            settings.reset_property("gtk-theme-name");
+            settings.set_gtk_application_prefer_dark_theme(true);
+        }
+        Some(ColorScheme::Light) => {
+            settings.set_gtk_application_prefer_dark_theme(false);
+            if let Some(theme) = settings.gtk_theme_name() {
+                let lower = theme.to_ascii_lowercase();
+                if lower.ends_with("-dark") {
+                    let base = &theme[..theme.len() - 5];
+                    if !base.is_empty() {
+                        settings.set_gtk_theme_name(Some(base));
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
         ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
-        let toast = crate::widgets::provide_toast(ctx);
-        ctx.child(crate::widgets::ToastHost::<super::platform::Gtk>::new(
-            toast,
-        ));
         let locale = std::env::var("LC_ALL")
             .or_else(|_| std::env::var("LANG"))
             .ok()
@@ -196,8 +261,34 @@ impl Component for Window {
             initial_size: (initial_width, initial_height),
             on_close_request,
             on_input,
+            color_scheme_override,
             ..
         } = *self;
+
+        if let Some(scheme_override) = color_scheme_override {
+            let scheme_override: Rc<dyn Signal<Value = Option<ColorScheme>>> =
+                Rc::from(scheme_override);
+            let host_scheme = ctx.use_context(&COLOR_SCHEME);
+            let override_for_scheme = scheme_override.clone();
+            ctx.set_context(&COLOR_SCHEME, move || {
+                override_for_scheme.read().unwrap_or_else(|| {
+                    host_scheme
+                        .as_ref()
+                        .map(Signal::read)
+                        .unwrap_or(ColorScheme::Light)
+                })
+            });
+            let window = ctx.component_id();
+            ctx.create_effect(move |_, _| {
+                update_display_scheme(window, scheme_override.read());
+            });
+            ctx.on_cleanup(move || update_display_scheme(window, None));
+        }
+
+        let toast = crate::widgets::provide_toast(ctx);
+        ctx.child(crate::widgets::ToastHost::<super::platform::Gtk>::new(
+            toast,
+        ));
 
         let app_window = NativeView::from_parts(
             move |ctx| {

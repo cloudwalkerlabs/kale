@@ -136,6 +136,10 @@ fn brand_dark_theme() -> Theme {
 
 fn app(ctx: &mut SetupContext) {
     let selected_tab = ctx.create_signal(initial_tab());
+    let preference = ctx
+        .use_context(&THEME_PREFERENCE)
+        .map(|s| s.read())
+        .unwrap_or_else(|| ctx.create_signal(ThemePreference::System));
     ctx.child(
         Window::new(
             "Widgets demo",
@@ -157,7 +161,12 @@ fn app(ctx: &mut SetupContext) {
             460.0,
             780.0,
         )
-        .edge_to_edge(false),
+        .edge_to_edge(false)
+        .color_scheme_override(move || match preference.read() {
+            ThemePreference::System => None,
+            ThemePreference::Light => Some(ColorScheme::Light),
+            ThemePreference::Dark => Some(ColorScheme::Dark),
+        }),
     );
 }
 
@@ -759,6 +768,55 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
         let name_editor = TextEditor::new(ctx, "Alex Rivera");
         let saved_name = ctx.create_signal("Alex Rivera".to_string());
         let nested_count = ctx.create_signal(0usize);
+        let auto_lock = ctx.create_signal(true);
+        let custom_toggle = ctx.create_signal(true);
+        let strength = ctx.create_signal(65usize);
+        let alert_open = ctx.create_signal(false);
+        let sheet_open = ctx.create_signal(false);
+
+        ctx.child(
+            Alert::new(
+                alert_open.clone(),
+                "Theme Override Preview",
+                "This native alert follows the window's live color scheme override.",
+            )
+            .action("Done", AlertActionRole::Default, || {}),
+        );
+        let close_sheet = sheet_open.clone();
+        ctx.child(Sheet::new(sheet_open.clone(), move |ctx| {
+            let close = close_sheet.clone();
+            let theme = use_theme(ctx);
+            Flex::new(
+                FlexProps {
+                    direction: FlexDirection::Column,
+                    align_items: AlignItems::Stretch,
+                    gap: FlexUnit::Absolute(12),
+                    ..Default::default()
+                }
+                .into_signal(),
+            )
+            .modifier(Modifier::new().paddings(EdgeInsets::all(20)))
+            .surface_style(move || SurfaceStyle {
+                background: Some(
+                    theme
+                        .as_ref()
+                        .map(|t| t.read().colors.surface)
+                        .unwrap_or(Color::Background),
+                ),
+                ..Default::default()
+            })
+            .with_child(|_| {
+                Label::new("Native Sheet")
+                    .font_size(18.0)
+                    .font_weight(FontWeight::Bold.into_signal())
+            })
+            .with_child(|_| {
+                Label::new("Sheet chrome and content follow Window::color_scheme_override live.")
+            })
+            .with_child(move |_| {
+                Button::new("Close", move || close.update(false)).role(ButtonRole::Primary)
+            })
+        }));
 
         let bg_theme = theme.clone();
         let pad_theme = theme.clone();
@@ -844,6 +902,127 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                                 ctx.child(row);
                             }
                         })
+                        .with_child({
+                            let alert_open = alert_open.clone();
+                            let sheet_open = sheet_open.clone();
+                            move |_| {
+                                let alert_open = alert_open.clone();
+                                let sheet_open = sheet_open.clone();
+                                Flex::new(
+                                    FlexProps {
+                                        direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        gap: FlexUnit::Absolute(8),
+                                        ..Default::default()
+                                    }
+                                    .into_signal(),
+                                )
+                                .with_child(move |_| {
+                                    Button::new("Preview Alert", move || alert_open.update(true))
+                                })
+                                .with_child(move |_| {
+                                    Button::new("Preview Sheet", move || sheet_open.update(true))
+                                })
+                            }
+                        })
+                    })
+                }
+            })
+            .with_child({
+                let auto_lock = auto_lock.clone();
+                let custom_toggle = custom_toggle.clone();
+                let strength = strength.clone();
+                move |_| {
+                    themed_card(move |ctx| {
+                        let theme = use_theme(ctx).expect("controls card theme");
+                        let gap_t = theme.clone();
+                        let strength_color = move |val: usize| match val {
+                            0..=39 => Color::rgba(0.85, 0.22, 0.22, 1.0),
+                            40..=74 => Color::rgba(0.90, 0.60, 0.12, 1.0),
+                            _ => Color::rgba(0.16, 0.66, 0.36, 1.0),
+                        };
+                        let strength_label = move |val: usize| match val {
+                            0..=39 => "Weak",
+                            40..=74 => "Fair",
+                            _ => "Strong",
+                        };
+                        Flex::new(move || FlexProps {
+                            direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            gap: FlexUnit::Absolute(gap_t.read().spacing.sm),
+                            ..Default::default()
+                        })
+                        .with_child(|_| themed_card_title("Security Controls"))
+                        .with_child({
+                            let auto_lock = auto_lock.clone();
+                            let custom_toggle = custom_toggle.clone();
+                            move |_| {
+                                let on_auto_lock = auto_lock.clone();
+                                let on_custom = custom_toggle.clone();
+                                Flex::new(
+                                    FlexProps {
+                                        direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        gap: FlexUnit::Absolute(12),
+                                        ..Default::default()
+                                    }
+                                    .into_signal(),
+                                )
+                                .with_child(move |_| {
+                                    Toggle::new(auto_lock, move |v| on_auto_lock.update(v))
+                                })
+                                .with_child(|_| Label::new("Theme"))
+                                .with_child(move |_| {
+                                    Toggle::new(custom_toggle, move |v| on_custom.update(v))
+                                        .accent(Color::rgba(0.16, 0.66, 0.36, 1.0).into_signal())
+                                })
+                                .with_child(|_| Label::new("Green override"))
+                            }
+                        })
+                        .with_child({
+                            let strength = strength.clone();
+                            move |_| {
+                                themed_body(move || {
+                                    let val = strength.read();
+                                    format!("Password strength: {}% ({})", val, strength_label(val))
+                                })
+                            }
+                        })
+                        .with_child({
+                            let strength = strength.clone();
+                            move |_| {
+                                let on_slide = strength.clone();
+                                Slider::new(strength, (0..100).into_signal(), move |v| {
+                                    on_slide.update(v)
+                                })
+                            }
+                        })
+                        .with_child({
+                            let strength = strength.clone();
+                            move |_| {
+                                let strength_for_bar = strength.clone();
+                                let strength_for_color = strength.clone();
+                                let strength_for_spinner = strength;
+                                Flex::new(
+                                    FlexProps {
+                                        direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        gap: FlexUnit::Absolute(10),
+                                        ..Default::default()
+                                    }
+                                    .into_signal(),
+                                )
+                                .with_child(move |scope| {
+                                    ProgressIndicator::new_bar(strength_for_bar)
+                                        .color(move || strength_color(strength_for_color.read()))
+                                        .modifier(Modifier::new().with(scope.flex_grow(), 1.0f32))
+                                })
+                                .with_child(move |_| {
+                                    ProgressIndicator::new_spinner()
+                                        .color(move || strength_color(strength_for_spinner.read()))
+                                })
+                            }
+                        })
                     })
                 }
             })
@@ -894,8 +1073,9 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                                     })
                                     .with_child(move |_| {
                                         TextInput::new(name_editor)
+                                            .single_line(true)
                                             .placeholder("Enter display name")
-                                            .modifier(Modifier::new().height(36usize))
+                                            .modifier(Modifier::new().height(44usize))
                                     }),
                                 );
                             }
@@ -1115,7 +1295,7 @@ fn palette_choice(
                         .font_weight(FontWeight::Medium.into_signal())
                         .color(move || {
                             if pref_text.read() == option {
-                                Color::rgba(1.0, 1.0, 1.0, 1.0)
+                                color_t.read().colors.on_accent
                             } else {
                                 color_t.read().colors.text_primary
                             }

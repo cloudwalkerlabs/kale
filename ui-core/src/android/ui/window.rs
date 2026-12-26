@@ -1,14 +1,17 @@
 use super::{ContentFrame, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
 use crate::widgets::{
-    CONTENT_BOUNDS, CONTENT_INSETS, CommonWindow, ContentBounds, EdgeInsets, InputEvent,
-    InputHandler, Key, KeyModifiers, Modifier, NativeView, NativeViewRegistry, Point,
-    PointerButton, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry, WINDOW_INSETS, WindowInsets,
+    COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, ColorScheme, CommonWindow, ContentBounds,
+    EdgeInsets, InputEvent, InputHandler, Key, KeyModifiers, Modifier, NativeView,
+    NativeViewRegistry, Point, PointerButton, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
+    WINDOW_INSETS, WindowInsets,
 };
 use jni::objects::{JClass, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{Env, EnvUnowned};
-use kale_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal, StoredSignal};
+use kale_core::{
+    BoxedComponent, Component, ComponentId, ContextKey, SetupContext, Signal, StoredSignal,
+};
 use std::ffi::c_void;
 use std::rc::Rc;
 
@@ -16,6 +19,17 @@ use std::rc::Rc;
 /// The initial size is ignored.
 pub type Window = CommonWindow<JavaObject>;
 const CLASS: &str = "io/cloudwalkerlabs/kale/KaleWindowLayout";
+const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
+
+pub(super) static COLOR_SCHEME_OVERRIDE: ContextKey<Option<ColorScheme>> = ContextKey::new();
+
+pub(super) fn override_mode_int(scheme: Option<ColorScheme>) -> i32 {
+    match scheme {
+        None => -1,
+        Some(ColorScheme::Light) => 0,
+        Some(ColorScheme::Dark) => 1,
+    }
+}
 
 struct WindowBinding {
     on_input: Option<InputHandler>,
@@ -238,9 +252,54 @@ impl Component for Window {
             child,
             edge_to_edge,
             on_input,
+            color_scheme_override,
             ..
         } = *self;
         let activity = super::activity(ctx);
+
+        if let Some(scheme_override) = color_scheme_override {
+            let scheme_override: Rc<dyn Signal<Value = Option<ColorScheme>>> =
+                Rc::from(scheme_override);
+            let host_scheme = ctx.use_context(&COLOR_SCHEME);
+            let override_for_ctx = scheme_override.clone();
+            ctx.set_context(&COLOR_SCHEME_OVERRIDE, move || override_for_ctx.read());
+            let override_for_scheme = scheme_override.clone();
+            let host_for_scheme = host_scheme.clone();
+            ctx.set_context(&COLOR_SCHEME, move || {
+                override_for_scheme.read().unwrap_or_else(|| {
+                    host_for_scheme
+                        .as_ref()
+                        .map(Signal::read)
+                        .unwrap_or(ColorScheme::Light)
+                })
+            });
+            let activity_for_effect = activity.clone();
+            ctx.create_effect(move |_, _| {
+                let overridden = scheme_override.read();
+                let _ = host_scheme.as_ref().map(Signal::read);
+                crate::android::java::call_static_void(
+                    DIALOGS_CLASS,
+                    "setWindowColorSchemeOverride",
+                    "(Landroid/app/Activity;I)V",
+                    &[
+                        JValue::Object(activity_for_effect.as_obj()),
+                        JValue::Int(override_mode_int(overridden)),
+                    ],
+                );
+            });
+            let activity_for_cleanup = activity.clone();
+            ctx.on_cleanup(move || {
+                crate::android::java::call_static_void(
+                    DIALOGS_CLASS,
+                    "setWindowColorSchemeOverride",
+                    "(Landroid/app/Activity;I)V",
+                    &[
+                        JValue::Object(activity_for_cleanup.as_obj()),
+                        JValue::Int(-1),
+                    ],
+                );
+            });
+        }
 
         let frame = ContentFrame(super::new_view(ctx, CLASS));
         connect_window(ctx, &frame, edge_to_edge, true, on_input);

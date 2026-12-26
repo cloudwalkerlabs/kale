@@ -3,7 +3,7 @@ use crate::android::{JavaObject, java};
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
 use jni::Env;
 use jni::objects::JValue;
-use kale_core::SetupContext;
+use kale_core::{SetupContext, Signal};
 
 const CLASS: &str = "io/cloudwalkerlabs/kale/KaleTabView";
 
@@ -53,6 +53,18 @@ impl TabPlatform for super::platform::Android {
                         }
                     },
                 );
+                if let Some(scheme_override) = ctx.use_context(&super::window::COLOR_SCHEME_OVERRIDE)
+                {
+                    let native_for_theme = native.clone();
+                    ctx.create_effect(move |_, _| {
+                        let mode = super::window::override_mode_int(scheme_override.read());
+                        native_for_theme.call_void(
+                            "applyColorSchemeOverride",
+                            "(I)V",
+                            &[JValue::Int(mode)],
+                        );
+                    });
+                }
                 native
             },
             |view: JavaObject| view,

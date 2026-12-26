@@ -182,8 +182,11 @@ Inside a `ThemeProvider`, participating stock controls automatically inherit the
 | `Label` | `font_size` | `theme.typography.body.font_size` | Native label size | Layout-invalidating |
 | `Label` | `font_weight` | `theme.typography.body.font_weight` | Native label weight | Layout-invalidating |
 | `Button` (`ButtonRole::Primary`) | `accent` | `theme.colors.accent` | Native primary accent | Paint-only |
+| `Toggle` | `accent` | `theme.colors.accent` | Native switch accent | Paint-only |
+| `Slider` | `accent` | `theme.colors.accent` | Native slider accent | Paint-only |
 | `TextInput` | `color` | `theme.colors.text_primary` | Native text color | Paint-only |
 | `TextInput` | `placeholder_color` | `theme.colors.text_secondary` | Native placeholder color | Paint-only |
+| `ProgressIndicator` | `color` | *(explicit only)* | Native bar/spinner color | Paint-only |
 
 Key rules:
 - **Per-property precedence**: Setting one property (for example `.color(...)` on a `Label`) overrides only that property; the remaining unset properties continue to inherit from the nearest `ThemeProvider`.
@@ -205,29 +208,54 @@ Label::new("Settings")
 Label::new("Muted caption")
     .color(move || theme.read().colors.text_secondary)
 
-// Primary button inherits theme.colors.accent; explicit .accent(...) wins:
+// Primary button, Toggle, and Slider inherit theme.colors.accent; explicit .accent(...) wins:
 Button::new("Save", on_save).role(ButtonRole::Primary)
+Toggle::new(auto_lock, on_toggle)
+Slider::new(length, (8..64).into_signal(), on_slide)
+
+// ProgressIndicator tints bars and spinners with an explicit semantic or sRGB color:
+ProgressIndicator::new_bar(strength).color(move || strength_color(strength.read()))
+ProgressIndicator::new_spinner().color(move || theme.read().colors.accent)
 
 // TextInput inherits colors.text_primary and colors.text_secondary:
 TextInput::new(editor).placeholder("Enter display name")
 ```
 
+### 3a. Per-Window Color-Scheme Override
+
+When an app offers an explicit **System / Light / Dark** preference, attach `.color_scheme_override(...)` to `Window` so native title bars, navigation/tab chrome, alerts, and sheets switch live alongside your `ThemeProvider`:
+
+```rust
+Window::new("Vault", app_content, 900.0, 640.0)
+    .color_scheme_override(move || match pref.read() {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(ColorScheme::Light),
+        ThemePreference::Dark => Some(ColorScheme::Dark),
+    })
+```
+
+Passing `Some(ColorScheme::Light)` or `Some(ColorScheme::Dark)` updates the native window appearance without restarting the app. Passing `None` restores the system preference.
+
+GTK shares native appearance across the display. The most recent active override controls native styling for all windows. Returning to System or closing that window restores the previous active override, or the system preference if none remain. GTK 4.20 and later use `gtk-interface-color-scheme`. Earlier versions use `gtk-application-prefer-dark-theme`.
+
+Android updates system bars, the window background, tabs, and dialogs. An open alert is recreated with the new native theme while its open signal stays true.
+
 #### Per-Backend Native Behavior
 
 All five backends apply theme properties directly to the underlying native view while keeping native interaction states visible:
 
-| Backend | `Label` | `ButtonRole::Primary` | `TextInput` | Preserved Native States |
-| --- | --- | --- | --- | --- |
-| **AppKit (macOS)** | `NSTextField` color & font | `NSButton::setBezelColor` | `NSTextView` text, caret & placeholder colors (transparent background) | Bezel hover/pressed/disabled/focus (accent shows when window is active); first responder, selection & IME |
-| **UIKit (iOS)** | `UILabel` color & font | `UIButton` tint background & contrasting title colors | `UITextView` text & placeholder colors (clear background) | Highlighted/disabled states; first responder, selection & marked text |
-| **Android (View)** | `TextView` color, size & typeface | `Button` 2-state `ColorStateList` background tint & contrasting text | `KaleEditText` 2-state `ColorStateList` text & hint | Ripple on press/focus, dimmed disabled state, selection & `SPAN_COMPOSING` |
-| **GTK 4** | `gtk4::Label` CSS & Pango attributes | `button.suggested-action` scoped CSS | `gtk4::TextView` & placeholder CSS (transparent background) | `:focus-visible` outline, hover/active/disabled states, buffer & IME preedit |
-| **WinUI 3 (Windows)** | `TextBlock` foreground, size & weight | `AccentButtonStyle` + per-control brush resources | `TextBox` foreground, placeholder & transparent background resources | Fluent focus visual, hover/pressed/disabled states, focus, selection & IME |
+| Backend | `Label` | `ButtonRole::Primary` | `Toggle` / `Slider` | `ProgressIndicator` | `TextInput` | Preserved Native States |
+| --- | --- | --- | --- | --- | --- | --- |
+| **AppKit (macOS)** | `NSTextField` color & font | `NSButton::setBezelColor` | `NSSwitch` themed track/knob layers; `NSSlider::setTrackFillColor` | Core Graphics tinted bar / spinner | `NSTextView` text, caret & placeholder colors (transparent background) | Hover/pressed/disabled/focus; first responder, selection & IME |
+| **UIKit (iOS)** | `UILabel` color & font | `UIButton` tint background & contrasting title colors | `UISwitch::setOnTintColor`; `UISlider::setMinimumTrackTintColor` | `UIProgressView::setProgressTintColor`; `UIActivityIndicatorView::setColor` | `UITextView` text & placeholder colors (clear background) | Highlighted/disabled states; first responder, selection & marked text |
+| **Android (View)** | `TextView` color, size & typeface | `Button` 2-state `ColorStateList` background tint & contrasting text | `Switch` 4-state thumb/track tint; `SeekBar` 2-state progress/thumb tint | `ProgressBar` progress/indeterminate `ColorStateList` tint | `KaleEditText` 2-state `ColorStateList` text & hint | Ripple on press/focus, dimmed disabled state, selection & `SPAN_COMPOSING` |
+| **GTK 4** | `gtk4::Label` CSS & Pango attributes | `button.suggested-action` scoped CSS | Display-scoped CSS on `switch:checked` and `scale > trough > highlight` | Display-scoped CSS on `progressbar > trough > progress` and `spinner` | `gtk4::TextView` & placeholder CSS (transparent background) | `:focus-visible` outline, hover/active/disabled states, buffer & IME preedit |
+| **WinUI 3 (Windows)** | `TextBlock` foreground, size & weight | `AccentButtonStyle` + per-control brush resources | Per-control `ToggleSwitchFillOn*`/`KnobFillOn*` and `SliderTrackValueFill*`/`ThumbBackground*` resources | `Control::SetForeground` on `ProgressBar` / `ProgressRing` | `TextBox` foreground, placeholder & transparent background resources | Fluent focus visual, hover/pressed/disabled states, focus, selection & IME |
 
-#### What Stays Explicit or Under Host Control
+#### What Stays Explicit
 
 - **Spacing and container surfaces**: `Flex` and `Stack` do not apply `theme.spacing` or `theme.surface_style()` automatically because their meaning depends on layout. Project them explicitly in reusable components (shown below).
-- **Host chrome and other controls**: Window title bars, `TabView` / `NavigationStack` chrome, system dialogs, `Toggle` / `Slider` accents, and custom font families stay under native host control in the current release.
+- **Custom font-family registration**: Portable bundled font files remain deferred; `FontFamily` currently provides `System` and `Monospace`.
 
 ### 4. Reusable Components Projecting Theme Tokens
 

@@ -1,4 +1,4 @@
-use super::{EdgeInsets, Key, KeyModifiers, Point};
+use super::{ColorScheme, EdgeInsets, Key, KeyModifiers, Point};
 use kale_core::{BoxedComponent, Component, ContextKey, Signal};
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -182,6 +182,8 @@ pub struct CommonWindow<N> {
     pub(crate) initial_size: (f32, f32),
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) on_close_request: Option<Rc<dyn Fn() -> bool>>,
+    #[allow(dead_code)] // Unused in builds without a backend.
+    pub(crate) color_scheme_override: Option<Box<dyn Signal<Value = Option<ColorScheme>>>>,
 }
 
 pub trait Window: Component + Sized + 'static {
@@ -206,6 +208,19 @@ pub trait Window: Component + Sized + 'static {
     /// allow the window to close, or `false` to keep it open (for example while
     /// prompting to save unsaved changes). Ignored on mobile.
     fn on_close_request(self, handler: impl Fn() -> bool + 'static) -> Self;
+
+    /// Overrides the native light/dark appearance of this window and its
+    /// native chrome, alerts, and sheets live without restarting the app.
+    ///
+    /// `Some(ColorScheme::Light)` and `Some(ColorScheme::Dark)` force that
+    /// appearance; `None` returns to following the operating system scheme.
+    ///
+    /// GTK shares native appearance across the display. The most recent
+    /// active override controls native styling for all windows.
+    fn color_scheme_override(
+        self,
+        scheme: impl Signal<Value = Option<ColorScheme>> + 'static,
+    ) -> Self;
 }
 
 impl<N> Window for CommonWindow<N>
@@ -226,6 +241,7 @@ where
             edge_to_edge: false,
             on_close_request: None,
             on_input: None,
+            color_scheme_override: None,
         }
     }
 
@@ -241,6 +257,14 @@ where
 
     fn on_close_request(mut self, handler: impl Fn() -> bool + 'static) -> Self {
         self.on_close_request = Some(Rc::new(handler));
+        self
+    }
+
+    fn color_scheme_override(
+        mut self,
+        scheme: impl Signal<Value = Option<ColorScheme>> + 'static,
+    ) -> Self {
+        self.color_scheme_override = Some(Box::new(scheme));
         self
     }
 }
