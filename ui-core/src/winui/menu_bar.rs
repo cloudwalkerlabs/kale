@@ -1,6 +1,6 @@
 use crate::widgets::{
     DesktopPlatform, KeyShortcut, MenuBar, MenuBarPlatform, MenuBarSpec, MenuEntry,
-    ShortcutRegistry, StandardMenuItem, normalize_entries, resolve_standard_menu_bar,
+    ShortcutRegistry, StandardMenuItem, combined_enabled, resolve_standard_menu_bar,
 };
 use kale_core::{ComponentId, ContextKey, SetupContext, Signal, StoredSignal};
 use naui_winui3::Microsoft::UI::Windowing::{
@@ -32,25 +32,24 @@ thread_local! {
     static MENU_BAR_ACTIONS: RefCell<HashMap<usize, Rc<dyn Fn()>>> = RefCell::new(HashMap::new());
     static NEXT_ACTION_ID: Cell<usize> = const { Cell::new(1) };
     static APP_MENU_SPECS: RefCell<Vec<(u64, MenuBarSpec)>> = const { RefCell::new(Vec::new()) };
-    static LAST_FOCUSED_TEXTBOX: RefCell<Option<TextBox>> = const { RefCell::new(None) };
+    static FOCUSED_TEXTBOXES: RefCell<HashMap<usize, TextBox>> = RefCell::new(HashMap::new());
 }
 
 pub(super) fn note_focused_textbox(textbox: &TextBox) {
-    LAST_FOCUSED_TEXTBOX.with(|slot| {
-        *slot.borrow_mut() = Some(textbox.clone());
-    });
+    // Opening a flyout moves focus away from the editor. Keep the last editor
+    // for each window so activating a second window cannot redirect edit commands.
+    if let Ok(root) = textbox.XamlRoot() {
+        FOCUSED_TEXTBOXES.with(|boxes| {
+            boxes
+                .borrow_mut()
+                .insert(super::com_identity(&root), textbox.clone());
+        });
+    }
 }
 
 pub(super) fn clear_focused_textbox(textbox: &TextBox) {
-    let target_id = super::com_identity(textbox);
-    LAST_FOCUSED_TEXTBOX.with(|slot| {
-        if slot
-            .borrow()
-            .as_ref()
-            .is_some_and(|current| super::com_identity(current) == target_id)
-        {
-            *slot.borrow_mut() = None;
-        }
+    FOCUSED_TEXTBOXES.with(|boxes| {
+        boxes.borrow_mut().retain(|_, current| current != textbox);
     });
 }
 
@@ -125,12 +124,11 @@ impl WinUiWindowMenuHost {
                 return;
             }
 
-            let app_spec =
-                APP_MENU_SPECS.with(|specs| specs.borrow().last().map(|(_, s)| s.clone()));
-            if let Some(spec) = app_spec {
+            let app_spec = APP_MENU_SPECS.with(|specs| specs.borrow().last().cloned());
+            if let Some((id, spec)) = app_spec {
                 let host_for_build = host_for_effect.clone();
                 let (comp_id, bar) = scope.setup_child(parent_comp, |child_ctx| {
-                    build_xaml_menu_bar(child_ctx, &host_for_build, spec)
+                    build_xaml_menu_bar(child_ctx, &host_for_build, id, spec)
                 });
                 *fallback_for_effect.borrow_mut() = Some(comp_id);
                 *host_for_effect.fallback_bar.borrow_mut() = Some(bar);
@@ -193,11 +191,14 @@ fn attach_shortcut(
     let Some(shortcut) = shortcut else {
         return;
     };
+    let active = ctx
+        .use_context(&crate::widgets::SHORTCUT_ACTIVE)
+        .map(|s| s.read());
     let registry = host.shortcuts.clone();
     let id = registry.register_fallback(
         shortcut,
         Rc::new(move || {
-            if enabled.read() {
+            if active.as_ref().is_none_or(|active| active()) && enabled.read() {
                 on_invoke();
                 true
             } else {
@@ -216,7 +217,11 @@ fn invoke_standard_item(window: &XamlWindow, kind: StandardMenuItem) {
         | StandardMenuItem::SelectAll
         | StandardMenuItem::Undo
         | StandardMenuItem::Redo => {
-            let textbox = LAST_FOCUSED_TEXTBOX.with(|slot| slot.borrow().clone());
+            let Ok(root) = window.Content().and_then(|content| content.XamlRoot()) else {
+                return;
+            };
+            let textbox = FOCUSED_TEXTBOXES
+                .with(|boxes| boxes.borrow().get(&super::com_identity(&root)).cloned());
             if let Some(tb) = textbox {
                 match kind {
                     StandardMenuItem::Cut => super::ignore_error(tb.CutSelectionToClipboard()),
@@ -339,6 +344,7 @@ fn normalize_separator_visibility(items: &IVector<MenuFlyoutItemBase>) {
 fn build_flyout_entries(
     ctx: &SetupContext,
     host: &Rc<WinUiWindowMenuHost>,
+    parent_enabled: Rc<dyn Signal<Value = bool>>,
     entries: Vec<MenuEntry>,
 ) -> Vec<MenuFlyoutItemBase> {
     let mut out = Vec::new();
@@ -365,7 +371,7 @@ fn build_flyout_entries(
                         ctx,
                         host,
                         Some(shortcut),
-                        action.enabled.clone(),
+                        combined_enabled(&parent_enabled, action.enabled.clone()),
                         Rc::new(move || action_for_accel.invoke()),
                     );
                 }
@@ -406,7 +412,7 @@ fn build_flyout_entries(
                         ctx,
                         host,
                         Some(shortcut),
-                        toggle.enabled.clone(),
+                        combined_enabled(&parent_enabled, toggle.enabled.clone()),
                         Rc::new(move || toggle_for_accel.toggle()),
                     );
                 }
@@ -481,7 +487,13 @@ fn build_flyout_entries(
                     super::ignore_error(sub_for_enabled.SetIsEnabled(enabled_sig.read()));
                 });
                 if let Ok(items_vec) = sub.Items() {
-                    populate_flyout_items(ctx, host, &items_vec, submenu.entries);
+                    populate_flyout_items(
+                        ctx,
+                        host,
+                        &items_vec,
+                        combined_enabled(&parent_enabled, submenu.enabled),
+                        submenu.entries,
+                    );
                 }
                 if let Ok(base) = sub.cast::<MenuFlyoutItemBase>() {
                     out.push(base);
@@ -510,6 +522,9 @@ fn build_flyout_entries(
                 } else {
                     super::ignore_error(item.SetText(&super::hstring(kind.default_title(None))));
                 }
+                if kind == StandardMenuItem::Preferences {
+                    super::ignore_error(item.SetIsEnabled(false));
+                }
                 let win_for_click = host.window.clone();
                 let id = register_action(ctx, move || invoke_standard_item(&win_for_click, kind));
                 let _ = item.Click(&RoutedEventHandler::new(move |_, _| {
@@ -522,7 +537,8 @@ fn build_flyout_entries(
                     )));
                 }
                 let shortcut = match kind {
-                    StandardMenuItem::Cut
+                    StandardMenuItem::Preferences
+                    | StandardMenuItem::Cut
                     | StandardMenuItem::Copy
                     | StandardMenuItem::Paste
                     | StandardMenuItem::SelectAll
@@ -536,7 +552,7 @@ fn build_flyout_entries(
                         ctx,
                         host,
                         shortcut,
-                        Rc::new(true),
+                        parent_enabled.clone(),
                         Rc::new(move || invoke_standard_item(&win_for_accel, kind)),
                     );
                 }
@@ -544,9 +560,8 @@ fn build_flyout_entries(
                     out.push(base);
                 }
             }
-            MenuEntry::Dynamic(section) => {
-                let nested = normalize_entries((section.build)(), true);
-                out.extend(build_flyout_entries(ctx, host, nested));
+            MenuEntry::Dynamic(_) => {
+                unreachable!("dynamic entries are handled by populate_flyout_items")
             }
         }
     }
@@ -557,6 +572,7 @@ fn populate_flyout_items(
     ctx: &SetupContext,
     host: &Rc<WinUiWindowMenuHost>,
     items_vec: &IVector<MenuFlyoutItemBase>,
+    parent_enabled: Rc<dyn Signal<Value = bool>>,
     entries: Vec<MenuEntry>,
 ) {
     let slots: Rc<RefCell<Vec<WinUiMenuSlot>>> = Rc::new(RefCell::new(Vec::new()));
@@ -568,7 +584,7 @@ fn populate_flyout_items(
             slots.borrow_mut().push(WinUiMenuSlot::Dynamic(0));
             dynamic_entries.push((idx, entry));
         } else {
-            let built = build_flyout_entries(ctx, host, vec![entry]);
+            let built = build_flyout_entries(ctx, host, parent_enabled.clone(), vec![entry]);
             let count = built.len();
             for item in built {
                 super::ignore_error(items_vec.Append(&item));
@@ -586,9 +602,10 @@ fn populate_flyout_items(
         let slots = slots.clone();
         let items_vec = items_vec.clone();
         let host = host.clone();
+        let parent_enabled = parent_enabled.clone();
         let child_for_effect = child_scope.clone();
         ctx.create_effect(move |scope, _| {
-            let next_entries = normalize_entries((section.build)(), true);
+            let next_entries = section.build_flat(true);
             if let Some(prev) = child_for_effect.borrow_mut().take() {
                 scope.dispose_component(prev);
             }
@@ -605,7 +622,7 @@ fn populate_flyout_items(
             };
 
             let (comp_id, built) = scope.setup_child(parent_comp, |child_ctx| {
-                build_flyout_entries(child_ctx, &host, next_entries)
+                build_flyout_entries(child_ctx, &host, parent_enabled.clone(), next_entries)
             });
             *child_for_effect.borrow_mut() = Some(comp_id);
             let new_count = built.len();
@@ -658,8 +675,21 @@ fn subtle_divider_brush() -> Option<SolidColorBrush> {
 fn build_xaml_menu_bar(
     ctx: &SetupContext,
     host: &Rc<WinUiWindowMenuHost>,
+    id: u64,
     spec: MenuBarSpec,
 ) -> Border {
+    // Covered bars stay mounted. Check the current stack at dispatch time,
+    // including the interval before the app fallback is rebuilt on the next tick.
+    let weak_host = Rc::downgrade(host);
+    crate::widgets::scope_shortcuts_active(ctx, move || {
+        let Some(host) = weak_host.upgrade() else {
+            return false;
+        };
+        if let Some(top) = host.stack.borrow().last() {
+            return top.id == id;
+        }
+        APP_MENU_SPECS.with(|specs| specs.borrow().last().is_some_and(|(top, _)| *top == id))
+    });
     let menus = resolve_standard_menu_bar(&spec);
     let container = Border::new().expect("failed to create WinUI menu bar Border");
     super::ignore_error(container.SetBorderThickness(Thickness {
@@ -719,7 +749,7 @@ fn build_xaml_menu_bar(
             let flyout = MenuFlyout::new().expect("failed to create MenuFlyout");
             super::ignore_error(flyout.SetPlacement(FlyoutPlacementMode::BottomEdgeAlignedLeft));
             if let Ok(items_vec) = flyout.Items() {
-                populate_flyout_items(ctx, host, &items_vec, menu.entries);
+                populate_flyout_items(ctx, host, &items_vec, menu.enabled, menu.entries);
             }
             super::ignore_error(button.SetFlyout(&flyout));
 
@@ -741,7 +771,7 @@ impl MenuBarPlatform for super::WinUI {
         let id = NEXT_MENU_BAR_ID.fetch_add(1, Ordering::Relaxed);
 
         if let Some(host) = ctx.use_context(&WINDOW_MENU_HOST).map(|s| s.read()) {
-            let bar = build_xaml_menu_bar(ctx, &host, spec);
+            let bar = build_xaml_menu_bar(ctx, &host, id, spec);
             host.push(id, bar);
             ctx.on_cleanup(move || {
                 host.remove(id);

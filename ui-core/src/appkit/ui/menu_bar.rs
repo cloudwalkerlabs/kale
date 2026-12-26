@@ -1,6 +1,6 @@
 use crate::widgets::{
     DesktopPlatform, Key, KeyShortcut, Menu, MenuBar, MenuBarPlatform, MenuEntry, MenuRole,
-    StandardMenuItem, normalize_entries, resolve_macos_menu_bar,
+    StandardMenuItem, combined_enabled, resolve_macos_menu_bar,
 };
 use kale_core::{ComponentId, SetupContext, Signal};
 use objc2::rc::Retained;
@@ -170,12 +170,14 @@ pub(super) fn on_window_closed(window_ptr: usize) {
     };
     let cleared_active = COORDINATOR.with(|coord| {
         let mut coord = coord.borrow_mut();
-        coord.window_stacks.remove(&window_ptr);
+        let removed = coord.window_stacks.remove(&window_ptr);
+        let removed_installed = removed
+            .is_some_and(|stack| stack.iter().any(|(id, _)| Some(*id) == coord.installed_id));
         if coord.active_window == Some(window_ptr) {
             coord.active_window = None;
             true
         } else {
-            false
+            removed_installed
         }
     });
     if cleared_active {
@@ -197,8 +199,8 @@ fn key_equivalent_for_shortcut(shortcut: KeyShortcut) -> (String, NSEventModifie
         Key::Char(ch) => ch.to_ascii_lowercase().to_string(),
         Key::Escape => "\u{001b}".into(),
         Key::Enter => "\r".into(),
-        Key::Backspace => "\u{0008}".into(),
-        Key::Delete => "\u{007f}".into(),
+        Key::Backspace => "\u{007f}".into(),
+        Key::Delete => "\u{f728}".into(),
         Key::Tab => "\t".into(),
         Key::Up => "\u{f700}".into(),
         Key::Down => "\u{f701}".into(),
@@ -353,6 +355,9 @@ fn build_standard_item(
         item.setKeyEquivalentModifierMask(modifiers);
     }
 
+    if kind == StandardMenuItem::Preferences {
+        item.setEnabled(false);
+    }
     if kind == StandardMenuItem::Services {
         let services_menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str("Services"));
         item.setSubmenu(Some(&services_menu));
@@ -373,11 +378,11 @@ fn build_standard_item(
 fn build_entries_into_vec(
     ctx: &SetupContext,
     mtm: MainThreadMarker,
+    parent_enabled: &Rc<dyn Signal<Value = bool>>,
     entries: Vec<MenuEntry>,
     app_name: &str,
     services_slot: &mut Option<Retained<NSMenu>>,
     handles: &mut RetainedHandles,
-    parent_menu_for_dynamic: Option<(&Retained<NSMenu>, &Rc<RefCell<Vec<MenuSlot>>>)>,
 ) -> Vec<Retained<NSMenuItem>> {
     let mut out = Vec::new();
     for entry in entries {
@@ -406,7 +411,7 @@ fn build_entries_into_vec(
                 });
 
                 let item_for_enabled = item.clone();
-                let enabled_sig = action.enabled.clone();
+                let enabled_sig = combined_enabled(parent_enabled, action.enabled.clone());
                 ctx.create_effect(move |_, _| {
                     let enabled = enabled_sig.read();
                     enabled_cell.set(enabled);
@@ -415,9 +420,6 @@ fn build_entries_into_vec(
 
                 handles._targets.push(target);
                 out.push(item);
-                if let Some((_, slots)) = parent_menu_for_dynamic {
-                    slots.borrow_mut().push(MenuSlot::Static(1));
-                }
             }
             MenuEntry::Toggle(toggle) => {
                 let enabled_cell = Rc::new(Cell::new(true));
@@ -453,7 +455,7 @@ fn build_entries_into_vec(
                 });
 
                 let item_for_enabled = item.clone();
-                let enabled_sig = toggle.enabled.clone();
+                let enabled_sig = combined_enabled(parent_enabled, toggle.enabled.clone());
                 ctx.create_effect(move |_, _| {
                     let enabled = enabled_sig.read();
                     enabled_cell.set(enabled);
@@ -462,13 +464,9 @@ fn build_entries_into_vec(
 
                 handles._targets.push(target);
                 out.push(item);
-                if let Some((_, slots)) = parent_menu_for_dynamic {
-                    slots.borrow_mut().push(MenuSlot::Static(1));
-                }
             }
             MenuEntry::RadioGroup(group) => {
                 let group = Rc::new(group);
-                let count = group.options.len();
                 for (index, option) in group.options.iter().enumerate() {
                     let enabled_cell = Rc::new(Cell::new(true));
                     let group_cb = group.clone();
@@ -504,7 +502,7 @@ fn build_entries_into_vec(
                     });
 
                     let item_for_enabled = item.clone();
-                    let enabled_sig = group.enabled.clone();
+                    let enabled_sig = combined_enabled(parent_enabled, group.enabled.clone());
                     ctx.create_effect(move |_, _| {
                         let enabled = enabled_sig.read();
                         enabled_cell.set(enabled);
@@ -514,11 +512,9 @@ fn build_entries_into_vec(
                     handles._targets.push(target);
                     out.push(item);
                 }
-                if let Some((_, slots)) = parent_menu_for_dynamic {
-                    slots.borrow_mut().push(MenuSlot::Static(count));
-                }
             }
-            MenuEntry::Submenu(submenu) => {
+            MenuEntry::Submenu(mut submenu) => {
+                submenu.enabled = combined_enabled(parent_enabled, submenu.enabled);
                 let (ns_submenu, sub_handles) =
                     build_ns_menu(ctx, mtm, submenu.clone(), app_name, services_slot);
                 let item = unsafe {
@@ -550,15 +546,9 @@ fn build_entries_into_vec(
                 handles._submenus.push(ns_submenu);
                 handles._nested.push(sub_handles);
                 out.push(item);
-                if let Some((_, slots)) = parent_menu_for_dynamic {
-                    slots.borrow_mut().push(MenuSlot::Static(1));
-                }
             }
             MenuEntry::Separator => {
                 out.push(NSMenuItem::separatorItem(mtm));
-                if let Some((_, slots)) = parent_menu_for_dynamic {
-                    slots.borrow_mut().push(MenuSlot::Static(1));
-                }
             }
             MenuEntry::Standard(std_item) => {
                 let item = build_standard_item(
@@ -571,95 +561,8 @@ fn build_entries_into_vec(
                     handles,
                 );
                 out.push(item);
-                if let Some((_, slots)) = parent_menu_for_dynamic {
-                    slots.borrow_mut().push(MenuSlot::Static(1));
-                }
             }
-            MenuEntry::Dynamic(section) => {
-                if let Some((parent_menu, slots)) = parent_menu_for_dynamic {
-                    let slot_index = {
-                        let mut slots_mut = slots.borrow_mut();
-                        let idx = slots_mut.len();
-                        slots_mut.push(MenuSlot::Dynamic {
-                            items: Vec::new(),
-                            _handles: Rc::new(RefCell::new(RetainedHandles::new())),
-                        });
-                        idx
-                    };
-                    let parent_comp = ctx.component_id();
-                    let child_scope: Rc<RefCell<Option<ComponentId>>> = Rc::new(RefCell::new(None));
-                    let parent_menu = parent_menu.clone();
-                    let slots = slots.clone();
-                    let app_name_owned = app_name.to_string();
-                    let child_for_effect = child_scope.clone();
-                    ctx.create_effect(move |scope, _| {
-                        let next_entries = normalize_entries((section.build)(), false);
-                        if let Some(prev) = child_for_effect.borrow_mut().take() {
-                            scope.dispose_component(prev);
-                        }
-                        let start_offset: usize = {
-                            let mut slots_mut = slots.borrow_mut();
-                            let start = slots_mut[..slot_index].iter().map(MenuSlot::len).sum();
-                            if let MenuSlot::Dynamic { items, _handles } =
-                                &mut slots_mut[slot_index]
-                            {
-                                for old in items.drain(..) {
-                                    parent_menu.removeItem(&old);
-                                }
-                                *_handles.borrow_mut() = RetainedHandles::new();
-                            }
-                            start
-                        };
-
-                        let new_handles = Rc::new(RefCell::new(RetainedHandles::new()));
-                        let (comp_id, new_items) = scope.setup_child(parent_comp, |child_ctx| {
-                            let mut dummy_services = None;
-                            let mut h = new_handles.borrow_mut();
-                            build_entries_into_vec(
-                                child_ctx,
-                                mtm,
-                                next_entries,
-                                &app_name_owned,
-                                &mut dummy_services,
-                                &mut h,
-                                None,
-                            )
-                        });
-                        *child_for_effect.borrow_mut() = Some(comp_id);
-                        for (i, item) in new_items.iter().enumerate() {
-                            parent_menu.insertItem_atIndex(item, (start_offset + i) as isize);
-                        }
-                        if let MenuSlot::Dynamic { items, _handles } =
-                            &mut slots.borrow_mut()[slot_index]
-                        {
-                            *items = new_items;
-                            *_handles = new_handles;
-                        }
-                        normalize_separator_visibility(&parent_menu);
-                    });
-
-                    let scope_for_cleanup = ctx.scope();
-                    ctx.on_cleanup(move || {
-                        if let Some(prev) = child_scope.borrow_mut().take() {
-                            scope_for_cleanup.dispose_component(prev);
-                        }
-                    });
-                } else {
-                    // Nested dynamic inside a dynamic section: flatten directly
-                    // into the rebuilding child scope.
-                    let nested_entries = normalize_entries((section.build)(), false);
-                    let mut nested = build_entries_into_vec(
-                        ctx,
-                        mtm,
-                        nested_entries,
-                        app_name,
-                        services_slot,
-                        handles,
-                        None,
-                    );
-                    out.append(&mut nested);
-                }
-            }
+            MenuEntry::Dynamic(_) => unreachable!("dynamic entries are handled by build_ns_menu"),
         }
     }
     out
@@ -694,13 +597,14 @@ fn build_ns_menu(
                 build_entries_into_vec(
                     ctx,
                     mtm,
+                    &menu.enabled,
                     vec![entry],
                     app_name,
                     services_slot,
                     &mut h,
-                    Some((&ns_menu, &slots)),
                 )
             };
+            slots.borrow_mut().push(MenuSlot::Static(items.len()));
             for item in items {
                 ns_menu.addItem(&item);
             }
@@ -715,10 +619,11 @@ fn build_ns_menu(
         let child_scope: Rc<RefCell<Option<ComponentId>>> = Rc::new(RefCell::new(None));
         let parent_menu = ns_menu.clone();
         let slots = slots.clone();
+        let parent_enabled = menu.enabled.clone();
         let app_name_owned = app_name.to_string();
         let child_for_effect = child_scope.clone();
         ctx.create_effect(move |scope, _| {
-            let next_entries = normalize_entries((section.build)(), false);
+            let next_entries = section.build_flat(false);
             if let Some(prev) = child_for_effect.borrow_mut().take() {
                 scope.dispose_component(prev);
             }
@@ -741,11 +646,11 @@ fn build_ns_menu(
                 build_entries_into_vec(
                     child_ctx,
                     mtm,
+                    &parent_enabled,
                     next_entries,
                     &app_name_owned,
                     &mut dummy_services,
                     &mut h,
-                    None,
                 )
             });
             *child_for_effect.borrow_mut() = Some(comp_id);
@@ -876,6 +781,9 @@ impl MenuBarPlatform for super::platform::AppKit {
                 if let Some(win_ptr) = host_window_ptr {
                     if let Some(stack) = coord.window_stacks.get_mut(&win_ptr) {
                         stack.retain(|(entry_id, _)| *entry_id != id);
+                        if stack.is_empty() {
+                            coord.window_stacks.remove(&win_ptr);
+                        }
                     }
                 } else {
                     coord.app_stack.retain(|(entry_id, _)| *entry_id != id);

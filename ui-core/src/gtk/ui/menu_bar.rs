@@ -1,9 +1,9 @@
 use crate::widgets::{
     DesktopPlatform, Key, KeyShortcut, Menu, MenuBar, MenuBarPlatform, MenuEntry, StandardMenuItem,
-    normalize_entries, resolve_standard_menu_bar,
+    combined_enabled, normalize_entries, resolve_standard_menu_bar,
 };
 use gtk4::{gio, glib, prelude::*};
-use kale_core::{ComponentId, ContextKey, SetupContext, Signal};
+use kale_core::{ComponentId, ContextKey, SetupContext, Signal, StoredSignal};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +16,7 @@ pub(super) static WINDOW_MENU_HOST: ContextKey<Rc<GtkWindowMenuHost>> = ContextK
 struct InstalledWindowMenu {
     id: u64,
     bar: gtk4::PopoverMenuBar,
+    active: StoredSignal<bool>,
 }
 
 pub(super) struct GtkWindowMenuHost {
@@ -35,12 +36,12 @@ impl GtkWindowMenuHost {
         host
     }
 
-    fn push(&self, id: u64, menu_model: &gio::Menu) {
+    fn push(&self, id: u64, menu_model: &gio::Menu, active: StoredSignal<bool>) {
         let bar = gtk4::PopoverMenuBar::from_model(Some(menu_model));
         bar.set_hexpand(true);
         self.stack
             .borrow_mut()
-            .push(InstalledWindowMenu { id, bar });
+            .push(InstalledWindowMenu { id, bar, active });
         self.sync();
     }
 
@@ -54,6 +55,11 @@ impl GtkWindowMenuHost {
             self.slot.remove(&child);
         }
         let stack = self.stack.borrow();
+        for entry in stack.iter() {
+            entry
+                .active
+                .update_if_changes(stack.last().is_some_and(|top| top.id == entry.id));
+        }
         if let Some(top) = stack.last() {
             self.window.set_show_menubar(false);
             self.slot.append(&top.bar);
@@ -63,12 +69,16 @@ impl GtkWindowMenuHost {
             let has_app_menu = APP_MENU_STACK.with(|s| !s.borrow().is_empty());
             self.window.set_show_menubar(has_app_menu);
         }
+        if let Some(app) = self.window.application() {
+            sync_app_actions(&app);
+        }
     }
 }
 
 struct InstalledAppMenu {
     id: u64,
     menu: gio::Menu,
+    active: StoredSignal<bool>,
 }
 
 thread_local! {
@@ -84,9 +94,27 @@ pub(super) fn register_window_host(host: &Rc<GtkWindowMenuHost>) {
     });
 }
 
+// GTK application accelerators remain installed even when a window overrides
+// the app bar. Keep only the visible bar's actions enabled.
+fn sync_app_actions(app: &gtk4::Application) {
+    let overridden = app
+        .active_window()
+        .and_then(|window| window.downcast::<gtk4::ApplicationWindow>().ok())
+        .is_some_and(|window| !window.shows_menubar());
+    APP_MENU_STACK.with(|stack| {
+        let stack = stack.borrow();
+        for entry in stack.iter() {
+            entry.active.update_if_changes(
+                !overridden && stack.last().is_some_and(|top| top.id == entry.id),
+            );
+        }
+    });
+}
+
 fn sync_app_menubar(app: &gtk4::Application) {
     let top = APP_MENU_STACK.with(|stack| stack.borrow().last().map(|m| m.menu.clone()));
     app.set_menubar(top.as_ref());
+    sync_app_actions(app);
     WINDOW_HOSTS.with(|hosts| {
         let mut hosts = hosts.borrow_mut();
         hosts.retain(|w| w.strong_count() > 0);
@@ -145,7 +173,7 @@ impl ActionTarget {
 
 fn next_action_name() -> String {
     let id = NEXT_ACTION_ID.fetch_add(1, Ordering::Relaxed);
-    format!("kale_menu_{id}")
+    format!("kale-menu-{id}")
 }
 
 /// Escapes literal underscores so GTK does not treat them as mnemonic underlines.
@@ -262,7 +290,20 @@ fn invoke_standard_action(target: &ActionTarget, kind: StandardMenuItem) {
             if let Some(window) = target.active_window()
                 && let Some(focus) = GtkWindowExt::focus(&window)
             {
-                let _ = focus.activate_action(action_name, None);
+                if let Some(view) = focus.downcast_ref::<gtk4::TextView>() {
+                    // TextView exposes these as action signals and buffer methods.
+                    match kind {
+                        StandardMenuItem::Cut => view.emit_cut_clipboard(),
+                        StandardMenuItem::Copy => view.emit_copy_clipboard(),
+                        StandardMenuItem::Paste => view.emit_paste_clipboard(),
+                        StandardMenuItem::SelectAll => view.emit_select_all(true),
+                        StandardMenuItem::Undo => view.buffer().undo(),
+                        StandardMenuItem::Redo => view.buffer().redo(),
+                        _ => unreachable!(),
+                    }
+                } else {
+                    let _ = focus.activate_action(action_name, None);
+                }
             }
         }
         StandardMenuItem::CloseWindow => {
@@ -323,6 +364,7 @@ fn populate_menu(
     ctx: &SetupContext,
     target: &ActionTarget,
     parent: &gio::Menu,
+    parent_enabled: Rc<dyn Signal<Value = bool>>,
     entries: Vec<MenuEntry>,
 ) {
     let mut current_section: Option<gio::Menu> = None;
@@ -352,7 +394,7 @@ fn populate_menu(
                 let detailed =
                     register_action(ctx, target, &gio_action, &name, action_spec.shortcut);
 
-                let enabled_sig = action_spec.enabled.clone();
+                let enabled_sig = combined_enabled(&parent_enabled, action_spec.enabled.clone());
                 let action_for_enabled = gio_action.clone();
                 ctx.create_effect(move |_, _| {
                     action_for_enabled.set_enabled(enabled_sig.read());
@@ -393,7 +435,7 @@ fn populate_menu(
                     action_for_checked.set_state(&checked_sig.read().to_variant());
                 });
 
-                let enabled_sig = toggle_spec.enabled.clone();
+                let enabled_sig = combined_enabled(&parent_enabled, toggle_spec.enabled.clone());
                 let action_for_enabled = gio_action.clone();
                 ctx.create_effect(move |_, _| {
                     action_for_enabled.set_enabled(enabled_sig.read());
@@ -420,11 +462,7 @@ fn populate_menu(
             MenuEntry::RadioGroup(group_spec) => {
                 let section = ensure_section(&mut current_section);
                 let group = Rc::new(group_spec);
-                let name = format!(
-                    "kale_rg_{}_{}",
-                    group.group_id,
-                    NEXT_ACTION_ID.fetch_add(1, Ordering::Relaxed)
-                );
+                let name = next_action_name();
                 let initial_state = group
                     .selected
                     .read()
@@ -455,7 +493,7 @@ fn populate_menu(
                     action_for_state.set_state(&state.to_variant());
                 });
 
-                let enabled_sig = group.enabled.clone();
+                let enabled_sig = combined_enabled(&parent_enabled, group.enabled.clone());
                 let action_for_enabled = gio_action.clone();
                 ctx.create_effect(move |_, _| {
                     action_for_enabled.set_enabled(enabled_sig.read());
@@ -463,11 +501,13 @@ fn populate_menu(
 
                 for (option_idx, option) in group.options.iter().enumerate() {
                     let idx = section.n_items();
-                    let detailed_target = format!("{base_detailed}::{option_idx}");
+                    let target_value = option_idx.to_string().to_variant();
                     let initial_title = escape_gtk_label(&option.title.read());
-                    let item = gio::MenuItem::new(Some(&initial_title), Some(&detailed_target));
+                    let item = gio::MenuItem::new(Some(&initial_title), None);
+                    item.set_action_and_target_value(Some(&base_detailed), Some(&target_value));
                     section.append_item(&item);
 
+                    let base_detailed = base_detailed.clone();
                     let title_sig = option.title.clone();
                     let section_for_title = section.clone();
                     let first = std::cell::Cell::new(true);
@@ -476,7 +516,9 @@ fn populate_menu(
                         if first.replace(false) {
                             return;
                         }
-                        let updated = gio::MenuItem::new(Some(&next), Some(&detailed_target));
+                        let updated = gio::MenuItem::new(Some(&next), None);
+                        updated
+                            .set_action_and_target_value(Some(&base_detailed), Some(&target_value));
                         replace_item_in_section(&section_for_title, idx, &updated);
                     });
                 }
@@ -484,7 +526,13 @@ fn populate_menu(
             MenuEntry::Submenu(submenu) => {
                 let section = ensure_section(&mut current_section);
                 let sub_model = gio::Menu::new();
-                populate_menu(ctx, target, &sub_model, submenu.entries);
+                populate_menu(
+                    ctx,
+                    target,
+                    &sub_model,
+                    combined_enabled(&parent_enabled, submenu.enabled),
+                    submenu.entries,
+                );
 
                 let idx = section.n_items();
                 let initial_title = escape_gtk_label(&submenu.title.read());
@@ -519,7 +567,8 @@ fn populate_menu(
                 // text inputs keep handling editing keys natively, while clicking
                 // the menu item dispatches to the focused widget.
                 let shortcut = match kind {
-                    StandardMenuItem::Cut
+                    StandardMenuItem::Preferences
+                    | StandardMenuItem::Cut
                     | StandardMenuItem::Copy
                     | StandardMenuItem::Paste
                     | StandardMenuItem::SelectAll
@@ -528,6 +577,10 @@ fn populate_menu(
                     _ => kind.default_shortcut(),
                 };
                 let detailed = register_action(ctx, target, &gio_action, &name, shortcut);
+                let enabled = parent_enabled.clone();
+                ctx.create_effect(move |_, _| {
+                    gio_action.set_enabled(kind != StandardMenuItem::Preferences && enabled.read())
+                });
 
                 let idx = section.n_items();
                 let initial_title = escape_gtk_label(
@@ -562,6 +615,7 @@ fn populate_menu(
 
                 let parent_comp = ctx.component_id();
                 let child_scope: Rc<RefCell<Option<ComponentId>>> = Rc::new(RefCell::new(None));
+                let parent_enabled = parent_enabled.clone();
                 let target_for_effect = target.clone();
                 let child_for_effect = child_scope.clone();
                 ctx.create_effect(move |scope, _| {
@@ -571,7 +625,13 @@ fn populate_menu(
                     }
                     dyn_menu.remove_all();
                     let (id, ()) = scope.setup_child(parent_comp, |child_ctx| {
-                        populate_menu(child_ctx, &target_for_effect, &dyn_menu, entries);
+                        populate_menu(
+                            child_ctx,
+                            &target_for_effect,
+                            &dyn_menu,
+                            parent_enabled.clone(),
+                            entries,
+                        );
                     });
                     *child_for_effect.borrow_mut() = Some(id);
                 });
@@ -590,12 +650,19 @@ fn populate_menu(
 fn build_top_level_menu_bar(
     ctx: &SetupContext,
     target: &ActionTarget,
+    active: Rc<dyn Signal<Value = bool>>,
     menus: Vec<Menu>,
 ) -> gio::Menu {
     let bar = gio::Menu::new();
     for menu in menus {
         let sub_model = gio::Menu::new();
-        populate_menu(ctx, target, &sub_model, menu.entries);
+        populate_menu(
+            ctx,
+            target,
+            &sub_model,
+            combined_enabled(&active, menu.enabled),
+            menu.entries,
+        );
 
         let idx = bar.n_items();
         let initial_title = escape_gtk_label(&menu.title.read());
@@ -622,11 +689,12 @@ impl MenuBarPlatform for super::platform::Gtk {
     fn mount_menu_bar(ctx: &mut SetupContext, menu_bar: MenuBar<Self>) {
         let menus = resolve_standard_menu_bar(&menu_bar.into_spec());
         let id = NEXT_MENU_BAR_ID.fetch_add(1, Ordering::Relaxed);
+        let active = ctx.create_signal(true);
 
         if let Some(host) = ctx.use_context(&WINDOW_MENU_HOST).map(|s| s.read()) {
             let target = ActionTarget::Window(host.window.clone());
-            let model = build_top_level_menu_bar(ctx, &target, menus);
-            host.push(id, &model);
+            let model = build_top_level_menu_bar(ctx, &target, Rc::new(active.clone()), menus);
+            host.push(id, &model, active);
             ctx.on_cleanup(move || {
                 host.remove(id);
             });
@@ -641,15 +709,19 @@ impl MenuBarPlatform for super::platform::Gtk {
         };
 
         let target = ActionTarget::App(app.clone());
-        let model = build_top_level_menu_bar(ctx, &target, menus);
+        let model = build_top_level_menu_bar(ctx, &target, Rc::new(active.clone()), menus);
         APP_MENU_STACK.with(|stack| {
-            stack
-                .borrow_mut()
-                .push(InstalledAppMenu { id, menu: model });
+            stack.borrow_mut().push(InstalledAppMenu {
+                id,
+                menu: model,
+                active,
+            });
         });
+        let active_window_handler = app.connect_active_window_notify(sync_app_actions);
         sync_app_menubar(&app);
 
         ctx.on_cleanup(move || {
+            app.disconnect(active_window_handler);
             APP_MENU_STACK.with(|stack| {
                 stack.borrow_mut().retain(|entry| entry.id != id);
             });
@@ -659,3 +731,17 @@ impl MenuBarPlatform for super::platform::Gtk {
 }
 
 impl DesktopPlatform for super::platform::Gtk {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_action_names_are_valid_for_gio_accelerators() {
+        let name = next_action_name();
+        for prefix in ["win", "app"] {
+            let detailed = format!("{prefix}.{name}");
+            assert!(gio::Action::name_is_valid(&detailed));
+        }
+    }
+}

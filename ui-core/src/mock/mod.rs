@@ -477,7 +477,7 @@ fn snapshot_mock_items(items: &[LiveMockMenuItem]) -> Vec<MockMenuEntrySnapshot>
                 shortcut,
             } => out.push(MockMenuEntrySnapshot {
                 title: title.borrow().clone(),
-                enabled: true,
+                enabled: *kind != StandardMenuItem::Preferences,
                 shortcut: *shortcut,
                 kind: MockMenuEntryKind::Standard(*kind),
             }),
@@ -504,6 +504,28 @@ fn snapshot_mock_items(items: &[LiveMockMenuItem]) -> Vec<MockMenuEntrySnapshot>
         out.pop();
     }
     out
+}
+
+fn find_mock_shortcut(items: &[LiveMockMenuItem], key: KeyShortcut) -> Option<Rc<dyn Fn()>> {
+    items.iter().rev().find_map(|item| match item {
+        LiveMockMenuItem::Action {
+            shortcut,
+            enabled,
+            on_invoke,
+            ..
+        }
+        | LiveMockMenuItem::Toggle {
+            shortcut,
+            enabled,
+            on_invoke,
+            ..
+        } if *shortcut == Some(key) && *enabled.borrow() => Some(on_invoke.clone()),
+        LiveMockMenuItem::Submenu(menu) if *menu.enabled.borrow() => {
+            find_mock_shortcut(&menu.items.borrow(), key)
+        }
+        LiveMockMenuItem::Dynamic(slot) => find_mock_shortcut(&slot.borrow(), key),
+        _ => None,
+    })
 }
 
 fn find_mock_item_invoker(items: &[LiveMockMenuItem], path: &[&str]) -> Option<Rc<dyn Fn()>> {
@@ -2812,22 +2834,26 @@ impl TestHarness {
     /// Returns the effective active [`MenuBar`] snapshot (the topmost visible
     /// window's menu bar, or the app-level menu bar if none).
     pub fn menu_bar(&self) -> Option<Vec<MockMenuSnapshot>> {
-        self.find_window_menu_bar(None)
-            .map(|bar| bar.snapshot())
-            .or_else(|| self.app_menu_bar())
+        self.active_menu_bar().map(|bar| bar.snapshot())
+    }
+
+    fn active_menu_bar(&self) -> Option<LiveMockMenuBar> {
+        self.find_window_menu_bar(None).or_else(|| {
+            self.app_menu_bars
+                .borrow()
+                .last()
+                .map(|(_, bar)| bar.clone())
+        })
     }
 
     /// Triggers an enabled item in the effective [`MenuBar`] along `path`
     /// (for example `&["File", "Save"]` or `&["View", "Theme", "Dark"]`) and
     /// ticks. Works for action items, checkboxes, and radio options.
     pub fn trigger_menu_bar_item(&self, path: &[&str]) -> bool {
-        let bar = self.find_window_menu_bar(None).or_else(|| {
-            self.app_menu_bars
-                .borrow()
-                .last()
-                .map(|(_, bar)| bar.clone())
-        });
-        let Some(invoker) = bar.and_then(|bar| bar.find_invoker(path)) else {
+        let Some(invoker) = self
+            .active_menu_bar()
+            .and_then(|bar| bar.find_invoker(path))
+        else {
             return false;
         };
         invoker();
@@ -2934,8 +2960,8 @@ impl TestHarness {
         self.tick();
     }
 
-    /// Dispatches a keyboard shortcut against the window's [`ShortcutRegistry`]
-    /// and ticks if a handler consumed it.
+    /// Dispatches to the window's [`ShortcutRegistry`] first, then to the active
+    /// menu bar's actions and toggles. Ticks if a handler consumed the shortcut.
     pub fn press_shortcut(&self, shortcut: KeyShortcut) -> bool {
         let mut text_input_focused = false;
         self.root_view.visit_visible(&mut |view| {
@@ -2944,11 +2970,25 @@ impl TestHarness {
                 text_input_focused = true;
             }
         });
-        let handled = self.shortcuts.dispatch(shortcut, text_input_focused);
-        if handled {
+        if self.shortcuts.dispatch(shortcut, text_input_focused) {
             self.tick();
+            return true;
         }
-        handled
+        if text_input_focused && !shortcut.allows_when_text_focused() {
+            return false;
+        }
+        let Some(invoker) = self.active_menu_bar().and_then(|bar| {
+            bar.menus
+                .iter()
+                .rev()
+                .filter(|menu| *menu.enabled.borrow())
+                .find_map(|menu| find_mock_shortcut(&menu.items.borrow(), shortcut))
+        }) else {
+            return false;
+        };
+        invoker();
+        self.tick();
+        true
     }
 
     /// Triggers the return-key submit callback on the first visible enabled
@@ -5215,6 +5255,8 @@ mod tests {
         assert_eq!(bar[0].title, "File");
         assert_eq!(bar[2].role, MenuRole::Help);
 
+        let save = KeyShortcut::primary(Key::char('s'));
+        assert!(!harness.press_shortcut(save));
         // Save starts disabled so triggering fails.
         assert!(!bar[0].entries[0].enabled);
         assert!(!harness.trigger_menu_bar_item(&["File", "Save"]));
@@ -5225,6 +5267,8 @@ mod tests {
         harness.tick();
         assert!(harness.trigger_menu_bar_item(&["File", "Save"]));
         assert_eq!(saves.get(), 1);
+        assert!(harness.press_shortcut(save));
+        assert_eq!(saves.get(), 2);
 
         // Checkbox toggles reactively.
         assert!(harness.trigger_menu_bar_item(&["View", "Word Wrap"]));
@@ -5259,7 +5303,7 @@ mod tests {
 
     #[test]
     fn menu_bar_supports_app_scope_window_override_and_lifo_restoration() {
-        use crate::widgets::{MenuBar, Window};
+        use crate::widgets::{Key, MenuBar, Window};
         use kale_core::{IntoSignal, Show, Signal};
         use std::cell::RefCell;
 
@@ -5292,7 +5336,8 @@ mod tests {
                     move |ctx: &mut SetupContext| {
                         ctx.child(MenuBar::<MockPlatform>::new(|bar| {
                             bar.menu("MainFile", |m| {
-                                m.item("MainAction", || {});
+                                m.item("MainAction", || {})
+                                    .shortcut(KeyShortcut::plain(Key::F(2)));
                             });
                         }));
                         ctx.child(Show::new(
@@ -5323,6 +5368,9 @@ mod tests {
             "MainFile"
         );
 
+        let shortcut = KeyShortcut::plain(Key::F(2));
+        assert!(harness.press_shortcut(shortcut));
+
         // Showing nested MenuBar pushes onto Main's LIFO stack.
         override_slot.borrow().as_ref().unwrap().update(true);
         harness.tick();
@@ -5331,9 +5379,12 @@ mod tests {
             "ModalFile"
         );
 
+        assert!(!harness.press_shortcut(shortcut));
+
         // Hiding nested MenuBar pops and restores MainFile.
         override_slot.borrow().as_ref().unwrap().update(false);
         harness.tick();
+        assert!(harness.press_shortcut(shortcut));
         assert_eq!(
             harness.window_menu_bar("Main").unwrap()[0].title,
             "MainFile"

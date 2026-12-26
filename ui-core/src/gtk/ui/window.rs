@@ -354,6 +354,8 @@ impl Component for Window {
         let shortcuts = Rc::new(ShortcutRegistry::new());
         ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         let key_controller = gtk4::EventControllerKey::new();
+        // Give scoped handlers first refusal before GTK dispatches menu accelerators.
+        key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
         key_controller.connect_key_pressed(move |controller, keyval, _, state| {
             let Some(shortcut) = shortcut_from_gdk(keyval, state) else {
                 return glib::Propagation::Proceed;

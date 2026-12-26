@@ -79,6 +79,8 @@ pub enum StandardMenuItem {
     Zoom,
     ToggleFullscreen,
     About,
+    /// Disabled Settings entry. Use a custom action with
+    /// [`MenuActionRole::Preferences`] to open the application's settings.
     Preferences,
     Quit,
     /// macOS Application menu: Hide `<AppName>` (`⌘H`). Omitted on Linux/Windows.
@@ -301,10 +303,7 @@ pub(crate) struct MenuRadioOption {
 /// A mutually exclusive group of radio menu items.
 #[derive(Clone)]
 pub struct MenuRadioGroup {
-    #[cfg_attr(
-        not(any(test, feature = "gtk", feature = "test-utils")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(any(test, feature = "test-utils")), allow(dead_code))]
     pub(crate) group_id: u64,
     pub(crate) options: Vec<MenuRadioOption>,
     pub(crate) selected: Rc<dyn Signal<Value = Option<usize>>>,
@@ -357,6 +356,22 @@ pub(crate) struct MenuDynamicSection {
     pub(crate) build: Rc<dyn Fn() -> Vec<MenuEntry>>,
 }
 
+#[cfg(any(test, feature = "appkit", feature = "winui"))]
+impl MenuDynamicSection {
+    // AppKit and WinUI splice one contiguous range per dynamic slot. Read nested
+    // sections in the same effect so their signals also invalidate that range.
+    pub(crate) fn build_flat(&self, strip_macos_only: bool) -> Vec<MenuEntry> {
+        let mut entries = Vec::new();
+        for entry in (self.build)() {
+            match entry {
+                MenuEntry::Dynamic(nested) => entries.extend(nested.build_flat(strip_macos_only)),
+                other => entries.push(other),
+            }
+        }
+        normalize_entries(entries, strip_macos_only)
+    }
+}
+
 /// One node in a [`Menu`]'s entry list.
 #[derive(Clone)]
 pub(crate) enum MenuEntry {
@@ -367,6 +382,15 @@ pub(crate) enum MenuEntry {
     Separator,
     Standard(MenuStandardEntry),
     Dynamic(MenuDynamicSection),
+}
+
+#[cfg(any(feature = "appkit", feature = "gtk", feature = "winui"))]
+pub(crate) fn combined_enabled(
+    parent: &Rc<dyn Signal<Value = bool>>,
+    child: Rc<dyn Signal<Value = bool>>,
+) -> Rc<dyn Signal<Value = bool>> {
+    let parent = parent.clone();
+    Rc::new(move || parent.read() && child.read())
 }
 
 /// A top-level menu or nested submenu.
@@ -848,6 +872,28 @@ mod tests {
     use super::*;
 
     struct DummyPlatform;
+
+    #[test]
+    fn nested_dynamic_sections_follow_the_inner_signal() {
+        let scope = kale_core::ReactiveScope::new();
+        let show = scope.create_signal(false);
+        let mut builder = MenuBuilder::new();
+        let condition = show.clone();
+        builder.when(true, move |outer| {
+            outer.when(condition.clone(), |inner| {
+                inner.item("Inspect", || {});
+            });
+        });
+        let MenuEntry::Dynamic(section) = &builder.entries[0] else {
+            unreachable!()
+        };
+        assert!(section.build_flat(true).is_empty());
+        show.update(true);
+        assert!(matches!(
+            section.build_flat(true).as_slice(),
+            [MenuEntry::Action(_)]
+        ));
+    }
 
     #[test]
     fn normalizes_leading_trailing_and_consecutive_separators() {
