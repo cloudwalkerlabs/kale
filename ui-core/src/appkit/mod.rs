@@ -30,6 +30,7 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext)) {
     let app_loop = AppLoop::new(scope.clone(), mtm);
     let mut ctx = SetupContext::new_root(&scope);
     ctx.set_static_context(&TICK_WAKER, app_loop.waker());
+    crate::apple::notifications::install(&ctx);
     appearance::watch(&ctx, app.clone().into_super().into_super(), {
         let app = app.clone();
         move || app.effectiveAppearance()

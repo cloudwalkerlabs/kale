@@ -1,0 +1,21 @@
+[package]
+name = "notifications-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+gtk = ["kale/gtk"]
+
+[dependencies]
+kale = { path = "../../kale" }
+
+[package.metadata.kale]
+name = "Notifications Demo"
+identifier = "io.cloudwalkerlabs.kale.notificationsdemo"
+
+[package.metadata.kale.android]
+permissions = ["android.permission.POST_NOTIFICATIONS"]

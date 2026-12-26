@@ -78,7 +78,7 @@ pub(crate) fn check<T>(env: &Env, result: Result<T>, what: &str) -> T {
     clear_exception(env, result).unwrap_or_else(|err| panic!("JNI call failed ({what}): {err}"))
 }
 
-fn clear_exception<T>(env: &Env, result: Result<T>) -> Result<T> {
+pub(crate) fn clear_exception<T>(env: &Env, result: Result<T>) -> Result<T> {
     if matches!(result, Err(Error::JavaException)) {
         let _ = env.exception_describe();
         let _ = env.exception_clear();

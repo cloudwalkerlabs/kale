@@ -9,6 +9,8 @@ mod label;
 mod list;
 mod menu_bar;
 mod navigation_stack;
+mod notifications;
+mod notifications_bindings;
 mod overlay;
 mod panel;
 mod picker;
@@ -181,6 +183,7 @@ impl IApplicationOverrides_Impl for KaleApp_Impl {
             });
 
             let mut ctx = SetupContext::new_root(&scope);
+            notifications::install(&ctx);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
             ctx.set_static_context(&window::LIFECYCLE, window::Lifecycle::new(lifecycle));
             let app_menu_rev = ctx.create_signal(0u64);
@@ -240,6 +243,7 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
 
     Application::Start(&callback).expect("failed to start WinUI application");
 
+    notifications::shutdown();
     tray::cleanup_all();
 
     APP_INSTANCE.with(|slot| {

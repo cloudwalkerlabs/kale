@@ -288,6 +288,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
         super::ui::layout::register_natives(env);
         super::ui::canvas::try_register_natives(env);
         super::callback::register_natives(env);
+        super::notifications::register(env);
         super::ui::list::register_natives(env);
         super::ui::drawer::register_class(env);
         super::ui::file_picker::register_class(env);
@@ -449,6 +450,7 @@ fn start_app(setup: Setup) -> Rc<AppState> {
     let scope = ReactiveScope::default();
     let mut ctx = SetupContext::new_root(&scope);
     ctx.set_static_context(&TICK_WAKER, waker.clone());
+    super::notifications::install(&ctx);
     let lifecycle = MobileLifecycle::new(&ctx);
     setup(&mut ctx);
 
