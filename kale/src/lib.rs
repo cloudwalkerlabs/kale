@@ -206,8 +206,8 @@ pub mod prelude {
         SHORTCUT_REGISTRY, ScrollAlign, ScrollDirection, Selection, SheetOptions, ShortcutRegistry,
         StrokeStyle, SurfaceStyle, THEME, TOAST, TextAlignment, TextEditor, TextStyle, Theme,
         ThemeColors, ThemeProvider, ThemeSpacing, ThemeTypography, Toast, ToastAction,
-        ToastController, ToastDuration, VectorAsset, WINDOW_INSETS, WindowInsets, WithModifier,
-        provide_toast, register_shortcut, use_theme, use_toast,
+        ToastController, ToastDuration, VectorAsset, WINDOW_INSETS, WindowIcon, WindowInsets,
+        WithModifier, provide_toast, register_shortcut, use_theme, use_toast,
     };
     pub use kale_ui_core::widgets::{
         Button as _, Canvas as _, Divider as _, Flex as _, Image as _, ImageCodec as _, Label as _,

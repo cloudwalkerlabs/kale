@@ -14,7 +14,7 @@
 //!
 //! See `docs/text-editing-research.md` for why the contract has this shape.
 
-use kale_core::{ReactiveScope, SetupContext, Signal, StoredSignal};
+use kale_core::{ReactiveScope, ReadStoredSignal, SetupContext, Signal, StoredSignal};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -201,6 +201,7 @@ pub struct TextEditor {
     inner: Rc<RefCell<Inner>>,
     /// Holds the revision; marked dirty on every change.
     changed: StoredSignal<u64>,
+    user_revision: StoredSignal<u64>,
 }
 
 impl TextEditor {
@@ -227,6 +228,7 @@ impl TextEditor {
                 selection_filter: None,
             })),
             changed: scope.create_signal(0),
+            user_revision: scope.create_signal(0),
         }
     }
 
@@ -364,6 +366,12 @@ impl TextEditor {
         )
     }
 
+    /// Revision of the most recent accepted native edit, including IME
+    /// composition. App edits and selection changes leave this signal alone.
+    pub fn user_edit_revision(&self) -> ReadStoredSignal<u64> {
+        self.user_revision.clone().read_only()
+    }
+
     /// A native view wants to apply `edit`. Returns the edit to apply instead
     /// (the same one if accepted), already applied to the model, or `None` if
     /// rejected. The backend lets the native edit through when the answer
@@ -391,6 +399,8 @@ impl TextEditor {
         };
 
         if decided.is_some() {
+            self.user_revision
+                .update(self.inner.borrow().state.revision);
             self.notify();
         }
         decided
@@ -606,6 +616,23 @@ mod tests {
 
     fn text(editor: &TextEditor) -> String {
         editor.with_state_untracked(|s| s.text.clone())
+    }
+
+    #[test]
+    fn user_revision_tracks_native_edits_without_counting_app_changes() {
+        let (_scope, editor) = editor("");
+        let revision = editor.user_edit_revision();
+        editor.set_text("A");
+        editor.set_selection(Selection::caret(1));
+        assert_eq!(revision.read(), 0);
+        editor.propose_edit(Edit::insert(1, "中"), EditOrigin::Composition);
+        let composed = revision.read();
+        assert!(composed > 0);
+        editor.end_composition();
+        editor.set_text("B");
+        assert_eq!(revision.read(), composed);
+        editor.propose_edit(Edit::insert(1, "C"), EditOrigin::User);
+        assert!(revision.read() > composed);
     }
 
     #[test]

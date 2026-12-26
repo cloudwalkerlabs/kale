@@ -18,9 +18,10 @@ use crate::widgets::{
     ScrollView, SecureInput, Sheet, SheetPlatform, ShortcutRegistry, Slider, Stack,
     StackWithBounds, StandardMenuItem, SurfaceStyle, SystemTray, SystemTrayPlatform, TabPlatform,
     TabView, TextAlignment, TextEditor, TextInput, ToastController, ToastHost, ToastPlatform,
-    Toggle, TrayEvent, TrayEventHandlers, TrayIcon, VectorAsset, WINDOW_INSETS, WindowInsets,
-    WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes, normalize_entries,
-    normalize_tray_entries, provide_toast, resolve_standard_menu_bar, row_content, row_factory,
+    Toggle, TrayEvent, TrayEventHandlers, TrayIcon, VectorAsset, WINDOW_INSETS, WindowIcon,
+    WindowInsets, WithModifier, bind_routes, bind_sheet, bind_tabs, mount_drawer_panes,
+    normalize_entries, normalize_tray_entries, provide_toast, resolve_standard_menu_bar,
+    row_content, row_factory,
 };
 use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
@@ -72,6 +73,8 @@ pub struct MockNode {
     pub enabled: bool,
     pub read_only: bool,
     pub focused: bool,
+    pub window_min_size: ContentBounds,
+    pub window_icon: Option<WindowIcon>,
     /// Whether a secure field currently shows plain text.
     pub revealed: bool,
     pub selectable: bool,
@@ -134,6 +137,8 @@ impl MockNode {
             enabled: true,
             read_only: false,
             focused: false,
+            window_min_size: ContentBounds::ZERO,
+            window_icon: None,
             revealed: false,
             selectable: false,
             checked: None,
@@ -1819,6 +1824,25 @@ impl Component for MockFlex {
 
 pub type MockWindow = CommonWindow<MockView>;
 
+type ActiveWindow = Rc<RefCell<Option<std::rc::Weak<RefCell<MockNode>>>>>;
+static ACTIVE_WINDOW: ContextKey<ActiveWindow> = ContextKey::new();
+
+fn activate_window(active: &ActiveWindow, view: &MockView) {
+    let previous = active.replace(Some(Rc::downgrade(&view.0)));
+    if let Some(previous) = previous.and_then(|weak| weak.upgrade()) {
+        let mut node = previous.borrow_mut();
+        node.focused = false;
+        if let Some(report) = &node.report_focus {
+            report(false);
+        }
+    }
+    let mut node = view.borrow_mut();
+    node.focused = true;
+    if let Some(report) = &node.report_focus {
+        report(true);
+    }
+}
+
 impl Component for MockWindow {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
@@ -1826,6 +1850,7 @@ impl Component for MockWindow {
             child,
             initial_size: (initial_width, initial_height),
             on_close_request,
+            mut desktop,
             on_input,
             color_scheme_override,
             ..
@@ -1872,6 +1897,34 @@ impl Component for MockWindow {
             &VIEW_REGISTRY_KEY,
         )
         .setup_in_component(ctx);
+        desktop.bind_min_size(ctx, {
+            let view = view.clone();
+            move |size| view.borrow_mut().window_min_size = size
+        });
+        if let Some(icon) = desktop.icon.take() {
+            let view = view.clone();
+            ctx.create_effect(move |_, _| view.borrow_mut().window_icon = icon.read());
+        }
+        if let Some(active) = ctx.use_context(&ACTIVE_WINDOW).map(|signal| signal.read()) {
+            let report = desktop.bind_focus(ctx, {
+                let view = view.clone();
+                let active = active.clone();
+                move || activate_window(&active, &view)
+            });
+            view.borrow_mut().report_focus = report;
+            activate_window(&active, &view);
+            ctx.on_cleanup({
+                let view = view.clone();
+                move || {
+                    let mut node = view.borrow_mut();
+                    if node.focused {
+                        active.take();
+                    }
+                    node.focused = false;
+                    node.report_focus = None;
+                }
+            });
+        }
         if let Some(scheme_override) = scheme_override {
             let view = view.clone();
             ctx.create_effect(move |_, _| {
@@ -2552,6 +2605,7 @@ impl TestHarness {
         root_ctx.set_static_context(&APP_MENU_BAR_STACK, app_menu_bars.clone());
         root_ctx.set_static_context(&APP_TRAY_ITEMS, app_trays.clone());
         root_ctx.set_static_context(&MOCK_BOUNDS_SIGNAL, content_bounds.clone());
+        root_ctx.set_static_context(&ACTIVE_WINDOW, Default::default());
         root_ctx.provide_context(&WINDOW_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&CONTENT_INSETS, WindowInsets::default());
         root_ctx.set_static_context(&OVERLAY_ROOT_KEY, root_view.clone());
@@ -3109,14 +3163,10 @@ impl TestHarness {
     /// Delivers one native input event to the first visible window with the
     /// given title and ticks. Returns whether the window had an input handler.
     pub fn send_input(&self, title: &str, event: crate::widgets::InputEvent) -> bool {
-        let mut window = None;
-        self.root_view.visit_visible(&mut |view| {
-            let node = view.borrow();
-            if window.is_none() && node.kind == MockKind::Window && node.text == title {
-                window = Some(node.on_input.clone());
-            }
-        });
-        let Some(handler) = window.flatten() else {
+        let Some(handler) = self
+            .window_view(Some(title))
+            .and_then(|view| view.borrow().on_input.clone())
+        else {
             return false;
         };
         handler(event);
@@ -3124,22 +3174,36 @@ impl TestHarness {
         true
     }
 
-    /// Invokes the first visible [`Window`]'s `on_close_request` handler and
-    /// returns whether the close was allowed (defaults to `true`).
-    pub fn request_window_close(&self) -> bool {
-        let mut handler = None;
+    fn window_view(&self, title: Option<&str>) -> Option<MockView> {
+        let mut window = None;
         self.root_view.visit_visible(&mut |view| {
-            if handler.is_some() {
-                return;
-            }
             let node = view.borrow();
-            if node.kind == MockKind::Window {
-                handler = node.on_close_request.clone();
+            if window.is_none()
+                && node.kind == MockKind::Window
+                && title.is_none_or(|title| node.text == title)
+            {
+                window = Some(view.clone());
             }
         });
-        let allowed = handler.map_or(true, |h| h());
+        window
+    }
+
+    /// Invokes the first visible window's close handler and ticks the scope.
+    pub fn request_window_close(&self) -> bool {
+        self.request_close(None).unwrap_or(true)
+    }
+
+    /// Requests a user close on a particular window. Returns None if the
+    /// window is absent, or Some indicating whether the close was allowed.
+    pub fn request_window_close_named(&self, title: &str) -> Option<bool> {
+        self.request_close(Some(title))
+    }
+
+    fn request_close(&self, title: Option<&str>) -> Option<bool> {
+        let handler = self.window_view(title)?.borrow().on_close_request.clone();
+        let allowed = handler.is_none_or(|handler| handler());
         self.tick();
-        allowed
+        Some(allowed)
     }
 
     /// Returns the first visible node's [`Accessibility`] metadata whose label
@@ -3643,6 +3707,116 @@ mod tests {
         assert_eq!(presses.get(), 1);
         harness.tick();
         assert!(!pressable.borrow().enabled);
+    }
+
+    #[test]
+    fn secondary_window_follows_app_state_and_native_activation() {
+        use kale_core::Show;
+        use std::cell::Cell;
+
+        let open = RefCell::new(None);
+        let main_focus = RefCell::new(None);
+        let settings_focus = RefCell::new(None);
+        let minimum = RefCell::new(None);
+        let icon = RefCell::new(None);
+        let allow = Rc::new(Cell::new(false));
+        let requests = Rc::new(Cell::new(0));
+        let disposals = Rc::new(Cell::new(0));
+        let harness = TestHarness::new(|ctx| {
+            let visible = ctx.create_signal(true);
+            let main = FocusHandle::new(ctx);
+            let settings = FocusHandle::new(ctx);
+            let size = ctx.create_signal(ContentBounds::new(300.0, 200.0));
+            let image = ctx.create_signal(WindowIcon::rgba(1, 1, vec![1, 2, 3, 255]));
+            open.replace(Some(visible.clone()));
+            main_focus.replace(Some(main.clone()));
+            settings_focus.replace(Some(settings.clone()));
+            minimum.replace(Some(size.clone()));
+            icon.replace(Some(image.clone()));
+            ctx.child(MockWindow::new("Main", (), 600.0, 400.0).focus_handle(main));
+            let allowed = allow.clone();
+            let count = requests.clone();
+            let cleaned = disposals.clone();
+            let show = visible.clone();
+            ctx.child(Show::new(
+                move || show.read(),
+                move || {
+                    let close = visible.clone();
+                    let allowed = allowed.clone();
+                    let count = count.clone();
+                    let cleaned = cleaned.clone();
+                    Box::new(
+                        MockWindow::new(
+                            "Settings",
+                            move |ctx: &mut SetupContext| {
+                                ctx.on_cleanup(move || cleaned.set(cleaned.get() + 1));
+                            },
+                            420.0,
+                            320.0,
+                        )
+                        .min_size_signal(size.clone())
+                        .icon(image.clone())
+                        .focus_handle(settings.clone())
+                        .on_close_request(move || {
+                            count.set(count.get() + 1);
+                            if allowed.get() {
+                                close.update(false);
+                            }
+                            allowed.get()
+                        }),
+                    )
+                },
+                || Box::new(()),
+            ));
+        });
+        let main = main_focus.into_inner().unwrap();
+        let settings = settings_focus.into_inner().unwrap();
+        let open = open.into_inner().unwrap();
+        assert!(settings.is_focused().read());
+        main.request_focus();
+        harness.tick();
+        assert!(main.is_focused().read());
+        assert!(!settings.is_focused().read());
+        settings.request_focus();
+        harness.tick();
+        assert!(settings.is_focused().read());
+        assert!(!main.is_focused().read());
+
+        let view = harness.window_view(Some("Settings")).unwrap();
+        assert_eq!(
+            view.borrow().window_min_size,
+            ContentBounds::new(300.0, 200.0)
+        );
+        assert!(view.borrow().window_icon.is_some());
+        minimum
+            .into_inner()
+            .unwrap()
+            .update(ContentBounds::new(450.0, -1.0));
+        icon.into_inner().unwrap().update(None);
+        harness.tick();
+        assert_eq!(
+            view.borrow().window_min_size,
+            ContentBounds::new(450.0, 0.0)
+        );
+        assert!(view.borrow().window_icon.is_none());
+
+        assert_eq!(harness.request_window_close_named("Settings"), Some(false));
+        assert_eq!(disposals.get(), 0);
+        open.update(false);
+        harness.tick();
+        assert_eq!(requests.get(), 1);
+        assert_eq!(disposals.get(), 1);
+        assert!(!settings.is_focused().read());
+        assert_eq!(harness.request_window_close_named("Settings"), None);
+        open.update(true);
+        harness.tick();
+        assert!(settings.is_focused().read());
+        allow.set(true);
+        assert_eq!(harness.request_window_close_named("Settings"), Some(true));
+        assert_eq!(requests.get(), 2);
+        assert_eq!(disposals.get(), 2);
+        assert!(harness.window_view(Some("Settings")).is_none());
+        assert!(harness.window_view(Some("Main")).is_some());
     }
 
     #[test]

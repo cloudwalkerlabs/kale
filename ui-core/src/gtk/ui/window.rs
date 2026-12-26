@@ -260,6 +260,7 @@ impl Component for Window {
             child,
             initial_size: (initial_width, initial_height),
             on_close_request,
+            mut desktop,
             on_input,
             color_scheme_override,
             ..
@@ -298,7 +299,7 @@ impl Component for Window {
                 let window = gtk4::ApplicationWindow::new(&app);
                 window.set_default_size(initial_width as i32, initial_height as i32);
                 let app_for_close = app.clone();
-                window.connect_close_request(move |_| {
+                let close = window.connect_close_request(move |_| {
                     if let Some(handler) = &on_close_request
                         && !handler()
                     {
@@ -311,9 +312,15 @@ impl Component for Window {
                 });
                 ctx.on_cleanup({
                     let window = window.clone();
-                    move || window.close()
+                    move || {
+                        // A native close may already have destroyed the window.
+                        // App-driven disposal must bypass the user veto.
+                        window.disconnect(close);
+                        if window.application().is_some() {
+                            window.destroy();
+                        }
+                    }
                 });
-                window.present();
                 window
             },
             |w| w.upcast(),
@@ -328,6 +335,10 @@ impl Component for Window {
         let menu_slot = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         menu_slot.set_visible(false);
         let host = KaleViewportHost::new();
+        desktop.bind_min_size(ctx, {
+            let host = host.clone();
+            move |size| host.set_size_request(size.width.ceil() as i32, size.height.ceil() as i32)
+        });
         shell.append(&menu_slot);
         shell.append(&host);
         app_window.set_child(Some(&shell));
@@ -382,8 +393,71 @@ impl Component for Window {
 
         ctx.boxed_child(child);
 
+        app_window.present();
+        if let Some(report) = desktop.bind_focus(ctx, {
+            let window = app_window.clone();
+            move || {
+                if window.application().is_some() {
+                    window.present();
+                }
+            }
+        }) {
+            report(app_window.is_active());
+            let token =
+                app_window.connect_is_active_notify(move |window| report(window.is_active()));
+            let window = app_window.clone();
+            ctx.on_cleanup(move || window.disconnect(token));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(icon) = desktop.icon {
+            let window = app_window.clone();
+            ctx.create_effect(move |_, _| set_x11_icon(&window, icon.read().as_ref()));
+        }
+
         #[cfg(debug_assertions)]
         maybe_schedule_screenshot(&app_window);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn set_x11_icon(window: &gtk4::ApplicationWindow, icon: Option<&crate::widgets::WindowIcon>) {
+    use gdk4_x11::{X11Display, X11Surface};
+    use std::os::raw::c_ulong;
+    use x11::xlib;
+
+    let Some(surface) = window.surface().and_downcast::<X11Surface>() else {
+        return;
+    };
+    let Ok(display) = surface.display().downcast::<X11Display>() else {
+        return;
+    };
+    // Xlib expects an array of native longs even for a format-32 property.
+    // The first two CARDINALs are width and height, followed by straight ARGB.
+    unsafe {
+        let connection = display.xdisplay();
+        let atom = xlib::XInternAtom(connection, c"_NET_WM_ICON".as_ptr(), 0);
+        if let Some(icon) = icon {
+            let mut data = Vec::with_capacity(2 + icon.pixels.len() / 4);
+            data.extend([c_ulong::from(icon.width), c_ulong::from(icon.height)]);
+            data.extend(
+                icon.pixels
+                    .chunks_exact(4)
+                    .map(|px| c_ulong::from(u32::from_be_bytes([px[3], px[0], px[1], px[2]]))),
+            );
+            xlib::XChangeProperty(
+                connection,
+                surface.xid(),
+                atom,
+                xlib::XA_CARDINAL,
+                32,
+                xlib::PropModeReplace,
+                data.as_ptr().cast(),
+                data.len() as i32,
+            );
+        } else {
+            xlib::XDeleteProperty(connection, surface.xid(), atom);
+        }
+        xlib::XFlush(connection);
     }
 }
 
