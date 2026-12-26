@@ -13,6 +13,7 @@ members = [
     "examples/widgets-demo",
     "examples/navigation-demo",
     "examples/menu-demo",
+    "examples/tray-demo",
     "examples/file-picker-demo",
     "examples/notifications-demo",
     "examples/canvas-demo",

@@ -62,7 +62,7 @@ impl KaleMenuTarget {
 
 /// Retains Objective-C targets and child slot handles alive for the lifetime
 /// of a mounted menu bar or dynamic section.
-struct RetainedHandles {
+pub(super) struct RetainedHandles {
     _targets: Vec<Retained<KaleMenuTarget>>,
     _submenus: Vec<Retained<NSMenu>>,
     _nested: Vec<Rc<RefCell<RetainedHandles>>>,
@@ -185,7 +185,7 @@ pub(super) fn on_window_closed(window_ptr: usize) {
     }
 }
 
-fn app_display_name() -> String {
+pub(super) fn app_display_name() -> String {
     let name = NSProcessInfo::processInfo().processName().to_string();
     if name.is_empty() {
         "Application".into()
@@ -383,6 +383,7 @@ fn build_entries_into_vec(
     app_name: &str,
     services_slot: &mut Option<Retained<NSMenu>>,
     handles: &mut RetainedHandles,
+    is_tray: bool,
 ) -> Vec<Retained<NSMenuItem>> {
     let mut out = Vec::new();
     for entry in entries {
@@ -515,8 +516,14 @@ fn build_entries_into_vec(
             }
             MenuEntry::Submenu(mut submenu) => {
                 submenu.enabled = combined_enabled(parent_enabled, submenu.enabled);
-                let (ns_submenu, sub_handles) =
-                    build_ns_menu(ctx, mtm, submenu.clone(), app_name, services_slot);
+                let (ns_submenu, sub_handles) = build_ns_menu_inner(
+                    ctx,
+                    mtm,
+                    submenu.clone(),
+                    app_name,
+                    services_slot,
+                    is_tray,
+                );
                 let item = unsafe {
                     NSMenuItem::initWithTitle_action_keyEquivalent(
                         mtm.alloc(),
@@ -575,6 +582,33 @@ fn build_ns_menu(
     app_name: &str,
     services_slot: &mut Option<Retained<NSMenu>>,
 ) -> (Retained<NSMenu>, Rc<RefCell<RetainedHandles>>) {
+    build_ns_menu_inner(ctx, mtm, menu, app_name, services_slot, false)
+}
+
+pub(super) fn build_tray_ns_menu(
+    ctx: &SetupContext,
+    mtm: MainThreadMarker,
+    entries: Vec<MenuEntry>,
+) -> (Retained<NSMenu>, Rc<RefCell<RetainedHandles>>) {
+    let app_name = app_display_name();
+    let mut dummy_services = None;
+    let menu = Menu {
+        title: Rc::new(String::new()),
+        role: MenuRole::Standard,
+        enabled: Rc::new(true),
+        entries: crate::widgets::normalize_tray_entries(entries, true),
+    };
+    build_ns_menu_inner(ctx, mtm, menu, &app_name, &mut dummy_services, true)
+}
+
+fn build_ns_menu_inner(
+    ctx: &SetupContext,
+    mtm: MainThreadMarker,
+    menu: Menu,
+    app_name: &str,
+    services_slot: &mut Option<Retained<NSMenu>>,
+    is_tray: bool,
+) -> (Retained<NSMenu>, Rc<RefCell<RetainedHandles>>) {
     let initial_title = menu.title.read();
     let ns_menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(&initial_title));
     let handles = Rc::new(RefCell::new(RetainedHandles::new()));
@@ -602,6 +636,7 @@ fn build_ns_menu(
                     app_name,
                     services_slot,
                     &mut h,
+                    is_tray,
                 )
             };
             slots.borrow_mut().push(MenuSlot::Static(items.len()));
@@ -623,7 +658,11 @@ fn build_ns_menu(
         let app_name_owned = app_name.to_string();
         let child_for_effect = child_scope.clone();
         ctx.create_effect(move |scope, _| {
-            let next_entries = section.build_flat(false);
+            let next_entries = if is_tray {
+                section.build_flat_tray(true)
+            } else {
+                section.build_flat(false)
+            };
             if let Some(prev) = child_for_effect.borrow_mut().take() {
                 scope.dispose_component(prev);
             }
@@ -651,6 +690,7 @@ fn build_ns_menu(
                     &app_name_owned,
                     &mut dummy_services,
                     &mut h,
+                    is_tray,
                 )
             });
             *child_for_effect.borrow_mut() = Some(comp_id);

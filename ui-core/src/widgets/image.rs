@@ -36,7 +36,10 @@ pub trait Image: Component + WithModifier + Sized + 'static {
 /// to `hex_rgb` (e.g. `"#1c6be0"`) while preserving `none` and `transparent`.
 /// Used on backends whose native SVG image source does not expose a separate
 /// template tint property (WinUI 3).
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, target_os = "windows", feature = "gtk")),
+    allow(dead_code)
+)]
 pub(crate) fn tint_svg_xml(svg: &[u8], hex_rgb: &str) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(svg) else {
         return svg.to_vec();
@@ -57,7 +60,10 @@ pub(crate) fn tint_svg_xml(svg: &[u8], hex_rgb: &str) -> Vec<u8> {
     working.into_bytes()
 }
 
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, target_os = "windows", feature = "gtk")),
+    allow(dead_code)
+)]
 fn replace_ascii_case_insensitive(input: &str, needle_lower: &str, replacement: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
@@ -71,7 +77,10 @@ fn replace_ascii_case_insensitive(input: &str, needle_lower: &str, replacement: 
     out
 }
 
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, target_os = "windows", feature = "gtk")),
+    allow(dead_code)
+)]
 fn rewrite_paint_attribute(input: &str, attr: &str, hex_rgb: &str) -> String {
     let bytes = input.as_bytes();
     let attr_bytes = attr.as_bytes();
@@ -121,7 +130,10 @@ fn rewrite_paint_attribute(input: &str, attr: &str, hex_rgb: &str) -> String {
     out
 }
 
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, target_os = "windows", feature = "gtk")),
+    allow(dead_code)
+)]
 fn ensure_root_svg_fill(input: &str, hex_rgb: &str) -> String {
     let lower = input.to_ascii_lowercase();
     let Some(start) = lower.find("<svg") else {
