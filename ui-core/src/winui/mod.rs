@@ -25,6 +25,7 @@ mod surface;
 mod tab_view;
 mod text_input;
 mod toggle;
+mod tray;
 mod window;
 
 pub use platform::WinUI;
@@ -238,6 +239,8 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
     });
 
     Application::Start(&callback).expect("failed to start WinUI application");
+
+    tray::cleanup_all();
 
     APP_INSTANCE.with(|slot| {
         slot.borrow_mut().take();

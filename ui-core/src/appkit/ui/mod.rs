@@ -30,6 +30,7 @@ mod surface;
 mod tab_view;
 pub mod text_view;
 pub mod toggle;
+mod tray;
 pub mod window;
 
 static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<Retained<NSView>>>> =

@@ -43,10 +43,10 @@ unsafe extern "C" {
     ) -> glib::ffi::gboolean;
 }
 
-struct RsvgHandle(*mut glib::gobject_ffi::GObject);
+pub(super) struct RsvgHandle(*mut glib::gobject_ffi::GObject);
 
 impl RsvgHandle {
-    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    pub(super) fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut error: *mut glib::ffi::GError = std::ptr::null_mut();
         let ptr = unsafe { rsvg_handle_new_from_data(bytes.as_ptr(), bytes.len(), &mut error) };
         if !error.is_null() {
@@ -55,7 +55,7 @@ impl RsvgHandle {
         if ptr.is_null() { None } else { Some(Self(ptr)) }
     }
 
-    fn render(&self, cr: &gtk4::cairo::Context, width: f64, height: f64) {
+    pub(super) fn render(&self, cr: &gtk4::cairo::Context, width: f64, height: f64) {
         let viewport = RsvgRectangle {
             x: 0.0,
             y: 0.0,

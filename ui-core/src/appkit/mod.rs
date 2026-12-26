@@ -77,8 +77,10 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext)) {
     setup(&mut ctx);
     app_loop.schedule_tick();
 
-    // Bring app to front
-    app.activate();
+    // Bring app to front when running as a regular foreground application.
+    if app.activationPolicy() == NSApplicationActivationPolicy::Regular {
+        app.activate();
+    }
 
     // Block until the app quits — NSApplication's event loop services
     // both AppKit UI events and the GCD main queue (where ticks are posted).
