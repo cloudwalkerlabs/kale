@@ -292,35 +292,12 @@ impl Component for Window {
         ));
 
         let app_window = NativeView::from_parts(
-            move |ctx| {
+            move |_ctx| {
                 let app = gtk4::gio::Application::default()
                     .and_then(|a| a.downcast::<gtk4::Application>().ok())
                     .expect("Window must be set up inside gtk::Application::activate");
                 let window = gtk4::ApplicationWindow::new(&app);
                 window.set_default_size(initial_width as i32, initial_height as i32);
-                let app_for_close = app.clone();
-                let close = window.connect_close_request(move |_| {
-                    if let Some(handler) = &on_close_request
-                        && !handler()
-                    {
-                        return glib::Propagation::Stop;
-                    }
-                    if app_for_close.windows().len() <= 1 && !super::tray::has_keep_alive() {
-                        crate::gtk::stop_app();
-                    }
-                    glib::Propagation::Proceed
-                });
-                ctx.on_cleanup({
-                    let window = window.clone();
-                    move || {
-                        // A native close may already have destroyed the window.
-                        // App-driven disposal must bypass the user veto.
-                        window.disconnect(close);
-                        if window.application().is_some() {
-                            window.destroy();
-                        }
-                    }
-                });
                 window
             },
             |w| w.upcast(),
@@ -330,6 +307,21 @@ impl Component for Window {
         )
         .bind(PROP_TITLE, title)
         .setup_in_component(ctx);
+        let close = app_window.connect_close_request(move |window| {
+            if let Some(handler) = &on_close_request
+                && !handler()
+            {
+                return glib::Propagation::Stop;
+            }
+            if window
+                .application()
+                .is_some_and(|app| app.windows().len() <= 1)
+                && !super::tray::has_keep_alive()
+            {
+                crate::gtk::stop_app();
+            }
+            glib::Propagation::Proceed
+        });
 
         let shell = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         let menu_slot = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -337,7 +329,10 @@ impl Component for Window {
         let host = KaleViewportHost::new();
         desktop.bind_min_size(ctx, {
             let host = host.clone();
-            move |size| host.set_size_request(size.width.ceil() as i32, size.height.ceil() as i32)
+            move |size| {
+                let dim = |v: f32| if v > 0.0 { v.ceil() as i32 } else { -1 };
+                host.set_size_request(dim(size.width), dim(size.height));
+            }
         });
         shell.append(&menu_slot);
         shell.append(&host);
@@ -358,7 +353,11 @@ impl Component for Window {
             });
             app_window.add_controller(controller.clone());
             let window = app_window.clone();
-            ctx.on_cleanup(move || window.remove_controller(&controller));
+            ctx.on_cleanup(move || {
+                if window.application().is_some() {
+                    window.remove_controller(&controller);
+                }
+            });
         }
         host.provide_content_bounds(ctx, ContentBounds::sanitized(initial_width, initial_height));
 
@@ -406,13 +405,29 @@ impl Component for Window {
             let token =
                 app_window.connect_is_active_notify(move |window| report(window.is_active()));
             let window = app_window.clone();
-            ctx.on_cleanup(move || window.disconnect(token));
+            ctx.on_cleanup(move || {
+                if window.application().is_some() {
+                    window.disconnect(token);
+                }
+            });
         }
         #[cfg(target_os = "linux")]
-        if let Some(icon) = desktop.icon {
+        desktop.bind_icon(ctx, {
             let window = app_window.clone();
-            ctx.create_effect(move |_, _| set_x11_icon(&window, icon.read().as_ref()));
-        }
+            move |icon| set_x11_icon(&window, icon.as_ref())
+        });
+        ctx.on_cleanup({
+            let window = app_window.clone();
+            move || {
+                // A native close may already have destroyed the window (which
+                // detaches it from its GtkApplication and clears signal handlers).
+                // App-driven disposal must bypass the user veto.
+                if window.application().is_some() {
+                    window.disconnect(close);
+                    window.destroy();
+                }
+            }
+        });
 
         #[cfg(debug_assertions)]
         maybe_schedule_screenshot(&app_window);
@@ -436,6 +451,9 @@ fn set_x11_icon(window: &gtk4::ApplicationWindow, icon: Option<&crate::widgets::
     unsafe {
         let connection = display.xdisplay();
         let atom = xlib::XInternAtom(connection, c"_NET_WM_ICON".as_ptr(), 0);
+        if atom == 0 {
+            return;
+        }
         if let Some(icon) = icon {
             let mut data = Vec::with_capacity(2 + icon.pixels.len() / 4);
             data.extend([c_ulong::from(icon.width), c_ulong::from(icon.height)]);
@@ -444,6 +462,9 @@ fn set_x11_icon(window: &gtk4::ApplicationWindow, icon: Option<&crate::widgets::
                     .chunks_exact(4)
                     .map(|px| c_ulong::from(u32::from_be_bytes([px[3], px[0], px[1], px[2]]))),
             );
+            let Ok(len) = i32::try_from(data.len()) else {
+                return;
+            };
             xlib::XChangeProperty(
                 connection,
                 surface.xid(),
@@ -452,7 +473,7 @@ fn set_x11_icon(window: &gtk4::ApplicationWindow, icon: Option<&crate::widgets::
                 32,
                 xlib::PropModeReplace,
                 data.as_ptr().cast(),
-                data.len() as i32,
+                len,
             );
         } else {
             xlib::XDeleteProperty(connection, surface.xid(), atom);

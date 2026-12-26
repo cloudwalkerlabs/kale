@@ -43,6 +43,14 @@ impl ContentBounds {
     }
 }
 
+impl Signal for ContentBounds {
+    type Value = Self;
+
+    fn read(&self) -> Self {
+        *self
+    }
+}
+
 /// Reactive logical size of the nearest window, navigation screen, or tab
 /// page's safe-area-adjusted content viewport.
 ///
@@ -109,10 +117,58 @@ mod tests {
 
     #[test]
     fn window_icon_checks_dimensions_and_pixel_count() {
-        assert!(WindowIcon::rgba(1, 1, vec![0; 4]).is_some());
+        let icon = WindowIcon::rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
+        assert_eq!(icon.width(), 1);
+        assert_eq!(icon.height(), 1);
+        assert_eq!(icon.pixels(), &[10, 20, 30, 255]);
+        assert_eq!(Some(icon.clone()).read(), Some(icon));
         assert!(WindowIcon::rgba(0, 1, vec![]).is_none());
         assert!(WindowIcon::rgba(2, 1, vec![0; 4]).is_none());
         assert!(WindowIcon::rgba(u32::MAX, u32::MAX, vec![]).is_none());
+    }
+
+    #[test]
+    fn bind_icon_deduplicates_equal_values() {
+        use kale_core::{ReactiveScope, SetupContext};
+        use std::cell::Cell;
+        use std::task::{Context, Waker};
+
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let unrelated = ctx.create_signal(0u32);
+        let first = WindowIcon::rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
+        let second = WindowIcon::rgba(1, 1, vec![9, 8, 7, 255]).unwrap();
+        let selected = ctx.create_signal(Some(first.clone()));
+        let updates = Rc::new(Cell::new(0usize));
+
+        let mut props = DesktopWindowProps {
+            icon: Some(Box::new({
+                let unrelated = unrelated.clone();
+                let selected = selected.clone();
+                move || {
+                    let _ = unrelated.read();
+                    selected.read()
+                }
+            })),
+            ..Default::default()
+        };
+        props.bind_icon(&ctx, {
+            let updates = updates.clone();
+            move |_| updates.set(updates.get() + 1)
+        });
+        assert_eq!(updates.get(), 1);
+
+        unrelated.update(1u32);
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(updates.get(), 1);
+
+        selected.update(Some(second));
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(updates.get(), 2);
+
+        selected.update(None);
+        scope.tick(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(updates.get(), 3);
     }
 
     #[test]
@@ -195,6 +251,26 @@ impl WindowIcon {
             pixels,
         })
     }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+}
+
+impl Signal for WindowIcon {
+    type Value = Self;
+
+    fn read(&self) -> Self {
+        self.clone()
+    }
 }
 
 pub(crate) fn valid_rgba(width: u32, height: u32, pixels: &[u8]) -> bool {
@@ -246,6 +322,28 @@ impl DesktopWindowProps {
                 let next = ContentBounds::sanitized(size.width, size.height);
                 if previous != Some(next) {
                     apply(next);
+                }
+                next
+            });
+        }
+    }
+
+    #[cfg(any(
+        test,
+        feature = "test-utils",
+        all(feature = "gtk", target_os = "linux"),
+        feature = "winui"
+    ))]
+    pub fn bind_icon(
+        &mut self,
+        ctx: &kale_core::SetupContext,
+        apply: impl Fn(Option<WindowIcon>) + 'static,
+    ) {
+        if let Some(icon) = self.icon.take() {
+            ctx.create_effect(move |_, previous| {
+                let next = icon.read();
+                if previous.as_ref() != Some(&next) {
+                    apply(next.clone());
                 }
                 next
             });

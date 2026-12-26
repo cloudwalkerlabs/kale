@@ -1829,7 +1829,9 @@ static ACTIVE_WINDOW: ContextKey<ActiveWindow> = ContextKey::new();
 
 fn activate_window(active: &ActiveWindow, view: &MockView) {
     let previous = active.replace(Some(Rc::downgrade(&view.0)));
-    if let Some(previous) = previous.and_then(|weak| weak.upgrade()) {
+    if let Some(previous) = previous.and_then(|weak| weak.upgrade())
+        && !Rc::ptr_eq(&previous, &view.0)
+    {
         let mut node = previous.borrow_mut();
         node.focused = false;
         if let Some(report) = &node.report_focus {
@@ -1901,10 +1903,10 @@ impl Component for MockWindow {
             let view = view.clone();
             move |size| view.borrow_mut().window_min_size = size
         });
-        if let Some(icon) = desktop.icon.take() {
+        desktop.bind_icon(ctx, {
             let view = view.clone();
-            ctx.create_effect(move |_, _| view.borrow_mut().window_icon = icon.read());
-        }
+            move |icon| view.borrow_mut().window_icon = icon
+        });
         if let Some(active) = ctx.use_context(&ACTIVE_WINDOW).map(|signal| signal.read()) {
             let report = desktop.bind_focus(ctx, {
                 let view = view.clone();
@@ -3817,6 +3819,59 @@ mod tests {
         assert_eq!(disposals.get(), 2);
         assert!(harness.window_view(Some("Settings")).is_none());
         assert!(harness.window_view(Some("Main")).is_some());
+    }
+
+    #[test]
+    fn re_requesting_focus_on_active_window_does_not_emit_spurious_blur() {
+        use kale_core::Show;
+        use std::cell::Cell;
+
+        let open = RefCell::new(None);
+        let focus = RefCell::new(None);
+        let focus_changes = Rc::new(Cell::new(0usize));
+        let harness = TestHarness::new(|ctx| {
+            let visible = ctx.create_signal(false);
+            let handle = FocusHandle::new(ctx);
+            open.replace(Some(visible.clone()));
+            focus.replace(Some(handle.clone()));
+
+            let focused = handle.is_focused();
+            let changes = focus_changes.clone();
+            ctx.create_effect(move |_, _| {
+                let _ = focused.read();
+                changes.set(changes.get() + 1);
+            });
+
+            ctx.child(Show::new(
+                move || visible.read(),
+                move || {
+                    Box::new(
+                        MockWindow::new("Settings", (), 400.0, 300.0)
+                            .icon(WindowIcon::rgba(1, 1, vec![1, 2, 3, 255]))
+                            .focus_handle(handle.clone()),
+                    )
+                },
+                || Box::new(()),
+            ));
+        });
+        let open = open.into_inner().unwrap();
+        let focus = focus.into_inner().unwrap();
+        assert_eq!(focus_changes.get(), 1); // initial false
+
+        open.update(true);
+        focus.request_focus();
+        harness.tick();
+        harness.tick();
+        assert!(focus.is_focused().read());
+        let after_open = focus_changes.get();
+        assert_eq!(after_open, 2);
+
+        // Requesting focus again while already active must not bounce true -> false -> true.
+        focus.request_focus();
+        harness.tick();
+        harness.tick();
+        assert!(focus.is_focused().read());
+        assert_eq!(focus_changes.get(), after_open);
     }
 
     #[test]

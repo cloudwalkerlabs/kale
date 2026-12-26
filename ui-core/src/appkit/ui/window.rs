@@ -692,7 +692,11 @@ impl Component for Window {
         unsafe { window.setReleasedWhenClosed(false) };
         desktop.bind_min_size(ctx, {
             let window = window.clone();
+            let delegate = delegate.clone();
             move |size| {
+                if delegate.ivars().closed.get() {
+                    return;
+                }
                 let min = NSSize::new(size.width.into(), size.height.into());
                 window.setContentMinSize(min);
                 let current = window.contentRectForFrameRect(window.frame()).size;
