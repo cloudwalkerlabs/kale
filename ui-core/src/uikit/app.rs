@@ -83,6 +83,7 @@ pub fn run_app_with_state(
 
 fn start(setup: AppSetup, state: impl FnOnce(&mut SetupContext) + 'static) -> ! {
     let mtm = MainThreadMarker::new().expect("run_app must be called on the main thread");
+    crate::apple::notifications::prepare();
     APP_SETUP.with(|slot| *slot.borrow_mut() = Some(setup));
     STATE_SETUP.with(|slot| *slot.borrow_mut() = Some(Box::new(state)));
 
@@ -175,8 +176,11 @@ define_class!(
             &self,
             scene: &UIScene,
             _session: &UISceneSession,
-            _options: &UISceneConnectionOptions,
+            options: &UISceneConnectionOptions,
         ) {
+            if let Some(response) = options.notificationResponse() {
+                crate::apple::notifications::scene_response(&response);
+            }
             self.connect(scene);
         }
 
@@ -233,6 +237,7 @@ impl KaleSceneDelegate {
                 let app_loop = Rc::new(AppLoop::new(scope.clone(), self.mtm()));
                 let mut ctx = SetupContext::new_root(&scope);
                 ctx.set_static_context(&TICK_WAKER, app_loop.waker());
+                crate::apple::notifications::install(&ctx);
                 let lifecycle = MobileLifecycle::new(&ctx);
                 let state = STATE_SETUP.with(|slot| slot.borrow_mut().take());
                 if let Some(state) = state {

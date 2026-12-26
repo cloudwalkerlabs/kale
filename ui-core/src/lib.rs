@@ -29,6 +29,7 @@ pub mod encoding;
 /// carry no platform views — they propagate `LayoutHints` via context, which
 /// the nearest real view component below them consumes and translates to
 /// platform constraints.
+pub mod notifications;
 pub mod prop;
 pub mod widgets;
 

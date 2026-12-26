@@ -1,3 +1,4 @@
+mod notifications;
 mod ui;
 pub use ui::*;
 
@@ -119,6 +120,7 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
         .application_id(application_id)
         .build();
 
+    let events = RefCell::new(Some(notifications::register(&app)));
     let setup = RefCell::new(Some(Box::new(setup) as Box<dyn FnOnce(&mut SetupContext)>));
     let state = Rc::new(RefCell::new(None));
     let active_state = state.clone();
@@ -127,6 +129,11 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
         if let Some(setup_fn) = setup.borrow_mut().take() {
             let scope = ReactiveScope::default();
             let mut ctx = SetupContext::new_root(&scope);
+            crate::notifications::Notifications::install(
+                &ctx,
+                notifications::Gtk(app.clone()),
+                events.take().unwrap(),
+            );
             provide_color_scheme(&ctx);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
             let root = ctx.component_id();

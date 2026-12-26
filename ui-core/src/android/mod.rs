@@ -9,6 +9,7 @@ mod app;
 mod bindings;
 mod callback;
 mod java;
+mod notifications;
 pub mod ui;
 
 pub use app::{MountedView, mount_view, on_load, on_load_with_state};

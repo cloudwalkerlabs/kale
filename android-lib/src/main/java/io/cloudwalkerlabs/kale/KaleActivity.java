@@ -1,5 +1,6 @@
 package io.cloudwalkerlabs.kale;
 
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -29,6 +30,7 @@ public class KaleActivity extends ComponentActivity {
     private static final int BACKGROUND = 2;
 
     private long nativeHandle;
+    private KaleNotifications notifications;
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
         @Override
         public void handleOnBackPressed() {
@@ -50,7 +52,15 @@ public class KaleActivity extends ComponentActivity {
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, backCallback);
         System.loadLibrary(libraryName());
+        notifications = new KaleNotifications(this);
+        KaleNotifications.consume(getIntent());
         nativeHandle = nativeCreate();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        KaleNotifications.consume(intent);
     }
 
     @Override
@@ -128,6 +138,7 @@ public class KaleActivity extends ComponentActivity {
         if (handle != 0) {
             nativeDestroy(handle);
         }
+        notifications = null;
         super.onDestroy();
     }
 

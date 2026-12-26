@@ -13,6 +13,7 @@ appkit = [
     "dep:thiserror",
     "dep:block2",
     "dep:objc2",
+    "dep:objc2-user-notifications",
     "dep:objc2-foundation",
     "dep:objc2-core-graphics",
     "dep:objc2-core-foundation",
@@ -21,6 +22,7 @@ appkit = [
 ]
 gtk = ["dep:gtk4", "dep:glib", "dep:libc"]
 uikit = [
+    "dep:objc2-user-notifications",
     "dep:objc2",
     "dep:block2",
     "dep:objc2-foundation",
@@ -54,6 +56,10 @@ tracing = { version = "0.1.44", features = ["async-await"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", optional = true }
+objc2-user-notifications = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
+    "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter",
+] }
 objc2-foundation = { version = "0", optional = true, features = ["NSArray", "NSData", "NSString", "NSGeometry", "NSThread", "NSIndexPath", "NSLocale", "NSSet", "NSNotification", "NSOperation", "NSProcessInfo", "NSRunLoop", "NSTimer", "NSAttributedString", "NSDictionary", "NSRange", "NSURL"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -190,6 +196,7 @@ objc2-ui-kit = { version = "0.3", optional = true, default-features = false, fea
     "UISceneConfiguration",
     "UISceneDefinitions",
     "UISceneOptions",
+    "objc2-user-notifications",
     "UISceneSession",
     "UISlider",
     "UISwitch",

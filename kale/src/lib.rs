@@ -46,7 +46,7 @@ where
 
 /// Shared widget traits, modifiers and layout types. Use these to write
 /// components that are generic over [`widgets::Platform`].
-pub use kale_ui_core::widgets;
+pub use kale_ui_core::{notifications, widgets};
 
 /// Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
 /// components without a native display or simulator.
@@ -180,6 +180,10 @@ pub fn use_file_picker(ctx: &core::SetupContext) -> widgets::FilePicker {
 /// methods resolve without clashing with the type names).
 pub mod prelude {
     pub use crate::DefaultPlatform;
+    pub use crate::notifications::{
+        NotificationContent, NotificationError, NotificationId, NotificationPermission,
+        Notifications, use_notifications,
+    };
     pub use crate::ui::*;
     pub use kale_core::{
         BoxedComponent, Component, IntoSignal, Match, ReadStoredSignal, ResourceState,

@@ -981,6 +981,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-image-io",
  "objc2-ui-kit",
+ "objc2-user-notifications",
  "paste",
  "pkg-config",
  "smallvec",
@@ -1129,6 +1130,13 @@ version = "0.1.0"
 dependencies = [
  "kale",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "notifications-demo"
+version = "0.1.0"
+dependencies = [
+ "kale",
 ]
 
 [[package]]
@@ -1343,6 +1351,19 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
+ "objc2-user-notifications",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags 2.11.0",
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
