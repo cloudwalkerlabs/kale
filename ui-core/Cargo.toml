@@ -9,6 +9,7 @@ description = "Native widget APIs and platform backends for Kale."
 [features]
 default = []
 appkit = [
+    "dep:objc2-av-foundation",
     "dep:paste",
     "dep:thiserror",
     "dep:block2",
@@ -22,6 +23,7 @@ appkit = [
 ]
 gtk = ["dep:gtk4", "dep:glib", "dep:libc"]
 uikit = [
+    "dep:objc2-av-foundation",
     "dep:objc2-user-notifications",
     "dep:objc2",
     "dep:block2",
@@ -56,6 +58,7 @@ tracing = { version = "0.1.44", features = ["async-await"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", optional = true }
+objc2-av-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-user-notifications = { version = "0.3.2", optional = true, default-features = false, features = [
     "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
     "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter",

@@ -174,6 +174,7 @@ pub fn mount_view(
                 crate::widgets::LayoutDirection::Ltr
             },
         );
+        super::permissions::provide_host(ctx);
         ctx.set_static_context(&ACTIVITY, activity);
         install_registry(ctx, parent);
         setup(ctx);
@@ -289,6 +290,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
         super::ui::canvas::try_register_natives(env);
         super::callback::register_natives(env);
         super::notifications::register(env);
+        super::permissions::register(env);
         super::ui::list::register_natives(env);
         super::ui::drawer::register_class(env);
         super::ui::file_picker::register_class(env);
@@ -370,6 +372,7 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
                 crate::widgets::LayoutDirection::Ltr
             },
         );
+        super::permissions::provide_host(ctx);
         ctx.set_static_context(&ACTIVITY, activity);
         ctx.set_static_context(&TICK_WAKER, app.waker.clone());
         ctx.set_static_context(&ACTIVITY_BACK, back.clone());

@@ -48,6 +48,12 @@ pub fn bundle_macos(project: &Project, release: bool) -> Result<PathBuf> {
         std::fs::create_dir_all(&resources_dir)?;
         compile_xcassets_macos(&macos_assets, &resources_dir)?;
     }
+    let usage = project
+        .metadata
+        .apple
+        .usage_descriptions()
+        .map(|(key, text)| format!("  <key>{key}</key><string>{}</string>\n", xml_escape(text)))
+        .collect::<String>();
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -61,7 +67,7 @@ pub fn bundle_macos(project: &Project, release: bool) -> Result<PathBuf> {
   <key>CFBundleVersion</key><string>{version}</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>NSHighResolutionCapable</key><true/>
-{icon}</dict>
+{icon}{usage}</dict>
 </plist>
 "#,
         id = project.identifier,
@@ -239,6 +245,12 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
     let mut vars = HashMap::new();
     vars.insert("xcode_name", xcode_name.clone());
     vars.insert("app_name", yaml_escape(&project.name));
+    let mut usage = String::new();
+    for (key, text) in project.metadata.apple.usage_descriptions() {
+        let text = serde_json::to_string(text)?;
+        usage.push_str(&format!("        {key}: {text}\n"));
+    }
+    vars.insert("usage_descriptions", usage);
     vars.insert("identifier", project.identifier.clone());
     vars.insert("package", project.package.clone());
     vars.insert("lib_name", project.lib_name.clone());
@@ -596,6 +608,24 @@ mod tests {
             metadata: Metadata::default(),
             framework_root: None,
         }
+    }
+
+    #[test]
+    fn purpose_strings_are_optional_and_escaped_for_each_bundle_format() {
+        let mut project = sample_project(PathBuf::new(), PathBuf::new());
+        assert_eq!(project.metadata.apple.usage_descriptions().count(), 0);
+        project.metadata.apple.camera_usage_description = Some("  ".into());
+        project.metadata.apple.microphone_usage_description =
+            Some("Record \"A & B\" <live>\nNow".into());
+        let entries: Vec<_> = project.metadata.apple.usage_descriptions().collect();
+        assert_eq!(entries.len(), 1);
+        let (key, value) = entries[0];
+        assert_eq!(key, "NSMicrophoneUsageDescription");
+        assert_eq!(xml_escape(value), "Record \"A &amp; B\" &lt;live&gt;\nNow");
+        assert_eq!(
+            serde_json::to_string(value).unwrap(),
+            r#""Record \"A & B\" <live>\nNow""#
+        );
     }
 
     #[test]
