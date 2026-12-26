@@ -63,7 +63,17 @@ impl Drop for Registration {
 impl Windows {
     fn manager(&self) -> Result<AppNotificationManager, NotificationError> {
         self.registration
-            .get_or_init(|| Registration::register(self.sender.clone()).map_err(native))
+            .get_or_init(|| {
+                Registration::register(self.sender.clone()).map_err(|error| {
+                    if error.code() == windows::Win32::Foundation::REGDB_E_CLASSNOTREG {
+                        return NotificationError::Native(
+                            "Windows App Runtime Singleton package required for notifications"
+                                .into(),
+                        );
+                    }
+                    native(error)
+                })
+            })
             .as_ref()
             .map(|registration| registration.manager.clone())
             .map_err(Clone::clone)
