@@ -234,7 +234,11 @@ Window::new("Vault", app_content, 900.0, 640.0)
     })
 ```
 
-Passing `Some(ColorScheme::Light)` or `Some(ColorScheme::Dark)` updates the native window appearance immediately without restarting the app (`NSWindow::setAppearance:` on AppKit, `UIWindow::setOverrideUserInterfaceStyle:` on UIKit, `FrameworkElement::SetRequestedTheme` + DWM dark title bar + `ContentDialog::SetRequestedTheme` on WinUI 3, `gtk-application-prefer-dark-theme` on GTK 4, and system-bar/dialog night-mode styling on Android). Passing `None` returns the window to following the operating system scheme.
+Passing `Some(ColorScheme::Light)` or `Some(ColorScheme::Dark)` updates the native window appearance without restarting the app. Passing `None` restores the system preference.
+
+GTK shares native appearance across the display. The most recent active override controls native styling for all windows. Returning to System or closing that window restores the previous active override, or the system preference if none remain. GTK 4.20 and later use `gtk-interface-color-scheme`. Earlier versions use `gtk-application-prefer-dark-theme`.
+
+Android updates system bars, the window background, tabs, and dialogs. An open alert is recreated with the new native theme while its open signal stays true.
 
 #### Per-Backend Native Behavior
 

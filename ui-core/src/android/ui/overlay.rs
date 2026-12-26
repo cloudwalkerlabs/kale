@@ -54,8 +54,13 @@ struct AndroidAlertHandle {
 }
 
 impl AndroidAlertHandle {
-    fn release_callbacks(self) {
-        for cb in self.callbacks {
+    fn release_callbacks_and_dismiss(&self) {
+        self.release_callbacks();
+        self.dialog.call_void("dismiss", "()V", &[]);
+    }
+
+    fn release_callbacks(&self) {
+        for cb in &self.callbacks {
             cb.call_void("release", "()V", &[]);
         }
         self.on_dismiss.call_void("release", "()V", &[]);
@@ -69,22 +74,29 @@ impl AlertPlatform for super::platform::Android {
         let actions = Rc::new(alert.resolved_actions());
         let title = alert.title;
         let message = alert.message;
+        let scheme = ctx.use_context(&super::window::COLOR_SCHEME_OVERRIDE);
         let active: Rc<RefCell<Option<AndroidAlertHandle>>> = Rc::new(RefCell::new(None));
 
         ctx.on_cleanup({
             let active = active.clone();
             move || {
                 if let Some(handle) = active.borrow_mut().take() {
-                    handle.dialog.call_void("dismiss", "()V", &[]);
-                    handle.release_callbacks();
+                    handle.release_callbacks_and_dismiss();
                 }
             }
         });
 
-        ctx.create_effect(move |_, _| {
+        ctx.create_effect(move |_, previous| {
             let should_open = open.read();
-            let is_open = active.borrow().is_some();
-            if should_open && !is_open {
+            let mode = scheme.as_ref().and_then(Signal::read);
+            // AlertDialog resolves its theme at construction. Release the old
+            // dismissal callback before replacing it so the open signal stays true.
+            if !should_open || previous != Some(mode) {
+                if let Some(handle) = active.borrow_mut().take() {
+                    handle.release_callbacks_and_dismiss();
+                }
+            }
+            if should_open && active.borrow().is_none() {
                 let labels: Vec<String> = actions.iter().map(|a| a.title.clone()).collect();
                 let roles: Vec<i32> = actions
                     .iter()
@@ -154,12 +166,8 @@ impl AlertPlatform for super::platform::Android {
                     callbacks,
                     on_dismiss,
                 });
-            } else if !should_open && is_open {
-                if let Some(handle) = active.borrow_mut().take() {
-                    handle.dialog.call_void("dismiss", "()V", &[]);
-                    handle.release_callbacks();
-                }
             }
+            mode
         });
     }
 }

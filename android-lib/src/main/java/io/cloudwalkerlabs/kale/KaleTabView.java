@@ -19,6 +19,7 @@ public final class KaleTabView extends LinearLayout {
     private final KaleWindowLayout tabBar;
     private int colorSchemeOverride = MODE_SYSTEM;
     private ColorStateList defaultTabTextColors;
+    private ColorStateList defaultButtonTint;
 
     public KaleTabView(Context context) {
         super(context);
@@ -44,10 +45,9 @@ public final class KaleTabView extends LinearLayout {
         tab.setOnClickListener(callback);
         if (defaultTabTextColors == null) {
             defaultTabTextColors = tab.getTextColors();
+            defaultButtonTint = tab.getButtonTintList();
         }
-        if (colorSchemeOverride != MODE_SYSTEM) {
-            tab.setTextColor(colorSchemeOverride == MODE_DARK ? 0xFFE6E1E5 : 0xFF1C1B1F);
-        }
+        applyTabColors(tab);
         tabs.addView(tab, new RadioGroup.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
     }
 
@@ -55,23 +55,28 @@ public final class KaleTabView extends LinearLayout {
         colorSchemeOverride = mode;
         if (mode == MODE_SYSTEM) {
             tabBar.setBackground(null);
-            for (int i = 0; i < tabs.getChildCount(); i++) {
-                View child = tabs.getChildAt(i);
-                if (child instanceof RadioButton tab && defaultTabTextColors != null) {
-                    tab.setTextColor(defaultTabTextColors);
-                }
-            }
-            return;
+        } else {
+            tabBar.setBackgroundColor(mode == MODE_DARK ? 0xFF1C1B1F : 0xFFF5F5F5);
         }
-        boolean dark = mode == MODE_DARK;
-        tabBar.setBackgroundColor(dark ? 0xFF1C1B1F : 0xFFF5F5F5);
-        int textColor = dark ? 0xFFE6E1E5 : 0xFF1C1B1F;
         for (int i = 0; i < tabs.getChildCount(); i++) {
             View child = tabs.getChildAt(i);
             if (child instanceof RadioButton tab) {
-                tab.setTextColor(textColor);
+                applyTabColors(tab);
             }
         }
+    }
+
+    private void applyTabColors(RadioButton tab) {
+        if (colorSchemeOverride == MODE_SYSTEM) {
+            tab.setTextColor(defaultTabTextColors);
+            tab.setButtonTintList(defaultButtonTint);
+            return;
+        }
+        boolean dark = colorSchemeOverride == MODE_DARK;
+        tab.setTextColor(dark ? 0xFFE6E1E5 : 0xFF1C1B1F);
+        tab.setButtonTintList(new ColorStateList(
+                new int[][] {{android.R.attr.state_checked}, {}},
+                new int[] {dark ? 0xFFD0BCFF : 0xFF6750A4, dark ? 0xFFCAC4D0 : 0xFF49454F}));
     }
 
     public void selectTab(int selected) {

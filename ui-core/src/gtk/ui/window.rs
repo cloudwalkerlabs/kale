@@ -8,6 +8,7 @@ use glib::object::Cast;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use kale_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 pub type Window = CommonWindow<gtk4::Widget>;
@@ -169,6 +170,26 @@ pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
     .setup_in_component(ctx);
 }
 
+// GtkSettings belongs to the display. Restore the most recent remaining
+// override when a window closes or returns to the system preference.
+fn update_display_scheme(window: ComponentId, scheme: Option<ColorScheme>) {
+    thread_local! {
+        static OVERRIDES: RefCell<Vec<(ComponentId, ColorScheme)>> = const { RefCell::new(Vec::new()) };
+    }
+    let change = OVERRIDES.with_borrow_mut(|overrides| {
+        let previous = overrides.last().map(|(_, scheme)| *scheme);
+        overrides.retain(|(owner, _)| *owner != window);
+        if let Some(scheme) = scheme {
+            overrides.push((window, scheme));
+        }
+        let current = overrides.last().map(|(_, scheme)| *scheme);
+        (current != previous).then_some(current)
+    });
+    if let Some(scheme) = change {
+        apply_gtk_color_scheme_override(scheme);
+    }
+}
+
 fn apply_gtk_color_scheme_override(scheme: Option<ColorScheme>) {
     let Some(settings) = gtk4::Settings::default() else {
         return;
@@ -257,10 +278,11 @@ impl Component for Window {
                         .unwrap_or(ColorScheme::Light)
                 })
             });
+            let window = ctx.component_id();
             ctx.create_effect(move |_, _| {
-                apply_gtk_color_scheme_override(scheme_override.read());
+                update_display_scheme(window, scheme_override.read());
             });
-            ctx.on_cleanup(|| apply_gtk_color_scheme_override(None));
+            ctx.on_cleanup(move || update_display_scheme(window, None));
         }
 
         let toast = crate::widgets::provide_toast(ctx);

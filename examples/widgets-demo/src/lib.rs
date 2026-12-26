@@ -971,7 +971,7 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                                 .with_child(move |_| {
                                     Toggle::new(auto_lock, move |v| on_auto_lock.update(v))
                                 })
-                                .with_child(|_| Label::new("Themed accent"))
+                                .with_child(|_| Label::new("Theme"))
                                 .with_child(move |_| {
                                     Toggle::new(custom_toggle, move |v| on_custom.update(v))
                                         .accent(Color::rgba(0.16, 0.66, 0.36, 1.0).into_signal())
@@ -1073,8 +1073,9 @@ fn themed_settings_screen(ctx: &mut SetupContext) {
                                     })
                                     .with_child(move |_| {
                                         TextInput::new(name_editor)
+                                            .single_line(true)
                                             .placeholder("Enter display name")
-                                            .modifier(Modifier::new().height(36usize))
+                                            .modifier(Modifier::new().height(44usize))
                                     }),
                                 );
                             }
@@ -1294,7 +1295,7 @@ fn palette_choice(
                         .font_weight(FontWeight::Medium.into_signal())
                         .color(move || {
                             if pref_text.read() == option {
-                                Color::rgba(1.0, 1.0, 1.0, 1.0)
+                                color_t.read().colors.on_accent
                             } else {
                                 color_t.read().colors.text_primary
                             }

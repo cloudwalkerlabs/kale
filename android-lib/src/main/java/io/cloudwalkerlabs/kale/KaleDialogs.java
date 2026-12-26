@@ -210,11 +210,12 @@ public final class KaleDialogs {
         int padH = Math.round(24 * density);
         int padV = Math.round(12 * density);
         int gap = Math.round(8 * density);
-        LinearLayout container = new LinearLayout(activity);
+        Context alertContext = builder.getContext();
+        LinearLayout container = new LinearLayout(alertContext);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(padH, padV, padH, padV);
         if (message != null && !message.isEmpty()) {
-            TextView msgView = new TextView(activity);
+            TextView msgView = new TextView(alertContext);
             msgView.setText(message);
             LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -222,13 +223,13 @@ public final class KaleDialogs {
             msgLp.bottomMargin = gap;
             container.addView(msgView, msgLp);
         }
-        ScrollView scroll = new ScrollView(activity);
+        ScrollView scroll = new ScrollView(alertContext);
         scroll.addView(container);
         builder.setView(scroll);
         AlertDialog dialog = builder.create();
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
-            Button button = new Button(activity);
+            Button button = new Button(alertContext);
             button.setText(labels[i]);
             button.setOnClickListener(v -> {
                 callbacks[index].invoke();

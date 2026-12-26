@@ -214,6 +214,9 @@ pub trait Window: Component + Sized + 'static {
     ///
     /// `Some(ColorScheme::Light)` and `Some(ColorScheme::Dark)` force that
     /// appearance; `None` returns to following the operating system scheme.
+    ///
+    /// GTK shares native appearance across the display. The most recent
+    /// active override controls native styling for all windows.
     fn color_scheme_override(
         self,
         scheme: impl Signal<Value = Option<ColorScheme>> + 'static,

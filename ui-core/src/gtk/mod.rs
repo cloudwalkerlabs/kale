@@ -59,6 +59,19 @@ fn update_lifecycle(app: &gtk4::Application, lifecycle: &StoredSignal<AppLifecyc
 
 fn provide_color_scheme(ctx: &SetupContext) {
     fn current(settings: &gtk4::Settings) -> ColorScheme {
+        if settings
+            .find_property("gtk-interface-color-scheme")
+            .is_some()
+        {
+            let value = settings.property_value("gtk-interface-color-scheme");
+            if let Some((_, scheme)) = glib::EnumValue::from_value(&value) {
+                match scheme.nick() {
+                    "dark" => return ColorScheme::Dark,
+                    "light" => return ColorScheme::Light,
+                    _ => {}
+                }
+            }
+        }
         if settings.is_gtk_application_prefer_dark_theme()
             || settings
                 .gtk_theme_name()
@@ -73,9 +86,17 @@ fn provide_color_scheme(ctx: &SetupContext) {
     let settings = gtk4::Settings::default().expect("GTK display initialized");
     let scheme = ctx.provide_context(&COLOR_SCHEME, current(&settings));
     let changed = move |settings: &gtk4::Settings| scheme.update_if_changes(current(settings));
+    let scheme_property = "gtk-interface-color-scheme";
+    let interface = settings.find_property(scheme_property).map(|_| {
+        let changed = changed.clone();
+        settings.connect_notify_local(Some(scheme_property), move |settings, _| changed(settings))
+    });
     let variant = settings.connect_gtk_application_prefer_dark_theme_notify(changed.clone());
     let theme = settings.connect_gtk_theme_name_notify(changed);
     ctx.on_cleanup(move || {
+        if let Some(interface) = interface {
+            settings.disconnect(interface);
+        }
         settings.disconnect(variant);
         settings.disconnect(theme);
     });
