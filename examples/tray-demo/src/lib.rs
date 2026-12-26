@@ -25,6 +25,7 @@ impl Presence {
 #[derive(Clone)]
 struct TrayDemoState {
     window_open: StoredSignal<bool>,
+    #[allow(dead_code)]
     tray_visible: StoredSignal<bool>,
     presence: StoredSignal<Presence>,
     auto_sync: StoredSignal<bool>,

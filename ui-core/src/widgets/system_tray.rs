@@ -29,7 +29,8 @@
     allow(dead_code)
 )]
 
-use super::{MenuBuilder, MenuEntry, Platform, StandardMenuItem, VectorAsset};
+use super::menu_bar::MenuEntry;
+use super::{MenuBuilder, Platform, StandardMenuItem, VectorAsset};
 use kale_core::{Component, SetupContext, Signal};
 use std::marker::PhantomData;
 use std::rc::Rc;
