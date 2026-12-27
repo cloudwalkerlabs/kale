@@ -59,7 +59,8 @@ fn request(media: &AVMediaType, key: &str, finish: Completion) -> Result<(), Per
     // AVFoundation may invoke this block on an arbitrary queue.
     let finish = Mutex::new(Some(finish));
     let block = RcBlock::new(move |_: Bool| {
-        if let Some(finish) = finish.lock().unwrap().take() {
+        let finish = finish.lock().unwrap().take();
+        if let Some(finish) = finish {
             finish();
         }
     });

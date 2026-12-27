@@ -29,17 +29,28 @@ fn name(permission: Permission) -> &'static str {
 }
 
 /// Android's hint for explaining a request. A false result does not imply
-/// permanent denial. Ask the current activity before showing an explanation.
+/// permanent denial. Ask through the component's handle before showing an
+/// explanation.
 pub fn should_show_permission_rationale(
-    ctx: &SetupContext,
-    permission: Permission,
+    handle: &PermissionHandle,
 ) -> Result<bool, PermissionError> {
-    let activity = ctx
-        .use_context(&ACTIVITY)
-        .ok_or(PermissionError::HostUnavailable)?
-        .read();
+    handle.should_show_rationale()
+}
+
+fn activity_rationale(activity: &JavaObject, name: &str) -> Result<bool, PermissionError> {
     java::with_env(|env| {
-        let name = env.new_string(name(permission)).map_err(native)?;
+        let destroyed = activity
+            .try_call(env, "isDestroyed", "()Z", &[])
+            .and_then(|v| v.z())
+            .map_err(native)?;
+        let finishing = activity
+            .try_call(env, "isFinishing", "()Z", &[])
+            .and_then(|v| v.z())
+            .map_err(native)?;
+        if destroyed || finishing {
+            return Err(PermissionError::HostUnavailable);
+        }
+        let name = env.new_string(name).map_err(native)?;
         activity
             .try_call(
                 env,
@@ -78,22 +89,29 @@ impl PermissionPlatform for Android {
                         }
                     }
                 }),
-                launch: Box::new(move |finish| {
-                    let activity = activity.as_ref().ok_or(PermissionError::HostUnavailable)?;
-                    let finish = RefCell::new(Some(finish));
-                    let callback = new_callback(move || {
-                        if let Some(finish) = finish.take() {
-                            finish();
-                        }
-                    });
-                    // The host takes ownership only on successful launch.
-                    match call(activity, name, Some(&callback)) {
-                        Ok(_) => Ok(()),
-                        Err(error) => {
-                            callback.call_void("release", "()V", &[]);
-                            Err(error)
+                launch: Box::new({
+                    let activity = activity.clone();
+                    move |finish| {
+                        let activity = activity.as_ref().ok_or(PermissionError::HostUnavailable)?;
+                        let finish = RefCell::new(Some(finish));
+                        let callback = new_callback(move || {
+                            if let Some(finish) = finish.take() {
+                                finish();
+                            }
+                        });
+                        // The host takes ownership only on successful launch.
+                        match call(activity, name, Some(&callback)) {
+                            Ok(_) => Ok(()),
+                            Err(error) => {
+                                callback.call_void("release", "()V", &[]);
+                                Err(error)
+                            }
                         }
                     }
+                }),
+                rationale: Box::new(move || {
+                    let activity = activity.as_ref().ok_or(PermissionError::HostUnavailable)?;
+                    activity_rationale(activity, name)
                 }),
             },
         )

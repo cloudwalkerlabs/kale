@@ -116,7 +116,7 @@ The [macOS bundle](../cargo-kale/src/apple.rs) and [iOS template](../cargo-kale/
 
 ### Android
 
-Use `kale::platform::android::should_show_permission_rationale(ctx, permission)` to read the native hint. [KalePermissions](../android-lib/src/main/java/io/cloudwalkerlabs/kale/KalePermissions.java) registers one AndroidX launcher per activity with a stable key. `KaleActivity` installs it automatically. For an embedded `ComponentActivity`, implement `KalePermissions.Host` and return a single `KalePermissions` constructed in `onCreate` after `super.onCreate`. Without a launcher, passive checks work and a prompt returns `HostUnavailable`.
+Use `kale::platform::android::should_show_permission_rationale(&handle)` to read the native hint from setup, an effect or an event handler. [KalePermissions](../android-lib/src/main/java/io/cloudwalkerlabs/kale/KalePermissions.java) registers one AndroidX launcher per activity with a stable key. `KaleActivity` installs it automatically. For an embedded `ComponentActivity`, implement `KalePermissions.Host` and return a single `KalePermissions` constructed in `onCreate` after `super.onCreate`. Without a launcher, passive checks work and a prompt returns `HostUnavailable`.
 
 The host saves whether a request is outstanding. On recreation it drains the restored result without delivering it to a new component. The new tree checks current access. [Activity result restoration](https://developer.android.com/training/basics/intents/result)
 

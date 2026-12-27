@@ -664,13 +664,18 @@ mod tests {
         let ios_dir = crate_dir.join("ios");
         std::fs::create_dir_all(&crate_dir).unwrap();
 
-        let project = sample_project(crate_dir.clone(), target_dir);
+        let mut project = sample_project(crate_dir.clone(), target_dir);
+        project.metadata.apple.camera_usage_description = Some("  ".into());
+        project.metadata.apple.microphone_usage_description = Some("Record \"A & B\"\nNow".into());
         generate_ios(&project, &ios_dir).unwrap();
 
         let spec = std::fs::read_to_string(ios_dir.join("project.yml")).unwrap();
         assert!(spec.contains(&format!("KALE_IOS_HELPER_VERSION: \"{HELPER_VERSION}\"")));
         assert!(spec.contains("KALE_CRATE_DIR: \"$(PROJECT_DIR)/..\""));
         assert!(spec.contains("KALE_PACKAGE: \"sample-app\""));
+        assert!(spec.contains("- sdk: AVFoundation.framework"));
+        assert!(!spec.contains("NSCameraUsageDescription"));
+        assert!(spec.contains(r#"NSMicrophoneUsageDescription: "Record \"A & B\"\nNow""#));
         assert!(!spec.contains(&crate_dir.to_string_lossy().to_string()));
         assert!(!ios_dir.join("build-rust.sh").exists());
         assert!(ios_dir.join("main.m").is_file());

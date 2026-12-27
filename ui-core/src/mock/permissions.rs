@@ -20,8 +20,10 @@ struct State {
 pub struct MockPermissions(Rc<State>);
 
 impl MockPermissions {
-    pub(crate) fn install(ctx: &SetupContext) {
-        ctx.set_static_context(&PERMISSIONS, Self::default());
+    pub(crate) fn install(ctx: &SetupContext) -> Self {
+        let mock = Self::default();
+        ctx.set_static_context(&PERMISSIONS, mock.clone());
+        mock
     }
 
     pub fn from_context(ctx: &SetupContext) -> Self {
@@ -69,6 +71,8 @@ impl PermissionPlatform for MockPlatform {
                     mock.0.prompt.replace(Some((permission, finish)));
                     Ok(())
                 }),
+                #[cfg(all(feature = "android", target_os = "android"))]
+                rationale: Box::new(|| Err(PermissionError::Unsupported)),
             },
         )
     }

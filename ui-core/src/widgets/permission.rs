@@ -80,6 +80,8 @@ pub(crate) struct Backend {
     pub slot: Slot,
     pub check: Box<dyn Fn() -> Result<Access, PermissionError>>,
     pub launch: Box<dyn Fn(Completion) -> Result<(), PermissionError>>,
+    #[cfg(all(feature = "android", target_os = "android"))]
+    pub rationale: Box<dyn Fn() -> Result<bool, PermissionError>>,
 }
 
 type Callback = Box<dyn FnOnce(PermissionResult)>;
@@ -91,7 +93,7 @@ struct Pending {
 }
 
 struct State {
-    backend: RefCell<Option<Backend>>,
+    backend: RefCell<Option<Rc<Backend>>>,
     pending: RefCell<Option<Pending>>,
     start: StoredSignal<()>,
 }
@@ -104,7 +106,7 @@ pub struct PermissionHandle(Rc<State>);
 impl PermissionHandle {
     pub(crate) fn new(ctx: &SetupContext, backend: Backend) -> Self {
         let state = Rc::new(State {
-            backend: RefCell::new(Some(backend)),
+            backend: RefCell::new(Some(Rc::new(backend))),
             pending: RefCell::new(None),
             start: ctx.create_signal(()),
         });
@@ -144,12 +146,27 @@ impl PermissionHandle {
 
     /// Read current authorization without presenting UI.
     pub fn check(&self) -> PermissionResult {
-        let backend = self.0.backend.borrow();
-        let backend = backend.as_ref().ok_or(PermissionError::Disposed)?;
+        let backend = self
+            .0
+            .backend
+            .borrow()
+            .clone()
+            .ok_or(PermissionError::Disposed)?;
         match (backend.check)()? {
             Access::Promptable => Ok(PermissionStatus::NotGranted),
             Access::Decided(status) => Ok(status),
         }
+    }
+
+    #[cfg(all(feature = "android", target_os = "android"))]
+    pub(crate) fn should_show_rationale(&self) -> Result<bool, PermissionError> {
+        let backend = self
+            .0
+            .backend
+            .borrow()
+            .clone()
+            .ok_or(PermissionError::Disposed)?;
+        (backend.rationale)()
     }
 
     /// Ask from a user action. An accepted request completes once on a later
@@ -159,8 +176,12 @@ impl PermissionHandle {
         &self,
         complete: impl FnOnce(PermissionResult) + 'static,
     ) -> Result<(), PermissionError> {
-        let backend = self.0.backend.borrow();
-        let backend = backend.as_ref().ok_or(PermissionError::Disposed)?;
+        let backend = self
+            .0
+            .backend
+            .borrow()
+            .clone()
+            .ok_or(PermissionError::Disposed)?;
         if backend.slot.borrow().upgrade().is_some() {
             return Err(PermissionError::Busy);
         }
@@ -178,6 +199,11 @@ impl PermissionHandle {
         match access {
             Access::Promptable => (backend.launch)(Box::new(finish))?,
             Access::Decided(_) => finish(),
+        }
+        // If cleanup ran synchronously during launch, drop the callback while
+        // `native` keeps the host slot reserved until completion.
+        if self.0.backend.borrow().is_none() {
+            return Ok(());
         }
         self.0.pending.replace(Some(Pending {
             done,
