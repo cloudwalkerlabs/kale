@@ -5,6 +5,7 @@ mod divider;
 mod drawer;
 mod flex;
 mod image;
+mod inter_app;
 mod label;
 mod list;
 mod menu_bar;
@@ -184,6 +185,7 @@ impl IApplicationOverrides_Impl for KaleApp_Impl {
 
             let mut ctx = SetupContext::new_root(&scope);
             notifications::install(&ctx);
+            inter_app::install(&ctx);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
             ctx.set_static_context(&window::LIFECYCLE, window::Lifecycle::new(lifecycle));
             let app_menu_rev = ctx.create_signal(0u64);

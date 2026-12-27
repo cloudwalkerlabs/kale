@@ -1,11 +1,13 @@
 # App Lifecycle & State Survival
 
+Window content can react to `COLOR_SCHEME`, `CONTENT_BOUNDS`, `LOCALE`, and `LAYOUT_DIRECTION` across platforms. Each host determines when those values change. See [reactive configuration](../../inter-app-interaction.md#reactive-configuration) for platform details.
+
 Desktop apps typically create one window at startup and keep it alive until exit. Mobile platforms are different:
 
-- **Android** destroys and recreates your `Activity` on configuration changes (screen rotation, dark mode toggle, font scaling, multi-window resize) while keeping the process alive.
+- **Android** handles runtime configuration changes (rotation, screen resize, dark mode toggle, locale/RTL switch, keyboard attach) **in-place** on `KaleActivity` and updates reactive context signals (`CONTENT_BOUNDS`, `COLOR_SCHEME`, `LOCALE`, `LAYOUT_DIRECTION`) without destroying the view tree. Activity recreation can still happen in embedded hosts (`mount_view`) or on rare display density/font-scale changes.
 - **iOS** can disconnect a `UIWindowScene` in the background to reclaim memory and reconnect it later.
 
-If your signals and async resources were created inside the view tree, they would be wiped out every time the OS recreates the host view!
+If your durable state and async resources live in `setup_state`, they survive iOS scene reconnections and embedded Android host recreations without losing user context.
 
 ---
 

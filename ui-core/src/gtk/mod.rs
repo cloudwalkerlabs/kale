@@ -1,3 +1,4 @@
+mod inter_app;
 mod notifications;
 mod ui;
 pub use ui::*;
@@ -118,9 +119,11 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
 pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContext) + 'static) {
     let app = gtk4::Application::builder()
         .application_id(application_id)
+        .flags(gtk4::gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 
     let events = RefCell::new(Some(notifications::register(&app)));
+    let activation_events = RefCell::new(Some(inter_app::register(&app)));
     let setup = RefCell::new(Some(Box::new(setup) as Box<dyn FnOnce(&mut SetupContext)>));
     let state = Rc::new(RefCell::new(None));
     let active_state = state.clone();
@@ -133,6 +136,11 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
                 &ctx,
                 notifications::Gtk(app.clone()),
                 events.take().unwrap(),
+            );
+            crate::inter_app::ExternalApps::install(
+                &ctx,
+                inter_app::Gtk(app.clone()),
+                activation_events.take().unwrap(),
             );
             provide_color_scheme(&ctx);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);

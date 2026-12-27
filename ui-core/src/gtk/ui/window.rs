@@ -254,7 +254,7 @@ impl Component for Window {
             crate::widgets::LayoutDirection::from_locale(&locale)
         };
         ctx.provide_context(&crate::widgets::LOCALE, locale);
-        ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
+        let direction = ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         let Self {
             title,
             child,
@@ -307,6 +307,16 @@ impl Component for Window {
         )
         .bind(PROP_TITLE, title)
         .setup_in_component(ctx);
+        let changed = app_window.connect_direction_changed(move |window, _| {
+            direction.update_if_changes(match window.direction() {
+                gtk4::TextDirection::Rtl => crate::widgets::LayoutDirection::Rtl,
+                _ => crate::widgets::LayoutDirection::Ltr,
+            });
+        });
+        ctx.on_cleanup({
+            let window = app_window.clone();
+            move || window.disconnect(changed)
+        });
         let close = app_window.connect_close_request(move |window| {
             if let Some(handler) = &on_close_request
                 && !handler()

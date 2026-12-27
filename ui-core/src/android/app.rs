@@ -90,12 +90,64 @@ struct AppState {
     lifecycle: Rc<MobileLifecycle>,
 }
 
+struct HostConfiguration {
+    scheme: StoredSignal<ColorScheme>,
+    locale: StoredSignal<String>,
+    layout_direction: StoredSignal<crate::widgets::LayoutDirection>,
+}
+
+impl HostConfiguration {
+    fn provide(ctx: &SetupContext, activity: &JavaObject) -> Self {
+        let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(activity));
+        let locale_value = java::call_static_object(
+            "io/cloudwalkerlabs/kale/KaleDialogs",
+            "currentLocale",
+            "()Ljava/lang/String;",
+            &[],
+        )
+        .map(|obj| {
+            java::with_env(|env| {
+                let string =
+                    java::check(env, env.as_cast::<JString>(obj.as_obj()), "currentLocale");
+                java::check(env, string.try_to_string(env), "currentLocale")
+            })
+        })
+        .unwrap_or_else(|| "en-US".to_string());
+        let rtl = java::with_env(|env| {
+            let res = java::static_method(
+                env,
+                "io/cloudwalkerlabs/kale/KaleDialogs",
+                "isRtl",
+                "(Landroid/app/Activity;)Z",
+                &[JValue::Object(activity.as_obj())],
+            );
+            java::check(env, res, "isRtl").z().unwrap_or(false)
+        });
+        let locale = ctx.provide_context(&crate::widgets::LOCALE, locale_value);
+        let layout_direction = ctx.provide_context(
+            &crate::widgets::LAYOUT_DIRECTION,
+            if rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::Ltr
+            },
+        );
+        super::permissions::provide_host(ctx);
+        ctx.set_static_context(&ACTIVITY, activity.clone());
+        Self {
+            scheme,
+            locale,
+            layout_direction,
+        }
+    }
+}
+
 struct ActivityState {
     root: ComponentId,
     app: Rc<AppState>,
     back: Rc<ActivityBack>,
     lifecycle: HostLifecycle,
-    scheme: StoredSignal<ColorScheme>,
+    configuration: HostConfiguration,
 }
 
 /// Owns a tree mounted in an existing Android view. Drop on the UI thread
@@ -104,13 +156,23 @@ pub struct MountedView {
     root: ComponentId,
     app: Rc<AppState>,
     lifecycle: HostLifecycle,
-    scheme: StoredSignal<ColorScheme>,
+    configuration: HostConfiguration,
 }
 
 impl MountedView {
     /// Updates appearance when the embedding host handles configuration changes.
     pub fn set_color_scheme(&self, scheme: ColorScheme) {
-        self.scheme.update_if_changes(scheme);
+        self.configuration.scheme.update_if_changes(scheme);
+    }
+    /// Updates the locale tag when the embedding host handles configuration changes.
+    pub fn set_locale(&self, locale: String) {
+        self.configuration.locale.update_if_changes(locale);
+    }
+    /// Updates the layout direction when the embedding host handles configuration changes.
+    pub fn set_layout_direction(&self, direction: crate::widgets::LayoutDirection) {
+        self.configuration
+            .layout_direction
+            .update_if_changes(direction);
     }
     /// Updates the lifecycle signal from the enclosing native host.
     pub fn set_lifecycle(&self, value: AppLifecycle) {
@@ -138,53 +200,18 @@ pub fn mount_view(
         .get()
         .expect("load the app library before mounting a view");
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
-    let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
+    let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
-        let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
-        let locale = java::call_static_object(
-            "io/cloudwalkerlabs/kale/KaleDialogs",
-            "currentLocale",
-            "()Ljava/lang/String;",
-            &[],
-        )
-        .map(|obj| {
-            java::with_env(|env| {
-                let string =
-                    java::check(env, env.as_cast::<JString>(obj.as_obj()), "currentLocale");
-                java::check(env, string.try_to_string(env), "currentLocale")
-            })
-        })
-        .unwrap_or_else(|| "en-US".to_string());
-        let rtl = java::with_env(|env| {
-            let res = java::static_method(
-                env,
-                "io/cloudwalkerlabs/kale/KaleDialogs",
-                "isRtl",
-                "(Landroid/app/Activity;)Z",
-                &[JValue::Object(activity.as_obj())],
-            );
-            java::check(env, res, "isRtl").z().unwrap_or(false)
-        });
-        ctx.provide_context(&crate::widgets::LOCALE, locale);
-        ctx.provide_context(
-            &crate::widgets::LAYOUT_DIRECTION,
-            if rtl {
-                crate::widgets::LayoutDirection::Rtl
-            } else {
-                crate::widgets::LayoutDirection::Ltr
-            },
-        );
-        super::permissions::provide_host(ctx);
-        ctx.set_static_context(&ACTIVITY, activity);
+        let configuration = HostConfiguration::provide(ctx, &activity);
         install_registry(ctx, parent);
         setup(ctx);
-        (lifecycle, scheme)
+        (lifecycle, configuration)
     });
     MountedView {
         root,
         app,
         lifecycle,
-        scheme,
+        configuration,
     }
 }
 
@@ -280,9 +307,9 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
                 ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
                 ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
                 (
-                    "nativeThemeChanged",
-                    "(JI)V",
-                    native_theme_changed as *mut c_void,
+                    "nativeConfigurationChanged",
+                    "(JILjava/lang/String;Z)V",
+                    native_configuration_changed as *mut c_void,
                 ),
             ],
         );
@@ -290,6 +317,8 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
         super::ui::canvas::try_register_natives(env);
         super::callback::register_natives(env);
         super::notifications::register(env);
+        super::inter_app::register(env);
+        super::activity_result::register_class(env);
         super::permissions::register(env);
         super::ui::list::register_natives(env);
         super::ui::drawer::register_class(env);
@@ -336,57 +365,22 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
         modal_scoped: RefCell::new(Vec::new()),
         scoped: RefCell::new(Vec::new()),
     });
-    let (root, (lifecycle, scheme)) = app.scope.setup_child(app.root, |ctx| {
+    let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
         let lifecycle = app.lifecycle.host(ctx);
-        let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(&activity));
-        let locale = java::call_static_object(
-            "io/cloudwalkerlabs/kale/KaleDialogs",
-            "currentLocale",
-            "()Ljava/lang/String;",
-            &[],
-        )
-        .map(|obj| {
-            java::with_env(|env| {
-                let string =
-                    java::check(env, env.as_cast::<JString>(obj.as_obj()), "currentLocale");
-                java::check(env, string.try_to_string(env), "currentLocale")
-            })
-        })
-        .unwrap_or_else(|| "en-US".to_string());
-        let rtl = java::with_env(|env| {
-            let res = java::static_method(
-                env,
-                "io/cloudwalkerlabs/kale/KaleDialogs",
-                "isRtl",
-                "(Landroid/app/Activity;)Z",
-                &[JValue::Object(activity.as_obj())],
-            );
-            java::check(env, res, "isRtl").z().unwrap_or(false)
-        });
-        ctx.provide_context(&crate::widgets::LOCALE, locale);
-        ctx.provide_context(
-            &crate::widgets::LAYOUT_DIRECTION,
-            if rtl {
-                crate::widgets::LayoutDirection::Rtl
-            } else {
-                crate::widgets::LayoutDirection::Ltr
-            },
-        );
-        super::permissions::provide_host(ctx);
-        ctx.set_static_context(&ACTIVITY, activity);
+        let configuration = HostConfiguration::provide(ctx, &activity);
         ctx.set_static_context(&TICK_WAKER, app.waker.clone());
         ctx.set_static_context(&ACTIVITY_BACK, back.clone());
         let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
         setup_view(ctx);
         ACTIVE_BACK.with(|active| active.replace(previous));
-        (lifecycle, scheme)
+        (lifecycle, configuration)
     });
     Box::into_raw(Box::new(ActivityState {
         root,
         app,
         back,
         lifecycle,
-        scheme,
+        configuration,
     })) as jlong
 }
 
@@ -430,14 +424,34 @@ fn activity_color_scheme(activity: &JavaObject) -> ColorScheme {
     })
 }
 
-extern "system" fn native_theme_changed(
+extern "system" fn native_configuration_changed(
     _env: EnvUnowned,
     _activity: JObject,
     handle: jlong,
     ui_mode: jint,
+    locale: JString,
+    is_rtl: jboolean,
 ) {
     let state = unsafe { &*(handle as *const ActivityState) };
-    state.scheme.update_if_changes(color_scheme(ui_mode));
+    state
+        .configuration
+        .scheme
+        .update_if_changes(color_scheme(ui_mode));
+    java::with_env(|env| {
+        if let Ok(tag) = locale.try_to_string(env)
+            && !tag.is_empty()
+        {
+            state.configuration.locale.update_if_changes(tag);
+        }
+    });
+    state
+        .configuration
+        .layout_direction
+        .update_if_changes(if is_rtl {
+            crate::widgets::LayoutDirection::Rtl
+        } else {
+            crate::widgets::LayoutDirection::Ltr
+        });
 }
 
 fn start_app(setup: Setup) -> Rc<AppState> {
@@ -454,6 +468,7 @@ fn start_app(setup: Setup) -> Rc<AppState> {
     let mut ctx = SetupContext::new_root(&scope);
     ctx.set_static_context(&TICK_WAKER, waker.clone());
     super::notifications::install(&ctx);
+    super::inter_app::install(&ctx);
     let lifecycle = MobileLifecycle::new(&ctx);
     setup(&mut ctx);
 

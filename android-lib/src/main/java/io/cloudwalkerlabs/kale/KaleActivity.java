@@ -5,11 +5,13 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.LocaleList;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import java.util.Locale;
 
 /**
  * Hosts a Rust component tree. The native library is named by the activity's
@@ -59,8 +61,14 @@ public class KaleActivity extends ComponentActivity implements KalePermissions.H
         getOnBackPressedDispatcher().addCallback(this, backCallback);
         System.loadLibrary(libraryName());
         notifications = new KaleNotifications(this);
+        KaleInterApp.attach(this);
         permissions = new KalePermissions(this);
         KaleNotifications.consume(getIntent());
+        // Preserve getIntent() for launch_intent(), and avoid replaying a deep
+        // link when Android restores the same activity after recreation.
+        if (savedInstanceState == null) {
+            KaleInterApp.consume(getIntent());
+        }
         nativeHandle = nativeCreate();
     }
 
@@ -68,6 +76,7 @@ public class KaleActivity extends ComponentActivity implements KalePermissions.H
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         KaleNotifications.consume(intent);
+        KaleInterApp.consume(intent);
     }
 
     @Override
@@ -134,7 +143,11 @@ public class KaleActivity extends ComponentActivity implements KalePermissions.H
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         if (nativeHandle != 0) {
-            nativeThemeChanged(nativeHandle, configuration.uiMode);
+            LocaleList locales = configuration.getLocales();
+            Locale primary = locales.isEmpty() ? Locale.getDefault() : locales.get(0);
+            String localeTag = primary != null ? primary.toLanguageTag() : "en-US";
+            boolean isRtl = configuration.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            nativeConfigurationChanged(nativeHandle, configuration.uiMode, localeTag, isRtl);
         }
     }
 
@@ -149,6 +162,7 @@ public class KaleActivity extends ComponentActivity implements KalePermissions.H
             notifications.destroy(isChangingConfigurations());
             notifications = null;
         }
+        KaleInterApp.detach(this);
         super.onDestroy();
     }
 
@@ -174,5 +188,6 @@ public class KaleActivity extends ComponentActivity implements KalePermissions.H
 
     private native boolean nativeOnBack(long handle);
 
-    private native void nativeThemeChanged(long handle, int uiMode);
+    private native void nativeConfigurationChanged(
+            long handle, int uiMode, String locale, boolean isRtl);
 }

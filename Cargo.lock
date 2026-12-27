@@ -878,6 +878,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "inter-app-demo"
+version = "0.1.0"
+dependencies = [
+ "kale",
+]
+
+[[package]]
 name = "ios-component-probe"
 version = "0.1.0"
 dependencies = [

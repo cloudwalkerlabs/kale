@@ -2,7 +2,7 @@
     <application android:theme="@style/KaleStandaloneTheme">
         <activity
             android:name="io.cloudwalkerlabs.kale.KaleActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|locale|layoutDirection|keyboard|keyboardHidden|navigation|colorMode"
             android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <meta-data

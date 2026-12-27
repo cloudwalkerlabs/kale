@@ -5,15 +5,21 @@
 //! (a `ViewGroup` whose measure/layout run in Rust, e.g. Flex) and `NativeCallback`
 //! (listener trampolines).
 
+pub mod activity_result;
 mod app;
 mod bindings;
 mod callback;
+mod inter_app;
 mod java;
 mod notifications;
 mod permissions;
 pub use permissions::should_show_permission_rationale;
 pub mod ui;
 
+pub use activity_result::{
+    ActivityResult, ActivityResultLauncher, IntentSpec, IntoAndroidIntent, RESULT_CANCELED,
+    RESULT_FIRST_USER, RESULT_OK, finish_with_result, launch_intent, use_activity_result,
+};
 pub use app::{MountedView, mount_view, on_load, on_load_with_state};
 pub use java::JavaObject;
 pub use ui::*;

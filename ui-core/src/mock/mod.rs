@@ -1,6 +1,10 @@
 //! Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
 //! components in `cargo test` without a display server, simulator, or emulator.
 
+use crate::inter_app::{
+    ActivationEvent, ActivationEvents, ActivationSender, Backend as InterAppBackend, ExternalApps,
+    InterAppError, ShareContent, ShareOutcome, Task as InterAppTask,
+};
 use crate::widgets::box_with_bounds::publication::PendingBounds;
 mod permissions;
 use crate::widgets::stack::StackPadding;
@@ -2572,6 +2576,39 @@ impl SystemTrayPlatform for MockPlatform {
 
 impl DesktopPlatform for MockPlatform {}
 
+#[derive(Clone)]
+struct MockInterApp {
+    opened_urls: Rc<RefCell<Vec<String>>>,
+    shared: Rc<RefCell<Vec<ShareContent>>>,
+    open_url_result: Rc<RefCell<Result<bool, InterAppError>>>,
+    share_result: Rc<RefCell<Result<ShareOutcome, InterAppError>>>,
+}
+
+impl Default for MockInterApp {
+    fn default() -> Self {
+        Self {
+            opened_urls: Rc::new(RefCell::new(Vec::new())),
+            shared: Rc::new(RefCell::new(Vec::new())),
+            open_url_result: Rc::new(RefCell::new(Ok(true))),
+            share_result: Rc::new(RefCell::new(Ok(ShareOutcome::Completed))),
+        }
+    }
+}
+
+impl InterAppBackend for MockInterApp {
+    fn open_url(&self, url: String) -> InterAppTask<bool> {
+        self.opened_urls.borrow_mut().push(url);
+        let result = self.open_url_result.borrow().clone();
+        Box::pin(async move { result })
+    }
+
+    fn share(&self, content: ShareContent) -> InterAppTask<ShareOutcome> {
+        self.shared.borrow_mut().push(content);
+        let result = self.share_result.borrow().clone();
+        Box::pin(async move { result })
+    }
+}
+
 /// Drives a reactive component tree mounted on [`MockPlatform`] synchronously
 /// for unit tests.
 pub struct TestHarness {
@@ -2588,6 +2625,8 @@ pub struct TestHarness {
     app_trays: MockTrayStore,
     permissions: MockPermissions,
     quit_baseline: std::cell::Cell<usize>,
+    inter_app: MockInterApp,
+    activation_sender: ActivationSender,
 }
 
 impl TestHarness {
@@ -2607,6 +2646,10 @@ impl TestHarness {
         let app_menu_bars: MockMenuBarStack = Rc::new(RefCell::new(Vec::new()));
         let app_trays: MockTrayStore = Rc::new(RefCell::new(Vec::new()));
         let quit_baseline = std::cell::Cell::new(MOCK_QUIT_COUNT.with(|c| c.get()));
+        let inter_app = MockInterApp::default();
+        let activation_events = ActivationEvents::new();
+        let activation_sender = activation_events.sender.clone();
+        ExternalApps::install(&root_ctx, inter_app.clone(), activation_events);
         root_ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         root_ctx.set_static_context(&APP_MENU_BAR_STACK, app_menu_bars.clone());
         root_ctx.set_static_context(&APP_TRAY_ITEMS, app_trays.clone());
@@ -2640,9 +2683,40 @@ impl TestHarness {
             app_trays,
             permissions,
             quit_baseline,
+            inter_app,
+            activation_sender,
         };
         harness.tick();
         harness
+    }
+
+    /// Returns all URLs passed to [`ExternalApps::open_url`] so far.
+    pub fn opened_urls(&self) -> Vec<String> {
+        self.inter_app.opened_urls.borrow().clone()
+    }
+
+    /// Returns all payloads passed to [`ExternalApps::share`] so far.
+    pub fn shared_contents(&self) -> Vec<ShareContent> {
+        self.inter_app.shared.borrow().clone()
+    }
+
+    /// Configures the result returned by future [`ExternalApps::open_url`] calls.
+    pub fn set_open_url_result(&self, result: Result<bool, InterAppError>) {
+        *self.inter_app.open_url_result.borrow_mut() = result;
+    }
+
+    /// Configures the result returned by future [`ExternalApps::share`] calls.
+    pub fn set_share_result(&self, result: Result<ShareOutcome, InterAppError>) {
+        *self.inter_app.share_result.borrow_mut() = result;
+    }
+
+    /// Simulates an external app launching or re-activating the app and ticks
+    /// the reactive scope so registered [`ExternalApps::on_activation`]
+    /// handlers observe the event.
+    pub fn trigger_activation(&self, event: ActivationEvent) {
+        self.activation_sender.send(event);
+        self.tick();
+        self.tick();
     }
 
     pub fn permissions(&self) -> MockPermissions {
