@@ -7,6 +7,12 @@ Kale UI is a Rust framework for building native apps on macOS, Windows,
 Linux, iOS, and Android. You write the UI and app logic in Rust. Each
 platform supplies its own widgets.
 
+Build for one platform or share screens across several. You can keep the
+same app state and actions while choosing a different native control or
+screen host for each target. The [native view guide](docs/manual/06-native/native-views.md)
+shows how to mount your own control, customize a Kale button, or embed
+Kale UI in an existing AppKit, UIKit, or Android app.
+
 [Quick start](docs/manual/01-welcome/getting-started.md) ·
 [Manual](docs/manual/README.md) ·
 [Examples](examples)

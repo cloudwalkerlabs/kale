@@ -8,10 +8,10 @@ The framework is guided by three primary goals:
 
 1. SolidJS-style execution model
    Reactive updates should flow directly to real UI objects through fine-grained reactivity. The framework should not depend on a virtual DOM or a React Native-style shadow tree diff.
-2. Cross-platform widget vocabulary
-   Common widgets should be exposed through a shared API across platforms, covering the common use cases without hiding platform capabilities.
-3. Native escape hatch
-   It must remain possible to drop down to native views and native layout behavior because the framework operates in the real native layout pass.
+2. Shared behavior
+   Share a widget or service when apps on multiple platforms need the same behavior and each backend can honor the same contract.
+3. Native integration
+   Apps can use a platform's controls, hosts, and services directly from Rust, including when they target only that platform.
 
 ## Architectural Invariants
 
@@ -20,8 +20,54 @@ These principles should hold unless there is a deliberate design change:
 - Public visual widgets should correspond to real native views or native container views.
 - Reactive updates should target native views directly instead of diffing an intermediate UI tree.
 - Layout should be derived from parent-child relationships in the real component/native view hierarchy, not from a detached layout tree.
-- Cross-platform abstractions should focus on the common 80 percent case and avoid blocking platform-specific customization.
-- Native interop is a first-class capability, not an afterthought or an escape from the "real" framework.
+- A shared API should leave room for native customization and platform-specific alternatives.
+- Native interop is a first-class capability.
+
+## Choosing an API
+
+Start with the native use case. Identify what the user does, which native object handles it, who owns that object, and when it becomes available. Check how the platform handles input, accessibility, layout, and teardown. Then decide which parts an app can share.
+
+### In an app
+
+An app targeting one platform can use its backend throughout. An app targeting several can start with a portable screen and replace just the part that needs a different native interaction.
+
+For example, a mail screen can keep the selected message, list state, and an `archive(message_id)` command in a parent component. A row swipe action, a toolbar button, and a desktop menu item can all invoke that command. The command owns the archive operation. Each presentation decides how to select the message and when to offer the action.
+
+Keep that choice in a Rust module. For example, the screen can call `archive_action::install(ctx, selection, archive)` on every target. The app can select an Android implementation and use a portable button elsewhere:
+
+```rust
+#[cfg(target_os = "android")]
+#[path = "archive_action/android.rs"]
+mod archive_action;
+
+#[cfg(not(target_os = "android"))]
+#[path = "archive_action/button.rs"]
+mod archive_action;
+```
+
+Both modules accept the same app state and callback. Keep native handles and listener cleanup in the module that owns them. If the platform needs different navigation chrome, move the boundary out to the screen host and pass it the same state and shared content. Keep durable state above that choice so replacing the host preserves selection and scroll position.
+
+The [native view guide](manual/06-native/native-views.md) covers three integration points.
+
+- For an app-supplied control, mount it with `NativeView` inside a Kale container ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
+- For a control that Kale creates, use its typed bindings where available. For example, AppKit's `Button::bind` applies a property to the same `NSButton` that receives the title and click handler ([#170](https://github.com/cloudwalkerlabs/kale/issues/170)).
+- For an existing AppKit, UIKit, or Android host, call `mount_view` on the main thread. The host owns the parent view, retains the returned handle, and forwards lifecycle changes.
+
+### In the framework
+
+Choose the smallest public surface that supports the use case.
+
+- **Platform API.** Expose native operations through the relevant `kale::platform` module when their inputs, results, or lifecycle depend on that platform. Android's Activity Result API can ship independently. The launcher from `kale::platform::android::use_activity_result` starts an activity with an Android intent, delivers the result to the calling component, and ignores late results after disposal.
+- **Internal sharing.** Reuse code privately when backends need the same machinery. For example, AppKit and UIKit share the Apple tick loop while retaining their own application and scene lifecycles. Sharing an implementation alone creates no public contract.
+- **Portable API.** Offer a common API when callers need the same observable behavior across supported backends. `Flex` can share a layout contract because each backend can measure native children under constraints and place them according to the same direction, spacing, and alignment rules. Each backend still owns its views and runs layout in its native pass.
+
+Before adding a common API, require all three:
+
+1. A concrete use case on multiple platforms. Show what the caller can do with the same code and identify where native behavior differs.
+2. A documented contract covering inputs, observable updates, ownership, cleanup, errors, and the supported targets. Specify which details each backend decides.
+3. Tests for every supported backend. Exercise the shared contract and check native behavior at the integration boundary, including updates and disposal where relevant.
+
+For support limited to a set of backends, use a capability trait and gate the facade accordingly. For example, `SystemTrayPlatform` limits tray support to implementing platforms, and `kale::cfg_desktop!` gates desktop call sites. Use target and feature gates for backend-specific code. When availability depends on the running OS, host, or service, check it at runtime and document how callers can respond. For example, `ActivityResultLauncher::start_for_result` returns `io::ErrorKind::Unsupported` when the host lacks the required Android library support.
 
 ## Non-Goals
 
@@ -164,7 +210,7 @@ When evaluating a new abstraction, ask:
 
 1. Does this preserve direct fine-grained updates to real native views?
 2. Does this avoid introducing a hidden intermediate tree?
-3. Does this improve the shared cross-platform API without blocking native escape hatches?
+3. Which native use case does this serve, and which backends can meet its contract?
 4. Does this abstraction compile down to metadata, or does it secretly require a new runtime subsystem?
 5. Does this make native layout participation clearer or more obscure?
 

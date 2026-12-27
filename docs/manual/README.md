@@ -1,6 +1,6 @@
 # Kale UI User Manual
 
-Welcome to the **Kale UI** manual — a guide to building cross-platform native apps in Rust with fine-grained reactivity.
+Use Kale UI to build a native Rust app for one platform or share UI across several. The [native view guide](./06-native/native-views.md) covers app-supplied controls, customization of built-in widgets, and embedding Kale UI in an existing host.
 
 Kale UI combines a **SolidJS-style reactive runtime** with **direct native views** across macOS (AppKit), iOS (UIKit), Android (View system), Linux (GTK 4), and Windows (WinUI 3). There is no Virtual DOM, no shadow layout tree, and no custom pixel renderer: your components run once to wire signals straight into real platform widgets.
 
@@ -41,8 +41,8 @@ If you are new to Kale UI, read [Part 1](./01-welcome/README.md) and [Part 2](./
 - [Accessibility & Localization](./05-app/accessibility-and-i18n.md) — `Accessibility`, `AccessibilityRole`, RTL (`LAYOUT_DIRECTION`), and `LOCALE`
 - [Testing Components](./05-app/testing.md) — Headless UI testing with `MockPlatform` and `TestHarness`
 
-### 6. Native Escape Hatches & Platform Guides
-- [Native Escape Hatches](./06-native/native-views.md) — Dropping down to `kale::platform`, `NativeView`, and embedding Kale UI inside existing native apps (`mount_view`)
+### 6. Native Integration & Platform Guides
+- [Native Views and Hosts](./06-native/native-views.md) — Using `kale::platform`, `NativeView`, typed widget bindings, and `mount_view`
 - [Building, Ejecting & Platform Setup](./06-native/ejecting-and-packaging.md) — `cargo kale` workflows, `Cargo.toml` metadata, ejecting native projects, and platform notes
 
 ### 7. Reference

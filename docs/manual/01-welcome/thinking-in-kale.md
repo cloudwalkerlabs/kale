@@ -61,7 +61,7 @@ Most cross-platform UI frameworks fall into one of three architectures:
 
 **Cons:**
 - **Not pixel-identical across platforms.** A `Button`, `Slider`, or `Picker` looks like macOS on macOS, iOS on iOS, Android on Android, GTK on Linux, and WinUI on Windows. If your design requires identical custom chrome on every OS, a custom renderer gives you more control.
-- **Platform constraints leak through.** Native platforms have real quirks (e.g., Android Activity recreation, iOS scene reconnection, AppKit vs. UIKit text delegates). Kale UI smooths over the common 80%, while exposing explicit tools (`app!(state = ..., view = ...)`, `WINDOW_INSETS`, `TextEditor`) where platform semantics matter.
+- **Native lifecycles shape your app.** Use `app!(state = ..., view = ...)` to keep shared state across Android Activity recreation and iOS scene reconnection. The view setup runs again for the new host.
 - **Layout lives in real container views.** Modifiers compile down to layout metadata (like Taffy flexbox properties) or native view properties rather than arbitrary shader/gesture layers on every node.
 
 ---
