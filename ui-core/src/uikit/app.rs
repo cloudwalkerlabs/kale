@@ -15,10 +15,10 @@ use objc2::runtime::AnyObject;
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSSet, NSString, NSUserActivity};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIResponder, UIScene, UISceneConfiguration,
-    UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindowScene,
+    UIApplication, UIApplicationDelegate, UIOpenURLContext, UIResponder, UIScene,
+    UISceneConfiguration, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindowScene,
     UIWindowSceneDelegate,
 };
 use std::cell::{OnceCell, RefCell};
@@ -84,6 +84,7 @@ pub fn run_app_with_state(
 fn start(setup: AppSetup, state: impl FnOnce(&mut SetupContext) + 'static) -> ! {
     let mtm = MainThreadMarker::new().expect("run_app must be called on the main thread");
     crate::apple::notifications::prepare();
+    super::inter_app::prepare();
     APP_SETUP.with(|slot| *slot.borrow_mut() = Some(setup));
     STATE_SETUP.with(|slot| *slot.borrow_mut() = Some(Box::new(state)));
 
@@ -181,7 +182,35 @@ define_class!(
             if let Some(response) = options.notificationResponse() {
                 crate::apple::notifications::scene_response(&response);
             }
+            // On newer iOS versions, URLContexts / userActivities can be nil
+            // despite being annotated nonnull in UIKit headers.
+            let url_contexts: Option<Retained<NSSet<UIOpenURLContext>>> =
+                unsafe { msg_send![options, URLContexts] };
+            if let Some(url_contexts) = url_contexts {
+                super::inter_app::handle_url_contexts(&url_contexts);
+            }
+            let user_activities: Option<Retained<NSSet<NSUserActivity>>> =
+                unsafe { msg_send![options, userActivities] };
+            if let Some(user_activities) = user_activities {
+                for activity in user_activities.iter() {
+                    super::inter_app::handle_user_activity(&activity);
+                }
+            }
             self.connect(scene);
+        }
+
+        #[unsafe(method(scene:openURLContexts:))]
+        fn scene_open_url_contexts(
+            &self,
+            _scene: &UIScene,
+            url_contexts: &NSSet<UIOpenURLContext>,
+        ) {
+            super::inter_app::handle_url_contexts(url_contexts);
+        }
+
+        #[unsafe(method(scene:continueUserActivity:))]
+        fn scene_continue_user_activity(&self, _scene: &UIScene, user_activity: &NSUserActivity) {
+            super::inter_app::handle_user_activity(user_activity);
         }
 
         #[unsafe(method(sceneDidDisconnect:))]
@@ -238,6 +267,7 @@ impl KaleSceneDelegate {
                 let mut ctx = SetupContext::new_root(&scope);
                 ctx.set_static_context(&TICK_WAKER, app_loop.waker());
                 crate::apple::notifications::install(&ctx);
+                super::inter_app::install(&ctx);
                 let lifecycle = MobileLifecycle::new(&ctx);
                 let state = STATE_SETUP.with(|slot| slot.borrow_mut().take());
                 if let Some(state) = state {

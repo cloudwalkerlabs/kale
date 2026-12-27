@@ -1,4 +1,5 @@
 mod appearance;
+mod inter_app;
 mod ui;
 
 pub use ui::window::{MountedView, mount_view};
@@ -31,6 +32,7 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext)) {
     let mut ctx = SetupContext::new_root(&scope);
     ctx.set_static_context(&TICK_WAKER, app_loop.waker());
     crate::apple::notifications::install(&ctx);
+    let _app_delegate = inter_app::install(&ctx, &app, mtm);
     appearance::watch(&ctx, app.clone().into_super().into_super(), {
         let app = app.clone();
         move || app.effectiveAppearance()

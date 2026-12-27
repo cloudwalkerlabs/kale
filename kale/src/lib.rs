@@ -46,7 +46,7 @@ where
 
 /// Shared widget traits, modifiers and layout types. Use these to write
 /// components that are generic over [`widgets::Platform`].
-pub use kale_ui_core::{notifications, widgets};
+pub use kale_ui_core::{inter_app, notifications, widgets};
 
 /// Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
 /// components without a native display or simulator.
@@ -176,6 +176,9 @@ macro_rules! cfg_desktop {
     ($($tt:tt)*) => {};
 }
 
+/// Returns the app-scoped inter-app service installed by the native app runner.
+pub use kale_ui_core::inter_app::use_external_apps;
+
 /// Returns the app-scoped local notification service installed by the native
 /// app runner.
 pub use kale_ui_core::notifications::use_notifications;
@@ -191,6 +194,9 @@ pub fn use_file_picker(ctx: &core::SetupContext) -> widgets::FilePicker {
 /// methods resolve without clashing with the type names).
 pub mod prelude {
     pub use crate::DefaultPlatform;
+    pub use crate::inter_app::{
+        ActivationEvent, ExternalApps, InterAppError, ShareContent, ShareOutcome, use_external_apps,
+    };
     pub use crate::notifications::{
         NotificationContent, NotificationError, NotificationId, NotificationPermission,
         Notifications, use_notifications,

@@ -4,6 +4,8 @@
 - [Getting Started](./getting-started.md): `cargo kale`, the `kale` crate, app configuration
 - [Upgrading an ejected native project](./native-project-upgrades.md): ownership model for Android, iOS, and CMake desktop hosts
 - [Architecture Principles](./architecture-principles.md)
+- [Inter-App Interaction and Android Configuration Changes](./inter-app-interaction.md) — architecture decision and implementation notes for #159 (`use_external_apps`, Android `ActivityResult` escape hatch, and reactive Android config changes)
+- [Local Notifications and App Activation](./platform-notifications.md) — implementation notes for #91
 - [Read-only JMAP client implementation plan](./jmap-client-plan.md)
 - [Post-JMAP Framework Plan and Handoff](./jmap-framework-handoff.md) — sequenced waves for layout constraints, `CONTENT_BOUNDS`, `Pressable` states, theme roles, selectable text, and native drawers/sheets
 - [Shared Taffy Layout and Grid](./taffy-grid.md) — design and implementation handoff

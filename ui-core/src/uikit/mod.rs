@@ -5,6 +5,7 @@
 //! `KaleAppDelegate` and `KaleSceneDelegate`; see [`run_app`].
 
 mod app;
+mod inter_app;
 mod ui;
 
 pub use app::{run_app, run_app_reconnectable, run_app_with_state};
