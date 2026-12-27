@@ -17,6 +17,7 @@ pub struct ClassBinding<const N: usize> {
 }
 
 /// A checked receiver borrowing its class binding and Java object.
+#[derive(Clone, Copy)]
 pub struct Receiver<'a, const N: usize> {
     binding: &'a ClassBinding<N>,
     object: &'a JObject<'a>,
@@ -117,6 +118,42 @@ impl Resolved {
     }
 }
 
+fn next_descriptor(rest: &str) -> Option<(Option<&str>, &str)> {
+    match *rest.as_bytes().first()? {
+        b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => Some((None, &rest[1..])),
+        b'L' => {
+            let (name, tail) = rest[1..].split_once(';')?;
+            (!name.is_empty()).then_some((Some(name), tail))
+        }
+        b'[' => {
+            let dims = rest.bytes().take_while(|&b| b == b'[').count();
+            let (_, tail) = next_descriptor(&rest[dims..])?;
+            Some((None, tail))
+        }
+        _ => None,
+    }
+}
+
+fn object_parameter_names<'a>(
+    signature: &'a str,
+    types: &[JavaType],
+) -> Result<Vec<(usize, &'a str)>> {
+    let mut rest = signature.strip_prefix('(').unwrap_or(signature);
+    let mut names = Vec::new();
+    for (index, &ty) in types.iter().enumerate() {
+        let (object_name, tail) = next_descriptor(rest).ok_or(Error::WrongObjectType)?;
+        rest = tail;
+        if ty == JavaType::Object {
+            let name = object_name.ok_or(Error::WrongObjectType)?;
+            // Every non-null JNI object reference is an instance of java.lang.Object.
+            if name != "java/lang/Object" {
+                names.push((index, name));
+            }
+        }
+    }
+    Ok(names)
+}
+
 // Resolve reference parameters once through
 // the declaring class's loader, including the bootstrap loader (null).
 fn parameters(
@@ -128,17 +165,14 @@ fn parameters(
     if !types.contains(&JavaType::Object) {
         return Ok(Box::default());
     }
+    let sig = signature.to_str();
+    let names = object_parameter_names(sig.as_ref(), types)?;
+    if names.is_empty() {
+        return Ok(Box::default());
+    }
     let loader = class.get_class_loader(env)?.auto();
-    let mut parameters = Vec::new();
-    let names = signature.to_str();
-    let mut rest = names.as_ref();
-    for (index, &ty) in types.iter().enumerate() {
-        if ty != JavaType::Object {
-            continue;
-        }
-        let (_, tail) = rest.split_once('L').ok_or(Error::WrongObjectType)?;
-        let (name, tail) = tail.split_once(';').ok_or(Error::WrongObjectType)?;
-        rest = tail;
+    let mut parameters = Vec::with_capacity(names.len());
+    for (index, name) in names {
         let name = env.new_string(name.replace('/', "."))?.auto();
         let expected = JClass::for_name_with_loader(env, &*name, false, &*loader)?.auto();
         parameters.push((index, env.new_weak_ref(&*expected)?));
@@ -202,7 +236,7 @@ macro_rules! method {
                     })
                 })?;
                 let Id::$id(id) = resolved.id else {
-                    unreachable!()
+                    return Err(Error::WrongObjectType);
                 };
                 resolved.check(env, &values)?;
                 let packed = values.map(|value| value.as_jni());
@@ -253,10 +287,10 @@ macro_rules! field {
                 binding: &'a ClassBinding<N>,
                 class: &JClass,
             ) -> Result<&'a Resolved> {
+                if self.signature.ty() != T::TYPE {
+                    return Err(Error::WrongObjectType);
+                }
                 self.member.resolve(binding, || {
-                    if self.signature.ty() != T::TYPE {
-                        return Err(Error::WrongObjectType);
-                    }
                     let id = env.$lookup(class, self.member.name, &self.signature)?;
                     let parameters = parameters(env, class, self.signature.sig(), &[T::TYPE])?;
                     Ok(Resolved {
@@ -276,7 +310,7 @@ macro_rules! field {
                 let $class = binding.promote(env)?;
                 let resolved = self.resolve(env, binding, &$class)?;
                 let Id::$id(id) = resolved.id else {
-                    unreachable!()
+                    return Err(Error::WrongObjectType);
                 };
                 // The field ID and type were resolved together for this live class.
                 let value = unsafe { env.$get($target, id, T::TYPE)? };
@@ -293,7 +327,7 @@ macro_rules! field {
                 let $class = binding.promote(env)?;
                 let resolved = self.resolve(env, binding, &$class)?;
                 let Id::$id(id) = resolved.id else {
-                    unreachable!()
+                    return Err(Error::WrongObjectType);
                 };
                 let value = T::value(&value);
                 resolved.check(env, &[value])?;
@@ -317,6 +351,7 @@ field!(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jni::signature::Primitive;
 
     #[test]
     fn failed_lookup_can_retry_and_reenter() {
@@ -329,5 +364,31 @@ mod tests {
         .unwrap();
         assert_eq!(*id, 7);
         assert_eq!(*resolve(&slot, || unreachable!()).unwrap(), 7);
+    }
+
+    #[test]
+    fn parses_object_parameter_names_and_skips_arrays_and_java_object() {
+        let names = object_parameter_names(
+            "(I[Ljava/lang/String;Ljava/lang/Object;[[ILjava/lang/Integer;)Ljava/lang/Double;",
+            &[
+                JavaType::Primitive(Primitive::Int),
+                JavaType::Array,
+                JavaType::Object,
+                JavaType::Array,
+                JavaType::Object,
+            ],
+        )
+        .unwrap();
+        assert_eq!(names, vec![(4, "java/lang/Integer")]);
+
+        let field = object_parameter_names("Ljava/lang/String;", &[JavaType::Object]).unwrap();
+        assert_eq!(field, vec![(0, "java/lang/String")]);
+
+        let object_field =
+            object_parameter_names("Ljava/lang/Object;", &[JavaType::Object]).unwrap();
+        assert!(object_field.is_empty());
+
+        assert!(object_parameter_names("I", &[JavaType::Object]).is_err());
+        assert!(object_parameter_names("L;", &[JavaType::Object]).is_err());
     }
 }

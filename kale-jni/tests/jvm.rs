@@ -8,7 +8,9 @@ use jni::{
     objects::{JClassLoader, JObject},
     refs::LoaderContext,
 };
-use kale_jni::{ClassBinding, JavaMethodDescriptor, JniArgs, declare_java_access, jni};
+use kale_jni::{
+    ClassBinding, JavaFieldDescriptor, JavaMethodDescriptor, JniArgs, declare_java_access, jni,
+};
 use std::{fs, process::Command};
 
 declare_java_access! {
@@ -16,14 +18,39 @@ declare_java_access! {
         public static void funcA(String a, int b);
         public String funcC(my.example.OtherClass c);
         public double my_field;
+        public int type;
         public my.example.OtherClass other;
         public static int count;
         public static final String label;
+        public final static int version;
         public int add(int x) as increment;
         public int add(int x, int y);
         public int subtract(int left, int right);
+        public int r#match(int r#type);
+        public int kind();
         public boolean flip(boolean b);
+        public void fail();
         public int missing();
+    }
+}
+
+declare_java_access! {
+    class my.example.SubClassName {
+        public double my_field;
+        public int kind();
+    }
+}
+
+declare_java_access! {
+    class java.lang.String as JavaString {
+        public String concat(String str);
+        public boolean equals(java.lang.Object anObject);
+    }
+}
+
+declare_java_access! {
+    class java.lang.ref.WeakReference {
+        public java.lang.Object get();
     }
 }
 
@@ -56,6 +83,15 @@ static WRONG_ARGS: JavaMethodDescriptor<Subtract, i32> =
 static CONFLICT: JavaMethodDescriptor<Subtract, i32> =
     JavaMethodDescriptor::new(0, jni_str!("add"), jni_sig!("(II)I"));
 
+static OUT_OF_BOUNDS: JavaMethodDescriptor<Subtract, i32> =
+    JavaMethodDescriptor::new(2, jni_str!("subtract"), jni_sig!("(II)I"));
+
+static GOOD_FIELD: JavaFieldDescriptor<f64> =
+    JavaFieldDescriptor::new(1, jni_str!("my_field"), jni_sig!("D"));
+
+static WRONG_FIELD_TYPE: JavaFieldDescriptor<i32> =
+    JavaFieldDescriptor::new(1, jni_str!("my_field"), jni_sig!("D"));
+
 fn exercise(env: &mut Env, fixture: &Fixture) -> Result<ClassName> {
     let loader = env.new_object(jni_str!("Fixture"), jni_sig!("()V"), &[])?;
     let loader = env.cast_local::<JClassLoader>(loader)?;
@@ -74,14 +110,38 @@ fn exercise(env: &mut Env, fixture: &Fixture) -> Result<ClassName> {
     binding.set_count(env, 1)?;
     assert_eq!(binding.get_count(env)?, 1);
     assert_eq!(binding.get_label(env)?.unwrap().try_to_string(env)?, "test");
+    assert_eq!(binding.get_version(env)?, 2);
     receiver.set_my_field(env, 1.5)?;
     assert_eq!(receiver.get_my_field(env)?, 1.5);
+    receiver.set_type(env, 7)?;
+    assert_eq!(receiver.get_type(env)?, 7);
+    assert_eq!(receiver.r#match(env, 3)?, 13);
+    let match_args = ClassNameMatchArgs { r#type: 5 };
+    assert_eq!(receiver.match_named(env, match_args)?, 15);
+    let _copied = receiver;
+    assert_eq!(_copied.kind(env)?, 1);
     assert_eq!(receiver.increment(env, 4)?, 5);
     assert_eq!(receiver.add(env, 4, 8)?, 12);
     assert_eq!(
         receiver.subtract_named(env, ClassNameSubtractArgs { right: 4, left: 9 })?,
         5
     );
+    let sub_binding = SubClassName::load(env, &context)?;
+    let sub_class = context.load_class(env, jni_str!("my.example.SubClassName"), false)?;
+    let sub_object = env.new_object(&sub_class, jni_sig!("()V"), &[])?;
+    let base_view = binding.bind(env, &sub_object)?;
+    let sub_view = sub_binding.bind(env, &sub_object)?;
+    assert_eq!(base_view.kind(env)?, 2);
+    assert_eq!(sub_view.kind(env)?, 2);
+    base_view.set_my_field(env, 3.25)?;
+    assert_eq!(base_view.get_my_field(env)?, 3.25);
+    assert_eq!(sub_view.get_my_field(env)?, 9.5);
+
+    assert!(matches!(receiver.fail(env), Err(Error::JavaException)));
+    assert!(env.exception_check());
+    env.exception_clear();
+    assert_eq!(receiver.kind(env)?, 1);
+
     let manual = ClassBinding::<2>::load(env, &context, jni_str!("my.example.ClassName"))?;
     let target = manual.bind(env, &object)?;
     let args = || Subtract {
@@ -102,6 +162,44 @@ fn exercise(env: &mut Env, fixture: &Fixture) -> Result<ClassName> {
         CONFLICT.call(env, &target, args()),
         Err(Error::WrongObjectType)
     ));
+    assert!(matches!(
+        OUT_OF_BOUNDS.call(env, &target, args()),
+        Err(Error::WrongObjectType)
+    ));
+    assert!(matches!(
+        WRONG_FIELD_TYPE.get(env, &target),
+        Err(Error::WrongObjectType)
+    ));
+    assert_eq!(GOOD_FIELD.get(env, &target)?, 1.5);
+    assert!(matches!(
+        WRONG_FIELD_TYPE.get(env, &target),
+        Err(Error::WrongObjectType)
+    ));
+
+    // Bootstrap class (null ClassLoader) with object parameters including java.lang.Object.
+    let java_string = JavaString::load(env, &LoaderContext::None)?;
+    let hello = env.new_string("hello")?;
+    let world = env.new_string(" world")?;
+    let string_ref = java_string.bind(env, &hello)?;
+    assert_eq!(
+        string_ref
+            .concat(env, &world)?
+            .unwrap()
+            .try_to_string(env)?,
+        "hello world"
+    );
+    assert!(string_ref.equals(env, &hello)?);
+    assert!(!string_ref.equals(env, &object)?);
+
+    // Standard library class whose package contains a Rust keyword (`ref`).
+    let weak_ref_class = WeakReference::load(env, &LoaderContext::None)?;
+    let weak_obj = env.new_object(
+        jni_str!("java/lang/ref/WeakReference"),
+        jni_sig!("(Ljava/lang/Object;)V"),
+        &[(&hello).into()],
+    )?;
+    let weak_ref = weak_ref_class.bind(env, &weak_obj)?;
+    assert!(weak_ref.get(env)?.is_some());
     assert!(receiver.flip(env, false)?);
     assert!(
         receiver

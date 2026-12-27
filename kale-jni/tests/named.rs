@@ -1,4 +1,6 @@
-use kale_jni::{JniArgs, jni::JValue};
+#![deny(unused_variables)]
+
+use kale_jni::{JniArgs, declare_java_access, jni::JValue};
 
 #[derive(JniArgs)]
 struct Scalars {
@@ -64,4 +66,24 @@ fn all_ignored_fields_produce_no_arguments() {
         _metadata: String::new(),
     });
     assert!(values.is_empty());
+}
+
+declare_java_access! {
+    class com.example.ManyParams {
+        public static void call(int a, int b, int c, int d, int e, int f);
+    }
+}
+
+#[test]
+fn generated_args_support_debug_and_copy() {
+    let args = ManyParamsCallArgs {
+        a: 1,
+        b: 2,
+        c: 3,
+        d: 4,
+        e: 5,
+        f: 6,
+    };
+    let copied = args;
+    assert_eq!(format!("{args:?}"), format!("{copied:?}"));
 }

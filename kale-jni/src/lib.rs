@@ -87,6 +87,8 @@
 //! the array for JNI. For instance methods, pass a [`Receiver`] from
 //! [`ClassBinding::bind`].
 
+extern crate self as kale_jni;
+
 pub use jni;
 pub use kale_jni_macros::{JniArgs, declare_java_access};
 

@@ -3,7 +3,9 @@ use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Ident, TokenStream as Tokens};
 use quote::{format_ident, quote};
 use syn::{
-    Data, DeriveInput, Error, Fields, GenericParam, Result, Token, braced, parenthesized,
+    Data, DeriveInput, Error, Fields, GenericParam, Result, Token, braced,
+    ext::IdentExt,
+    parenthesized,
     parse::{Parse, ParseStream},
     parse_macro_input,
 };
@@ -20,21 +22,35 @@ struct Class {
 }
 
 fn qualified_name(input: ParseStream) -> Result<(String, Ident)> {
-    let mut last: Ident = input.parse()?;
-    let mut name = last.to_string();
+    let mut last = input.call(Ident::parse_any)?;
+    let mut name = last.unraw().to_string();
     while input.peek(Token![.]) {
         input.parse::<Token![.]>()?;
-        last = input.parse()?;
+        last = input.call(Ident::parse_any)?;
         name.push('.');
-        name.push_str(&last.to_string());
+        name.push_str(&last.unraw().to_string());
     }
     Ok((name, last))
 }
 
-fn alias(input: ParseStream, default: Ident) -> Result<Ident> {
+fn require_rust_ident(ident: Ident) -> Result<Ident> {
+    if syn::parse_str::<Ident>(&ident.to_string()).is_ok() {
+        Ok(ident)
+    } else {
+        let name = ident.unraw();
+        Err(Error::new(
+            ident.span(),
+            format!("Java name `{name}` is a Rust keyword; use `as <name>`"),
+        ))
+    }
+}
+
+fn alias(input: ParseStream, default: Ident, require_ident: bool) -> Result<Ident> {
     if input.peek(Token![as]) {
         input.parse::<Token![as]>()?;
         input.parse()
+    } else if require_ident {
+        require_rust_ident(default)
     } else {
         Ok(default)
     }
@@ -44,7 +60,7 @@ impl Parse for Class {
     fn parse(input: ParseStream) -> Result<Self> {
         input.parse::<java::class>()?;
         let (name, last) = qualified_name(input)?;
-        let rust_name = alias(input, last)?;
+        let rust_name = alias(input, last, true)?;
         let body;
         braced!(body in input);
         let mut members = Vec::new();
@@ -75,10 +91,27 @@ struct Member {
 impl Parse for Member {
     fn parse(input: ParseStream) -> Result<Self> {
         input.parse::<java::public>()?;
-        let is_static = input.parse::<Option<Token![static]>>()?.is_some();
-        let is_final = input.parse::<Option<Token![final]>>()?.is_some();
+        let mut is_static = false;
+        let mut is_final = false;
+        loop {
+            if input.peek(Token![static]) {
+                let token = input.parse::<Token![static]>()?;
+                if is_static {
+                    return Err(Error::new(token.span, "duplicate `static` modifier"));
+                }
+                is_static = true;
+            } else if input.peek(Token![final]) {
+                let token = input.parse::<Token![final]>()?;
+                if is_final {
+                    return Err(Error::new(token.span, "duplicate `final` modifier"));
+                }
+                is_final = true;
+            } else {
+                break;
+            }
+        }
         let ty: Type = input.parse()?;
-        let name: Ident = input.parse()?;
+        let name = input.call(Ident::parse_any)?;
         let kind = if input.peek(syn::token::Paren) {
             let args;
             parenthesized!(args in input);
@@ -103,7 +136,7 @@ impl Parse for Member {
                 writable: !is_final,
             }
         };
-        let rust_name = alias(input, name.clone())?;
+        let rust_name = alias(input, name.clone(), matches!(kind, Kind::Method(_)))?;
         input.parse::<Token![;]>()?;
         Ok(Self {
             name,
@@ -182,8 +215,10 @@ impl Type {
 impl Member {
     fn generate(&self, class: &Ident, index: usize) -> (Tokens, Tokens, Option<Ident>) {
         let descriptor = format_ident!("DESCRIPTOR_{index}");
-        let name = self.name.to_string();
+        let name = self.name.unraw().to_string();
         let rust_name = &self.rust_name;
+        let rust_stem = rust_name.unraw();
+        let class_stem = class.unraw();
         let result = self.ty.marker();
         let target = if self.is_static {
             quote!(&self.binding)
@@ -209,12 +244,12 @@ impl Member {
                 let (input, values) = if args.is_empty() {
                     (quote!(()), quote!(()))
                 } else {
-                    let mut method = rust_name.to_string();
+                    let mut method = rust_stem.to_string();
                     if let Some(first) = method.get_mut(..1) {
                         first.make_ascii_uppercase();
                     }
-                    let args_name = format_ident!("{class}{method}Args");
-                    let named_method = format_ident!("{rust_name}_named");
+                    let args_name = format_ident!("{class_stem}{method}Args");
+                    let named_method = format_ident!("{rust_stem}_named");
                     let borrowed = args
                         .iter()
                         .any(|(ty, _)| matches!(ty, Type::String | Type::Object(_)));
@@ -227,7 +262,7 @@ impl Member {
                     });
                     let names = args.iter().map(|(_, name)| name);
                     structs = quote! {
-                        #[derive(runtime::JniArgs)]
+                        #[derive(Debug, Clone, Copy, runtime::JniArgs)]
                         pub struct #args_name #lifetime {
                             #(#fields,)*
                         }
@@ -248,10 +283,10 @@ impl Member {
                 };
                 let accessors = quote! {
                     #[allow(non_snake_case)]
-                    pub fn #rust_name<'local>(&self, __env: &mut jni::Env<'local>, #(#params),*)
+                    pub fn #rust_name<'local>(&self, __kale_jni_env: &mut jni::Env<'local>, #(#params),*)
                         -> jni::errors::Result<<#result as runtime::JniReturn>::Output<'local>>
                     {
-                        #descriptor.call(__env, #target, #values)
+                        #descriptor.call(__kale_jni_env, #target, #values)
                     }
                     #named
                 };
@@ -269,8 +304,8 @@ impl Member {
                 } else {
                     quote!(runtime::JavaFieldDescriptor)
                 };
-                let getter = format_ident!("get_{rust_name}");
-                let setter = format_ident!("set_{rust_name}");
+                let getter = format_ident!("get_{rust_stem}");
+                let setter = format_ident!("set_{rust_stem}");
                 let ty = self.ty.parameter();
                 let write = writable.then(|| quote! {
                     #[allow(non_snake_case)]
@@ -321,8 +356,9 @@ impl Class {
     fn generate(&self) -> Result<Tokens> {
         let runtime = runtime_path()?;
         let class = &self.rust_name;
-        let receiver = format_ident!("{class}Ref");
-        let module = format_ident!("__kale_jni_{class}");
+        let class_stem = class.unraw();
+        let receiver = format_ident!("{class_stem}Ref");
+        let module = format_ident!("__kale_jni_{class_stem}");
         let name = &self.name;
         let mut declarations = Vec::new();
         let count = self.members.len();
@@ -340,7 +376,7 @@ impl Class {
             }
         }
         Ok(quote! {
-            #[allow(non_snake_case)]
+            #[allow(non_snake_case, dead_code, clippy::too_many_arguments)]
             mod #module {
                 use #runtime as runtime;
                 use runtime::jni;
@@ -368,6 +404,7 @@ impl Class {
                     #(#statics)*
                 }
 
+                #[derive(Clone, Copy)]
                 pub struct #receiver<'a> {
                     receiver: runtime::Receiver<'a, #count>,
                 }
@@ -404,7 +441,6 @@ pub fn derive_jni_args(input: TokenStream) -> TokenStream {
 }
 
 fn generate_args(input: &DeriveInput) -> Result<Tokens> {
-    let runtime = runtime_path()?;
     let name = &input.ident;
     let Data::Struct(data) = &input.data else {
         return Err(Error::new_spanned(name, "JniArgs requires a named struct"));
@@ -413,24 +449,45 @@ fn generate_args(input: &DeriveInput) -> Result<Tokens> {
         return Err(Error::new_spanned(name, "JniArgs requires named fields"));
     };
     let generics = &input.generics;
+    if let Some(where_clause) = &generics.where_clause {
+        return Err(Error::new_spanned(
+            where_clause,
+            "JniArgs does not support where clauses",
+        ));
+    }
     let (marker, borrowed) = match generics.params.len() {
         0 => (quote!(#name), quote!(#name)),
-        1 if matches!(generics.params.first(), Some(GenericParam::Lifetime(_))) => {
-            (quote!(#name<'static>), quote!(#name<'a>))
-        }
+        1 => match generics.params.first() {
+            Some(GenericParam::Lifetime(lifetime)) if lifetime.bounds.is_empty() => {
+                (quote!(#name<'static>), quote!(#name<'a>))
+            }
+            _ => {
+                return Err(Error::new_spanned(
+                    generics,
+                    "JniArgs supports at most one unbounded lifetime and no type parameters",
+                ));
+            }
+        },
         _ => {
             return Err(Error::new_spanned(
                 generics,
-                "JniArgs supports at most one lifetime and no type parameters",
+                "JniArgs supports at most one unbounded lifetime and no type parameters",
             ));
         }
     };
     let names = argument_fields(fields)?;
+    let runtime = runtime_path()?;
     let count = names.len();
+    let arg_ident = if names.is_empty() {
+        quote!(_args)
+    } else {
+        quote!(args)
+    };
     Ok(quote! {
+        #[automatically_derived]
         impl #runtime::JniArgs<#count> for #marker {
             type Input<'a> = #borrowed;
-            fn into_values<'a>(args: Self::Input<'a>) -> [#runtime::jni::JValue<'a>; #count] {
+            fn into_values<'a>(#arg_ident: Self::Input<'a>) -> [#runtime::jni::JValue<'a>; #count] {
                 [#(#runtime::jni::JValue::from(args.#names)),*]
             }
         }
@@ -574,6 +631,110 @@ mod tests {
                 unreachable!()
             };
             assert_eq!(argument_fields(&fields).unwrap_err().to_string(), message);
+        }
+    }
+
+    #[test]
+    fn parses_keywords_raw_idents_and_modifier_order() {
+        let class: Class = syn::parse2(quote! {
+            class java.lang.ref.WeakReference {
+                public final static String TAG;
+                public int type;
+                public int r#match(int r#type);
+                public java.lang.r#ref.WeakReference match(java.lang.ref.WeakReference other) as java_match;
+            }
+        })
+        .unwrap();
+        assert_eq!(class.name, "java.lang.ref.WeakReference");
+        assert_eq!(class.rust_name, "WeakReference");
+        assert_eq!(class.members.len(), 4);
+        assert!(class.members[0].is_static);
+        assert!(matches!(
+            class.members[0].kind,
+            Kind::Field { writable: false }
+        ));
+        assert_eq!(class.members[1].name.unraw().to_string(), "type");
+        assert_eq!(class.members[2].name.unraw().to_string(), "match");
+        assert_eq!(
+            class.members[3].ty.descriptor(),
+            "Ljava/lang/ref/WeakReference;"
+        );
+
+        let (decl, accessors, exported) = class.members[2].generate(&class.rust_name, 2);
+        let decl_str = decl.to_string();
+        assert!(decl_str.contains("\"match\""));
+        assert!(!decl_str.contains("r#match"));
+        assert!(decl_str.contains("WeakReferenceMatchArgs"));
+        assert_eq!(exported.unwrap().to_string(), "WeakReferenceMatchArgs");
+        assert!(accessors.to_string().contains("match_named"));
+    }
+
+    #[test]
+    fn rejects_invalid_class_declarations_and_derive_generics() {
+        for (input, message) in [
+            (
+                quote!(
+                    class com.example.mod {}
+                ),
+                "Java name `mod` is a Rust keyword; use `as <name>`",
+            ),
+            (
+                quote!(
+                    class com.example.Foo {
+                        public void match();
+                    }
+                ),
+                "Java name `match` is a Rust keyword; use `as <name>`",
+            ),
+            (
+                quote!(
+                    class com.example.Foo {
+                        public static static int x;
+                    }
+                ),
+                "duplicate `static` modifier",
+            ),
+            (
+                quote!(
+                    class com.example.Foo {
+                        public final final int x;
+                    }
+                ),
+                "duplicate `final` modifier",
+            ),
+        ] {
+            assert_eq!(
+                syn::parse2::<Class>(input)
+                    .err()
+                    .expect("expected parse error")
+                    .to_string(),
+                message
+            );
+        }
+
+        for (input, message) in [
+            (
+                quote!(
+                    struct Args<'a: 'static> {
+                        x: &'a i32,
+                    }
+                ),
+                "JniArgs supports at most one unbounded lifetime and no type parameters",
+            ),
+            (
+                quote!(
+                    struct Args<'a>
+                    where
+                        'a: 'static,
+                    {
+                        x: &'a i32,
+                    }
+                ),
+                "JniArgs does not support where clauses",
+            ),
+        ] {
+            let input: DeriveInput = syn::parse2(input).unwrap();
+            assert_eq!(generate_args(&input).unwrap_err().to_string(), message);
         }
     }
 }
