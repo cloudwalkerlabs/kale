@@ -3,7 +3,7 @@ use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Ident, TokenStream as Tokens};
 use quote::{format_ident, quote};
 use syn::{
-    Error, Result, Token, braced, parenthesized,
+    Data, DeriveInput, Error, Fields, GenericParam, Result, Token, braced, parenthesized,
     parse::{Parse, ParseStream},
     parse_macro_input,
 };
@@ -85,10 +85,7 @@ impl Parse for Member {
             let mut parameters = Vec::new();
             while !args.is_empty() {
                 let ty: Type = args.parse()?;
-                let mut arg: Ident = args.parse()?;
-                if matches!(arg.to_string().as_str(), "env" | "class" | "member" | "id") {
-                    arg = format_ident!("java_{arg}");
-                }
+                let arg: Ident = args.parse()?;
                 if matches!(ty, Type::Void) {
                     return Err(Error::new(arg.span(), "a parameter cannot be void"));
                 }
@@ -164,217 +161,178 @@ impl Type {
         }
     }
 
-    fn argument(&self, name: &Ident) -> Tokens {
+    fn marker(&self) -> Tokens {
         match self {
-            Self::Primitive("Z", _) => quote!(jni::JValue::Bool(#name)),
-            _ => quote!(jni::JValue::from(#name)),
+            Self::Void => quote!(()),
+            Self::Primitive(_, ty) => ty.clone(),
+            Self::String => quote!(jni::objects::JString<'static>),
+            Self::Object(_) => quote!(jni::objects::JObject<'static>),
         }
     }
 
-    fn check(&self, arg: &Ident, index: usize) -> Tokens {
+    fn field_type(&self) -> Tokens {
         match self {
-            Self::Object(name) => quote! {
-                member.check_argument(env, &*class, #index, #arg, jni::jni_str!(jni = jni, #name))?;
-            },
-            _ => Tokens::new(),
-        }
-    }
-
-    fn output(&self) -> (Tokens, Tokens) {
-        match self {
-            Self::Void => (quote!(()), quote!(value.v())),
-            Self::Primitive("Z", ty) => (ty.clone(), quote!(value.z())),
-            Self::Primitive(_, ty) => (ty.clone(), quote!(value.try_into())),
-            Self::String => (
-                quote!(Option<jni::objects::JString<'local>>),
-                quote! {
-                    let object = value.l()?;
-                    if object.is_null() {
-                        Ok(None)
-                    } else {
-                        env.cast_local::<jni::objects::JString>(object).map(Some)
-                    }
-                },
-            ),
-            Self::Object(_) => (
-                quote!(Option<jni::objects::JObject<'local>>),
-                quote! {
-                    let object = value.l()?;
-                    Ok((!object.is_null()).then_some(object))
-                },
-            ),
+            Self::String => quote!(&'a jni::objects::JString<'a>),
+            Self::Object(_) => quote!(&'a jni::objects::JObject<'a>),
+            _ => self.parameter(),
         }
     }
 }
 
 impl Member {
-    fn generate(&self, index: usize) -> (Tokens, Tokens, Tokens) {
-        let slot = format_ident!("member_{index}");
-        let descriptor_name = format_ident!("DESCRIPTOR_{index}");
+    fn generate(&self, class: &Ident, index: usize) -> (Tokens, Tokens, Option<Ident>) {
+        let descriptor = format_ident!("DESCRIPTOR_{index}");
         let name = self.name.to_string();
         let rust_name = &self.rust_name;
-        let (id_type, lookup, binding, target) = match (&self.kind, self.is_static) {
-            (Kind::Method(_), true) => (
-                "JStaticMethodID",
-                "get_static_method_id",
-                quote!(self),
-                quote!(&*class),
-            ),
-            (Kind::Method(_), false) => (
-                "JMethodID",
-                "get_method_id",
-                quote!(self.binding),
-                quote!(self.object),
-            ),
-            (Kind::Field { .. }, true) => (
-                "JStaticFieldID",
-                "get_static_field_id",
-                quote!(self),
-                quote!(&*class),
-            ),
-            (Kind::Field { .. }, false) => (
-                "JFieldID",
-                "get_field_id",
-                quote!(self.binding),
-                quote!(self.object),
-            ),
-        };
-        let id_type = format_ident!("{id_type}");
-        let lookup = format_ident!("{lookup}");
-        let object_count = match &self.kind {
-            Kind::Method(args) => args
-                .iter()
-                .filter(|(ty, _)| matches!(ty, Type::Object(_)))
-                .count(),
-            Kind::Field { writable } => {
-                usize::from(*writable && matches!(self.ty, Type::Object(_)))
-            }
-        };
-        let slot_type = quote!(runtime::Member<jni::ids::#id_type, #object_count>);
-        let result_type = self.ty.descriptor();
-        let (descriptor, signature_type) = if let Kind::Method(args) = &self.kind {
-            let parameters: String = args.iter().map(|(ty, _)| ty.descriptor()).collect();
-            (
-                format!("({parameters}){result_type}"),
-                quote!(jni::signature::MethodSignature<'static, 'static>),
-            )
+        let result = self.ty.marker();
+        let target = if self.is_static {
+            quote!(&self.binding)
         } else {
-            (result_type, quote!(jni::signature::FieldSignature<'static>))
+            quote!(&self.receiver)
         };
-        let declaration = quote! {
-            static #descriptor_name: runtime::Descriptor<#signature_type> = runtime::Descriptor {
-                name: jni::jni_str!(jni = jni, #name),
-                signature: jni::jni_sig!(jni = jni, #descriptor),
-            };
-        };
-        let resolve = quote! {
-            let class = #binding.class.promote(env)?;
-            let member = &#binding.#slot;
-            let id = member.id(|| {
-                env.#lookup(&*class, #descriptor_name.name, &#descriptor_name.signature)
-            })?;
-        };
-        let (result, convert) = self.ty.output();
-        let accessors = match &self.kind {
+        let (descriptor_type, signature, structs, accessors, exported) = match &self.kind {
             Kind::Method(args) => {
-                let parameters = args.iter().map(|(ty, name)| {
+                let descriptor_type = if self.is_static {
+                    quote!(runtime::JavaStaticMethodDescriptor)
+                } else {
+                    quote!(runtime::JavaMethodDescriptor)
+                };
+                let parameters: String = args.iter().map(|(ty, _)| ty.descriptor()).collect();
+                let signature = format!("({parameters}){}", self.ty.descriptor());
+                let params = args.iter().map(|(ty, name)| {
                     let ty = ty.parameter();
                     quote!(#name: #ty)
                 });
-                let checks = args
-                    .iter()
-                    .filter(|(ty, _)| matches!(ty, Type::Object(_)))
-                    .enumerate()
-                    .map(|(index, (ty, name))| ty.check(name, index));
-                let values = args.iter().map(|(ty, name)| ty.argument(name));
-                let call = if self.is_static {
-                    quote!(call_static_method_unchecked)
+                let mut structs = Tokens::new();
+                let mut named = Tokens::new();
+                let mut exported = None;
+                let (input, values) = if args.is_empty() {
+                    (quote!(()), quote!(()))
                 } else {
-                    quote!(call_method_unchecked)
-                };
-                quote! {
-                    #[allow(non_snake_case)]
-                    pub fn #rust_name<'local>(&self, env: &mut jni::Env<'local>, #(#parameters),*)
-                        -> jni::errors::Result<#result>
-                    {
-                        #resolve
-                        #(#checks)*
-                        // The signature and arguments come from the same declaration.
-                        // The receiver was checked at bind time and class is still live.
-                        let value = unsafe {
-                            env.#call(#target, id, #descriptor_name.signature.ret(), &[#(#values.as_jni()),*])?
-                        };
-                        #convert
+                    let mut method = rust_name.to_string();
+                    if let Some(first) = method.get_mut(..1) {
+                        first.make_ascii_uppercase();
                     }
-                }
+                    let args_name = format_ident!("{class}{method}Args");
+                    let named_method = format_ident!("{rust_name}_named");
+                    let borrowed = args
+                        .iter()
+                        .any(|(ty, _)| matches!(ty, Type::String | Type::Object(_)));
+                    let lifetime = borrowed.then(|| quote!(<'a>));
+                    let static_lifetime = borrowed.then(|| quote!(<'static>));
+                    let input_lifetime = borrowed.then(|| quote!(<'_>));
+                    let fields = args.iter().map(|(ty, name)| {
+                        let ty = ty.field_type();
+                        quote!(pub #name: #ty)
+                    });
+                    let names = args.iter().map(|(_, name)| name);
+                    structs = quote! {
+                        #[derive(runtime::JniArgs)]
+                        pub struct #args_name #lifetime {
+                            #(#fields,)*
+                        }
+                    };
+                    named = quote! {
+                        #[allow(non_snake_case)]
+                        pub fn #named_method<'local>(&self, env: &mut jni::Env<'local>, args: #args_name #input_lifetime)
+                            -> jni::errors::Result<<#result as runtime::JniReturn>::Output<'local>>
+                        {
+                            #descriptor.call(env, #target, args)
+                        }
+                    };
+                    exported = Some(args_name.clone());
+                    (
+                        quote!(#args_name #static_lifetime),
+                        quote!(#args_name { #(#names,)* }),
+                    )
+                };
+                let accessors = quote! {
+                    #[allow(non_snake_case)]
+                    pub fn #rust_name<'local>(&self, __env: &mut jni::Env<'local>, #(#params),*)
+                        -> jni::errors::Result<<#result as runtime::JniReturn>::Output<'local>>
+                    {
+                        #descriptor.call(__env, #target, #values)
+                    }
+                    #named
+                };
+                (
+                    quote!(#descriptor_type<#input, #result>),
+                    signature,
+                    structs,
+                    accessors,
+                    exported,
+                )
             }
             Kind::Field { writable } => {
+                let descriptor_type = if self.is_static {
+                    quote!(runtime::JavaStaticFieldDescriptor)
+                } else {
+                    quote!(runtime::JavaFieldDescriptor)
+                };
                 let getter = format_ident!("get_{rust_name}");
                 let setter = format_ident!("set_{rust_name}");
-                let (get, set) = if self.is_static {
-                    (
-                        quote!(get_static_field_unchecked),
-                        quote!(set_static_field_unchecked),
-                    )
-                } else {
-                    (quote!(get_field_unchecked), quote!(set_field_unchecked))
-                };
-                let write = writable.then(|| {
-                    let ty = self.ty.parameter();
-                    let value = format_ident!("value");
-                    let check = self.ty.check(&value, 0);
-                    let argument = self.ty.argument(&value);
-                    quote! {
-                        #[allow(non_snake_case)]
-                        pub fn #setter(&self, env: &mut jni::Env<'_>, value: #ty) -> jni::errors::Result<()> {
-                            #resolve
-                            #check
-                            // The field ID and value share a declaration and a live class.
-                            unsafe { env.#set(#target, id, #argument) }
-                        }
+                let ty = self.ty.parameter();
+                let write = writable.then(|| quote! {
+                    #[allow(non_snake_case)]
+                    pub fn #setter(&self, env: &mut jni::Env<'_>, value: #ty) -> jni::errors::Result<()> {
+                        #descriptor.set(env, #target, value)
                     }
                 });
-                quote! {
+                let accessors = quote! {
                     #[allow(non_snake_case)]
-                    pub fn #getter<'local>(&self, env: &mut jni::Env<'local>) -> jni::errors::Result<#result> {
-                        #resolve
-                        // The ID and field type come from the same live class and declaration.
-                        let value = unsafe { env.#get(#target, id, #descriptor_name.signature.ty())? };
-                        #convert
+                    pub fn #getter<'local>(&self, env: &mut jni::Env<'local>)
+                        -> jni::errors::Result<<#result as runtime::JniReturn>::Output<'local>>
+                    {
+                        #descriptor.get(env, #target)
                     }
                     #write
-                }
+                };
+                (
+                    quote!(#descriptor_type<#result>),
+                    self.ty.descriptor(),
+                    Tokens::new(),
+                    accessors,
+                    None,
+                )
             }
         };
-        (declaration, quote!(#slot: #slot_type), accessors)
+        let declaration = quote! {
+            #structs
+            static #descriptor: #descriptor_type = <#descriptor_type>::new(
+                #index, jni::jni_str!(jni = jni, #name), jni::jni_sig!(jni = jni, #signature)
+            );
+        };
+        (declaration, accessors, exported)
+    }
+}
+
+fn runtime_path() -> Result<Tokens> {
+    match crate_name("kale-jni") {
+        Ok(FoundCrate::Itself) => Ok(quote!(::kale_jni)),
+        Ok(FoundCrate::Name(name)) => {
+            let ident = format_ident!("{name}");
+            Ok(quote!(::#ident))
+        }
+        Err(error) => Err(Error::new(proc_macro2::Span::call_site(), error)),
     }
 }
 
 impl Class {
     fn generate(&self) -> Result<Tokens> {
-        let runtime = match crate_name("kale-jni") {
-            Ok(FoundCrate::Itself) => quote!(::kale_jni),
-            Ok(FoundCrate::Name(name)) => {
-                let ident = format_ident!("{name}");
-                quote!(::#ident)
-            }
-            Err(error) => return Err(Error::new(self.rust_name.span(), error)),
-        };
+        let runtime = runtime_path()?;
         let class = &self.rust_name;
         let receiver = format_ident!("{class}Ref");
         let module = format_ident!("__kale_jni_{class}");
         let name = &self.name;
         let mut declarations = Vec::new();
-        let mut slots = Vec::new();
-        let mut initializers = Vec::new();
+        let count = self.members.len();
+        let mut exports = Vec::new();
         let mut statics = Vec::new();
         let mut instances = Vec::new();
         for (index, member) in self.members.iter().enumerate() {
-            let (declaration, slot, accessors) = member.generate(index);
+            let (declaration, accessors, exported) = member.generate(class, index);
             declarations.push(declaration);
-            slots.push(slot);
-            let field = format_ident!("member_{index}");
-            initializers.push(quote!(#field: Default::default()));
+            exports.extend(exported);
             if member.is_static {
                 statics.push(accessors);
             } else {
@@ -384,36 +342,34 @@ impl Class {
         Ok(quote! {
             #[allow(non_snake_case)]
             mod #module {
-                use #runtime::{jni, __private as runtime};
+                use #runtime as runtime;
+                use runtime::jni;
 
                 #(#declarations)*
 
                 pub struct #class {
-                    class: runtime::Class,
-                    #(#slots,)*
+                    binding: runtime::ClassBinding<#count>,
                 }
 
                 impl #class {
                     pub fn load(env: &mut jni::Env<'_>, loader: &jni::refs::LoaderContext<'_, '_>)
                         -> jni::errors::Result<Self>
                     {
-                        let class = runtime::Class::load(env, loader, jni::jni_str!(jni = jni, #name))?;
-                        Ok(Self { class, #(#initializers,)* })
+                        let binding = runtime::ClassBinding::load(env, loader, jni::jni_str!(jni = jni, #name))?;
+                        Ok(Self { binding })
                     }
 
                     pub fn bind<'a>(&'a self, env: &mut jni::Env<'_>, object: &'a jni::objects::JObject<'a>)
                         -> jni::errors::Result<#receiver<'a>>
                     {
-                        self.class.check_receiver(env, object)?;
-                        Ok(#receiver { binding: self, object })
+                        Ok(#receiver { receiver: self.binding.bind(env, object)? })
                     }
 
                     #(#statics)*
                 }
 
                 pub struct #receiver<'a> {
-                    binding: &'a #class,
-                    object: &'a jni::objects::JObject<'a>,
+                    receiver: runtime::Receiver<'a, #count>,
                 }
 
                 impl #receiver<'_> {
@@ -421,7 +377,7 @@ impl Class {
                 }
             }
 
-            pub use #module::{#class, #receiver};
+            pub use #module::{#class, #receiver, #(#exports,)*};
         })
     }
 }
@@ -434,4 +390,48 @@ pub fn declare_java_access(input: TokenStream) -> TokenStream {
         .generate()
         .unwrap_or_else(Error::into_compile_error)
         .into()
+}
+
+/// Convert a named struct into JNI arguments in field declaration order.
+/// Structs may have one lifetime for borrowed JNI references.
+#[proc_macro_derive(JniArgs)]
+pub fn derive_jni_args(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    generate_args(&input)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+fn generate_args(input: &DeriveInput) -> Result<Tokens> {
+    let runtime = runtime_path()?;
+    let name = &input.ident;
+    let Data::Struct(data) = &input.data else {
+        return Err(Error::new_spanned(name, "JniArgs requires a named struct"));
+    };
+    let Fields::Named(fields) = &data.fields else {
+        return Err(Error::new_spanned(name, "JniArgs requires named fields"));
+    };
+    let generics = &input.generics;
+    let (marker, borrowed) = match generics.params.len() {
+        0 => (quote!(#name), quote!(#name)),
+        1 if matches!(generics.params.first(), Some(GenericParam::Lifetime(_))) => {
+            (quote!(#name<'static>), quote!(#name<'a>))
+        }
+        _ => {
+            return Err(Error::new_spanned(
+                generics,
+                "JniArgs supports at most one lifetime and no type parameters",
+            ));
+        }
+    };
+    let count = fields.named.len();
+    let names = fields.named.iter().map(|field| &field.ident);
+    Ok(quote! {
+        impl #runtime::JniArgs<#count> for #marker {
+            type Input<'a> = #borrowed;
+            fn into_values<'a>(args: Self::Input<'a>) -> [#runtime::jni::JValue<'a>; #count] {
+                [#(#runtime::jni::JValue::from(args.#names)),*]
+            }
+        }
+    })
 }

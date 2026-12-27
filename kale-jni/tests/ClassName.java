@@ -16,6 +16,7 @@ public class ClassName {
 
     public int add(int x) { return x + 1; }
     public int add(int x, int y) { return x + y; }
+    public int subtract(int left, int right) { return left - right; }
     public boolean flip(boolean b) { return !b; }
 }
 
