@@ -49,9 +49,6 @@ final class KaleInterApp {
         if (url == null || url.isEmpty()) {
             return;
         }
-        // Consume once so returning to this activity never replays the URL.
-        intent.setAction(null);
-        intent.setData(null);
         nativeOpenUrl(url);
     }
 

@@ -48,6 +48,12 @@ pub fn bundle_macos(project: &Project, release: bool) -> Result<PathBuf> {
         std::fs::create_dir_all(&resources_dir)?;
         compile_xcassets_macos(&macos_assets, &resources_dir)?;
     }
+    let usage = project
+        .metadata
+        .apple
+        .usage_descriptions()
+        .map(|(key, text)| format!("  <key>{key}</key><string>{}</string>\n", xml_escape(text)))
+        .collect::<String>();
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -61,7 +67,7 @@ pub fn bundle_macos(project: &Project, release: bool) -> Result<PathBuf> {
   <key>CFBundleVersion</key><string>{version}</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>NSHighResolutionCapable</key><true/>
-{icon}</dict>
+{icon}{usage}</dict>
 </plist>
 "#,
         id = project.identifier,
@@ -239,6 +245,12 @@ pub fn generate_ios(project: &Project, dir: &Path) -> Result<()> {
     let mut vars = HashMap::new();
     vars.insert("xcode_name", xcode_name.clone());
     vars.insert("app_name", yaml_escape(&project.name));
+    let mut usage = String::new();
+    for (key, text) in project.metadata.apple.usage_descriptions() {
+        let text = serde_json::to_string(text)?;
+        usage.push_str(&format!("        {key}: {text}\n"));
+    }
+    vars.insert("usage_descriptions", usage);
     vars.insert("identifier", project.identifier.clone());
     vars.insert("package", project.package.clone());
     vars.insert("lib_name", project.lib_name.clone());
@@ -599,6 +611,24 @@ mod tests {
     }
 
     #[test]
+    fn purpose_strings_are_optional_and_escaped_for_each_bundle_format() {
+        let mut project = sample_project(PathBuf::new(), PathBuf::new());
+        assert_eq!(project.metadata.apple.usage_descriptions().count(), 0);
+        project.metadata.apple.camera_usage_description = Some("  ".into());
+        project.metadata.apple.microphone_usage_description =
+            Some("Record \"A & B\" <live>\nNow".into());
+        let entries: Vec<_> = project.metadata.apple.usage_descriptions().collect();
+        assert_eq!(entries.len(), 1);
+        let (key, value) = entries[0];
+        assert_eq!(key, "NSMicrophoneUsageDescription");
+        assert_eq!(xml_escape(value), "Record \"A &amp; B\" &lt;live&gt;\nNow");
+        assert_eq!(
+            serde_json::to_string(value).unwrap(),
+            r#""Record \"A & B\" <live>\nNow""#
+        );
+    }
+
+    #[test]
     fn ios_target_mapping() {
         assert_eq!(
             rust_target("iphoneos", "arm64").unwrap(),
@@ -634,13 +664,18 @@ mod tests {
         let ios_dir = crate_dir.join("ios");
         std::fs::create_dir_all(&crate_dir).unwrap();
 
-        let project = sample_project(crate_dir.clone(), target_dir);
+        let mut project = sample_project(crate_dir.clone(), target_dir);
+        project.metadata.apple.camera_usage_description = Some("  ".into());
+        project.metadata.apple.microphone_usage_description = Some("Record \"A & B\"\nNow".into());
         generate_ios(&project, &ios_dir).unwrap();
 
         let spec = std::fs::read_to_string(ios_dir.join("project.yml")).unwrap();
         assert!(spec.contains(&format!("KALE_IOS_HELPER_VERSION: \"{HELPER_VERSION}\"")));
         assert!(spec.contains("KALE_CRATE_DIR: \"$(PROJECT_DIR)/..\""));
         assert!(spec.contains("KALE_PACKAGE: \"sample-app\""));
+        assert!(spec.contains("- sdk: AVFoundation.framework"));
+        assert!(!spec.contains("NSCameraUsageDescription"));
+        assert!(spec.contains(r#"NSMicrophoneUsageDescription: "Record \"A & B\"\nNow""#));
         assert!(!spec.contains(&crate_dir.to_string_lossy().to_string()));
         assert!(!ios_dir.join("build-rust.sh").exists());
         assert!(ios_dir.join("main.m").is_file());

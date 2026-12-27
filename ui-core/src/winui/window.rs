@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetClientRect, GetForegroundWindow, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
     IsIconic, IsWindowVisible, MINMAXINFO, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED,
     SW_RESTORE, SendMessageW, SetForegroundWindow, ShowWindow, WM_ACTIVATE, WM_ACTIVATEAPP,
-    WM_GETMINMAXINFO, WM_NCDESTROY, WM_SETICON, WM_SHOWWINDOW, WM_SIZE,
+    WM_GETMINMAXINFO, WM_NCDESTROY, WM_SETICON, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
 };
 use windows_core::{BOOL, IInspectable, Interface};
 
@@ -102,8 +102,21 @@ impl Lifecycle {
     }
 }
 
-#[derive(Default)]
+fn user_locale() -> String {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
+    use windows::Win32::System::SystemServices::LOCALE_NAME_MAX_LENGTH;
+
+    let mut buffer = [0u16; LOCALE_NAME_MAX_LENGTH as usize];
+    let len = unsafe { GetUserDefaultLocaleName(&mut buffer) };
+    if len > 1 {
+        String::from_utf16_lossy(&buffer[..len as usize - 1])
+    } else {
+        "en-US".into()
+    }
+}
+
 struct WindowState {
+    locale: StoredSignal<String>,
     lifecycle: Option<Rc<Lifecycle>>,
     min_size: Cell<ContentBounds>,
     report_focus: RefCell<Option<Rc<dyn Fn(bool)>>>,
@@ -184,6 +197,9 @@ unsafe extern "system" fn window_message(
         Rc::increment_strong_count(ptr);
         Rc::from_raw(ptr)
     };
+    if message == WM_SETTINGCHANGE {
+        state.locale.update_if_changes(user_locale());
+    }
     if message == WM_GETMINMAXINFO {
         let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
         let min = state.min_size.get();
@@ -217,6 +233,7 @@ fn watch_window(
     desktop: &mut crate::widgets::DesktopWindowProps,
 ) -> (Rc<WindowState>, Option<HWND>) {
     let state = Rc::new(WindowState {
+        locale: ctx.provide_context(&crate::widgets::LOCALE, user_locale()),
         lifecycle: ctx.use_context(&LIFECYCLE).map(|signal| signal.read()),
         min_size: Cell::new(ContentBounds::ZERO),
         report_focus: RefCell::new(None),
@@ -807,21 +824,17 @@ impl Component for Window {
         if let Ok(element) = root.cast::<FrameworkElement>() {
             ctx.set_static_context(&ROOT_ELEMENT, element);
         }
-        let locale = std::env::var("LANG")
-            .ok()
-            .map(|raw| raw.split('.').next().unwrap_or("en-US").replace('_', "-"))
-            .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")
-            .unwrap_or_else(|| "en-US".to_string());
-        let direction = if root
+        let locale = state.locale.clone();
+        let rtl = root
             .FlowDirection()
-            .is_ok_and(|dir| dir == naui_winui3::Microsoft::UI::Xaml::FlowDirection::RightToLeft)
-        {
-            crate::widgets::LayoutDirection::Rtl
-        } else {
-            crate::widgets::LayoutDirection::from_locale(&locale)
-        };
-        ctx.provide_context(&crate::widgets::LOCALE, locale);
-        ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
+            .is_ok_and(|dir| dir == naui_winui3::Microsoft::UI::Xaml::FlowDirection::RightToLeft);
+        ctx.set_context(&crate::widgets::LAYOUT_DIRECTION, move || {
+            if rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::from_locale(&locale.read())
+            }
+        });
         let requested_theme = ctx.provide_context(&REQUESTED_THEME, ElementTheme::Default);
         if let Some(scheme_override) = color_scheme_override {
             let shell = shell.clone();

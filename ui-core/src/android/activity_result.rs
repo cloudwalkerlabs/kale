@@ -9,6 +9,7 @@ use super::ui::ACTIVITY;
 use futures::channel::oneshot;
 use jni::Env;
 use jni::objects::{JObject, JString, JValue};
+use jni::refs::IntoAuto;
 use jni::strings::JNIString;
 use kale_core::{SetupContext, Signal};
 use std::cell::RefCell;
@@ -111,14 +112,16 @@ impl IntentSpec {
         let intent = JavaObject::construct("android/content/Intent", "()V", &[]);
         if let Some(action) = &self.action {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let value = env.new_string(action)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "setAction",
-                    "(Ljava/lang/String;)Landroid/content/Intent;",
-                    &[JValue::Object(&value)],
-                )?;
+                let value = env.new_string(action)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "setAction",
+                        "(Ljava/lang/String;)Landroid/content/Intent;",
+                        &[JValue::Object(&*value)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -127,16 +130,16 @@ impl IntentSpec {
         let parsed_uri = match &self.data_uri {
             Some(uri) => Some(
                 java::with_env(|env| -> jni::errors::Result<JavaObject> {
-                    let uri_str = env.new_string(uri)?;
+                    let uri_str = env.new_string(uri)?.auto();
                     let res = java::static_method(
                         env,
                         "android/net/Uri",
                         "parse",
                         "(Ljava/lang/String;)Landroid/net/Uri;",
-                        &[JValue::Object(&uri_str)],
+                        &[JValue::Object(&*uri_str)],
                     );
-                    let parsed = java::clear_exception(env, res)?.l()?;
-                    Ok(JavaObject::new(env, &parsed))
+                    let parsed = java::clear_exception(env, res)?.l()?.auto();
+                    Ok(JavaObject::new(env, &*parsed))
                 })
                 .map_err(io::Error::other)?,
             ),
@@ -146,41 +149,47 @@ impl IntentSpec {
         match (&parsed_uri, &self.mime_type) {
             (Some(uri), Some(mime)) => {
                 java::with_env(|env| -> jni::errors::Result<()> {
-                    let mime = env.new_string(mime)?;
-                    call_checked(
-                        env,
-                        &intent,
-                        "setDataAndType",
-                        "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
-                        &[JValue::Object(uri.as_obj()), JValue::Object(&mime)],
-                    )?;
+                    let mime = env.new_string(mime)?.auto();
+                    intent
+                        .try_call(
+                            env,
+                            "setDataAndType",
+                            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+                            &[JValue::Object(uri.as_obj()), JValue::Object(&*mime)],
+                        )?
+                        .l()?
+                        .auto();
                     Ok(())
                 })
                 .map_err(io::Error::other)?;
             }
             (Some(uri), None) => {
                 java::with_env(|env| -> jni::errors::Result<()> {
-                    call_checked(
-                        env,
-                        &intent,
-                        "setData",
-                        "(Landroid/net/Uri;)Landroid/content/Intent;",
-                        &[JValue::Object(uri.as_obj())],
-                    )?;
+                    intent
+                        .try_call(
+                            env,
+                            "setData",
+                            "(Landroid/net/Uri;)Landroid/content/Intent;",
+                            &[JValue::Object(uri.as_obj())],
+                        )?
+                        .l()?
+                        .auto();
                     Ok(())
                 })
                 .map_err(io::Error::other)?;
             }
             (None, Some(mime)) => {
                 java::with_env(|env| -> jni::errors::Result<()> {
-                    let mime = env.new_string(mime)?;
-                    call_checked(
-                        env,
-                        &intent,
-                        "setType",
-                        "(Ljava/lang/String;)Landroid/content/Intent;",
-                        &[JValue::Object(&mime)],
-                    )?;
+                    let mime = env.new_string(mime)?.auto();
+                    intent
+                        .try_call(
+                            env,
+                            "setType",
+                            "(Ljava/lang/String;)Landroid/content/Intent;",
+                            &[JValue::Object(&*mime)],
+                        )?
+                        .l()?
+                        .auto();
                     Ok(())
                 })
                 .map_err(io::Error::other)?;
@@ -190,14 +199,16 @@ impl IntentSpec {
 
         if let Some(pkg) = &self.package {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let pkg = env.new_string(pkg)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "setPackage",
-                    "(Ljava/lang/String;)Landroid/content/Intent;",
-                    &[JValue::Object(&pkg)],
-                )?;
+                let pkg = env.new_string(pkg)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "setPackage",
+                        "(Ljava/lang/String;)Landroid/content/Intent;",
+                        &[JValue::Object(&*pkg)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -205,15 +216,17 @@ impl IntentSpec {
 
         if let Some((pkg, cls)) = &self.component {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let pkg = env.new_string(pkg)?;
-                let cls = env.new_string(cls)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "setClassName",
-                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-                    &[JValue::Object(&pkg), JValue::Object(&cls)],
-                )?;
+                let pkg = env.new_string(pkg)?.auto();
+                let cls = env.new_string(cls)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "setClassName",
+                        "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                        &[JValue::Object(&*pkg), JValue::Object(&*cls)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -221,14 +234,16 @@ impl IntentSpec {
 
         for category in &self.categories {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let category = env.new_string(category)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "addCategory",
-                    "(Ljava/lang/String;)Landroid/content/Intent;",
-                    &[JValue::Object(&category)],
-                )?;
+                let category = env.new_string(category)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "addCategory",
+                        "(Ljava/lang/String;)Landroid/content/Intent;",
+                        &[JValue::Object(&*category)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -236,13 +251,15 @@ impl IntentSpec {
 
         if let Some(flags) = self.flags {
             java::with_env(|env| -> jni::errors::Result<()> {
-                call_checked(
-                    env,
-                    &intent,
-                    "setFlags",
-                    "(I)Landroid/content/Intent;",
-                    &[JValue::Int(flags)],
-                )?;
+                intent
+                    .try_call(
+                        env,
+                        "setFlags",
+                        "(I)Landroid/content/Intent;",
+                        &[JValue::Int(flags)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -250,15 +267,17 @@ impl IntentSpec {
 
         for (key, value) in &self.string_extras {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let key = env.new_string(key)?;
-                let value = env.new_string(value)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "putExtra",
-                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-                    &[JValue::Object(&key), JValue::Object(&value)],
-                )?;
+                let key = env.new_string(key)?.auto();
+                let value = env.new_string(value)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "putExtra",
+                        "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                        &[JValue::Object(&*key), JValue::Object(&*value)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -266,14 +285,16 @@ impl IntentSpec {
 
         for (key, value) in &self.int_extras {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let key = env.new_string(key)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "putExtra",
-                    "(Ljava/lang/String;I)Landroid/content/Intent;",
-                    &[JValue::Object(&key), JValue::Int(*value)],
-                )?;
+                let key = env.new_string(key)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "putExtra",
+                        "(Ljava/lang/String;I)Landroid/content/Intent;",
+                        &[JValue::Object(&*key), JValue::Int(*value)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -281,14 +302,16 @@ impl IntentSpec {
 
         for (key, value) in &self.bool_extras {
             java::with_env(|env| -> jni::errors::Result<()> {
-                let key = env.new_string(key)?;
-                call_checked(
-                    env,
-                    &intent,
-                    "putExtra",
-                    "(Ljava/lang/String;Z)Landroid/content/Intent;",
-                    &[JValue::Object(&key), JValue::Bool(*value)],
-                )?;
+                let key = env.new_string(key)?.auto();
+                intent
+                    .try_call(
+                        env,
+                        "putExtra",
+                        "(Ljava/lang/String;Z)Landroid/content/Intent;",
+                        &[JValue::Object(&*key), JValue::Bool(*value)],
+                    )?
+                    .l()?
+                    .auto();
                 Ok(())
             })
             .map_err(io::Error::other)?;
@@ -317,6 +340,17 @@ impl IntoAndroidIntent for &IntentSpec {
 
 impl IntoAndroidIntent for JavaObject {
     fn into_android_intent(self) -> io::Result<JavaObject> {
+        let is_intent = java::with_env(|env| {
+            let result = env.is_instance_of(self.as_obj(), jni::jni_str!("android/content/Intent"));
+            java::clear_exception(env, result)
+        })
+        .map_err(io::Error::other)?;
+        if !is_intent {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Expected an android.content.Intent",
+            ));
+        }
         Ok(self)
     }
 }
@@ -350,19 +384,20 @@ impl ActivityResult {
     pub fn string_extra(&self, key: &str) -> Option<String> {
         let data = self.data.as_ref()?;
         java::with_env(|env| -> jni::errors::Result<Option<String>> {
-            let key = env.new_string(key)?;
-            let value = call_checked(
-                env,
-                data,
-                "getStringExtra",
-                "(Ljava/lang/String;)Ljava/lang/String;",
-                &[JValue::Object(&key)],
-            )?
-            .l()?;
+            let key = env.new_string(key)?.auto();
+            let value = data
+                .try_call(
+                    env,
+                    "getStringExtra",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(&*key)],
+                )?
+                .l()?;
             if value.is_null() {
                 return Ok(None);
             }
-            let string = env.as_cast::<JString>(&value)?;
+            let value = value.auto();
+            let string = env.as_cast::<JString>(&*value)?;
             Ok(Some(string.try_to_string(env)?))
         })
         .ok()
@@ -375,13 +410,12 @@ impl ActivityResult {
             return default;
         };
         java::with_env(|env| -> jni::errors::Result<i32> {
-            let key = env.new_string(key)?;
-            call_checked(
+            let key = env.new_string(key)?.auto();
+            data.try_call(
                 env,
-                data,
                 "getIntExtra",
                 "(Ljava/lang/String;I)I",
-                &[JValue::Object(&key), JValue::Int(default)],
+                &[JValue::Object(&*key), JValue::Int(default)],
             )?
             .i()
         })
@@ -394,13 +428,12 @@ impl ActivityResult {
             return default;
         };
         java::with_env(|env| -> jni::errors::Result<bool> {
-            let key = env.new_string(key)?;
-            call_checked(
+            let key = env.new_string(key)?.auto();
+            data.try_call(
                 env,
-                data,
                 "getBooleanExtra",
                 "(Ljava/lang/String;Z)Z",
-                &[JValue::Object(&key), JValue::Bool(default)],
+                &[JValue::Object(&*key), JValue::Bool(default)],
             )?
             .z()
         })
@@ -485,6 +518,9 @@ impl ActivityResultLauncher {
             .or_else(inter_app::active_activity)
             .ok_or_else(|| io::Error::other("No active Android Activity is attached"))?;
         let intent = intent.into_android_intent()?;
+        if activity.call_bool("isDestroyed") || activity.call_bool("isFinishing") {
+            return Err(io::Error::other("The host activity is no longer available"));
+        }
 
         let request = Rc::new(Request {
             complete: RefCell::new(Some(Box::new(complete))),
@@ -525,9 +561,10 @@ impl ActivityResultLauncher {
             if error.is_null() {
                 None
             } else {
+                let error = error.auto();
                 let error = java::check(
                     env,
-                    env.as_cast::<JString>(&error),
+                    env.as_cast::<JString>(&*error),
                     "activity result launch error",
                 );
                 Some(java::check(
@@ -578,6 +615,7 @@ fn read_result(request: &JavaObject) -> io::Result<ActivityResult> {
 }
 
 /// Returns the `Intent` that started the current Android `Activity`, if any.
+/// Later deep links are delivered through `ExternalApps::on_activation`.
 pub fn launch_intent(ctx: &SetupContext) -> Option<JavaObject> {
     let activity = ctx
         .use_context(&ACTIVITY)
@@ -621,15 +659,4 @@ pub fn finish_with_result(
         Ok(())
     })
     .map_err(io::Error::other)
-}
-
-fn call_checked<'local>(
-    env: &mut Env<'local>,
-    obj: &JavaObject,
-    name: &str,
-    sig: &str,
-    args: &[JValue],
-) -> jni::errors::Result<jni::JValueOwned<'local>> {
-    let res = obj.try_call(env, name, sig, args);
-    java::clear_exception(env, res)
 }

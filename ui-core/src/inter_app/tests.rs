@@ -126,6 +126,8 @@ fn cold_start_activations_drain_in_fifo_order_and_survive_handler_swap() {
     assert!(sender.open_url("kale-demo://item/2"));
     assert!(!sender.open_url("   "));
     assert!(!sender.open_url("kale-demo://bad\nline"));
+    assert!(!sender.open_url("not-a-url"));
+    assert!(!sender.open_url("kale-demo://bad\u{a0}link"));
 
     ExternalApps::install(&root, Fake::new(), events);
     tick(&root);

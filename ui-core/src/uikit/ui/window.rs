@@ -16,13 +16,13 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSDefaultRunLoopMode, NSLocale, NSNotification, NSNotificationCenter,
-    NSObjectProtocol, NSRunLoop, NSString, NSValue,
+    NSArray, NSDefaultRunLoopMode, NSNotification, NSNotificationCenter, NSObjectProtocol,
+    NSRunLoop, NSString, NSValue,
 };
 use objc2_ui_kit::{
-    UIApplication, UIColor, UIEvent, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey,
-    UIKeyboardHIDUsage, UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification,
-    UIPressPhase, UIPressesEvent, UITouchPhase, UITraitCollection, UITraitEnvironment,
+    UIColor, UIEvent, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey, UIKeyboardHIDUsage,
+    UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification, UIPressPhase,
+    UIPressesEvent, UITouchPhase, UITraitCollection, UITraitEnvironment,
     UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewController, UIWindow,
 };
 use std::cell::{Cell, OnceCell, RefCell};
@@ -120,6 +120,7 @@ static KEYBOARD_FRAME: ContextKey<Option<CGRect>> = ContextKey::new();
 struct RootState {
     content: RefCell<Option<(Retained<UIView>, EdgeInsets)>>,
     scheme: OnceCell<StoredSignal<ColorScheme>>,
+    direction: OnceCell<StoredSignal<crate::widgets::LayoutDirection>>,
     window_insets: OnceCell<StoredSignal<WindowInsets>>,
     content_insets: OnceCell<StoredSignal<WindowInsets>>,
     content_bounds: OnceCell<StoredSignal<ContentBounds>>,
@@ -160,10 +161,13 @@ define_class!(
         }
 
         #[unsafe(method(traitCollectionDidChange:))]
-        fn appearance_changed(&self, previous: Option<&UITraitCollection>) {
+        fn traits_changed(&self, previous: Option<&UITraitCollection>) {
             unsafe { let _: () = msg_send![super(self), traitCollectionDidChange: previous]; }
             if let Some(scheme) = self.ivars().scheme.get() {
                 scheme.update_if_changes(self.color_scheme());
+            }
+            if let Some(direction) = self.ivars().direction.get() {
+                direction.update_if_changes(self.layout_direction());
             }
         }
 
@@ -195,7 +199,22 @@ impl RootView {
         }
     }
 
-    fn provide_scheme(&self, ctx: &SetupContext) {
+    fn layout_direction(&self) -> crate::widgets::LayoutDirection {
+        if self.effectiveUserInterfaceLayoutDirection()
+            == UIUserInterfaceLayoutDirection::RightToLeft
+        {
+            crate::widgets::LayoutDirection::Rtl
+        } else {
+            crate::widgets::LayoutDirection::Ltr
+        }
+    }
+
+    fn provide_configuration(&self, ctx: &SetupContext) {
+        crate::apple::provide_locale(ctx);
+        let _ = self
+            .ivars()
+            .direction
+            .set(ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, self.layout_direction()));
         let _ = self
             .ivars()
             .scheme
@@ -437,7 +456,7 @@ pub fn mount_view(parent: &UIView, setup: impl FnOnce(&mut SetupContext)) -> Mou
             let host = host.clone();
             move || host.removeFromSuperview()
         });
-        host.provide_scheme(ctx);
+        host.provide_configuration(ctx);
         host.provide_window_insets(ctx);
         RootView::provide_content_bounds(&host, ctx, host.current_content_bounds());
         let current_view = install_registry(ctx);
@@ -512,19 +531,6 @@ impl Component for Window {
         ctx.child(crate::widgets::ToastHost::<super::platform::UIKit>::new(
             toast,
         ));
-        let locale = NSLocale::currentLocale()
-            .localeIdentifier()
-            .to_string()
-            .replace('_', "-");
-        let direction = if UIApplication::sharedApplication(mtm).userInterfaceLayoutDirection()
-            == UIUserInterfaceLayoutDirection::RightToLeft
-        {
-            crate::widgets::LayoutDirection::Rtl
-        } else {
-            crate::widgets::LayoutDirection::Ltr
-        };
-        ctx.provide_context(&crate::widgets::LOCALE, locale);
-        ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         let scene = super::window_scene(ctx);
 
         let root_view = RootView::new(mtm, edge_to_edge);
@@ -560,7 +566,7 @@ impl Component for Window {
             }
         });
 
-        root_view.provide_scheme(ctx);
+        root_view.provide_configuration(ctx);
         root_view.provide_window_insets(ctx);
         let initial_size = window.bounds().size;
         RootView::provide_content_bounds(

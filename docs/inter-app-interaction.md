@@ -1,4 +1,4 @@
-# Inter-App Interaction and Android Configuration Changes
+# Inter-App Interaction and Reactive Configuration
 
 Architecture decision and implementation notes for [#159](https://github.com/cloudwalkerlabs/kale/issues/159).
 
@@ -16,7 +16,8 @@ Architecture decision and implementation notes for [#159](https://github.com/clo
      - Exposes `use_activity_result(ctx)` for launching any Android `Intent` (via a typed `IntentSpec` builder or raw `JavaObject`) for an `ActivityResult`, plus `launch_intent(ctx)` and `finish_with_result(ctx, ...)` so a Kale app can also act as the target of another app's `startActivityForResult`.
 3. **Process-death recovery is explicitly out of scope.**
    Like [local notifications](./platform-notifications.md), in-flight inter-app requests and inbound activation queues are process-local. Dropping process-death persistence avoids forcing stable string keys and `savedInstanceState` state machines onto every call site, keeping every outbound call a direct one-shot request.
-4. **Disable Android runtime configuration-change Activity recreation.**
+4. **Keep configuration signals live across platforms.**
+   Window content reads the same reactive contexts on every backend. Android also declares which configuration changes its activity handles in place.
    Destroying and rebuilding `KaleActivity` on rotation, dark mode toggles, or locale/RTL switches exists for static XML layout re-inflation and does not fit Kale's reactive model. Instead, `KaleActivity` declares runtime `configChanges` and forwards configuration updates into Kale's reactive context signals (`COLOR_SCHEME`, `LOCALE`, `LAYOUT_DIRECTION`, alongside `CONTENT_BOUNDS` and `CONTENT_INSETS`). Keeping `KaleActivity` alive also means in-flight `ActivityResultRegistry` calls stay attached to the live host automatically.
 
 *(Note: `density` and `fontScale` remain outside `android:configChanges` for now so cached `dp`/`sp` pixel metrics in `Flex` and `TextView` re-resolve cleanly until scale factors are tracked reactively.)*
@@ -25,7 +26,7 @@ Architecture decision and implementation notes for [#159](https://github.com/clo
 
 | Capability | Android | iOS (UIKit) | macOS (AppKit) | Linux (GTK 4) | Windows (WinUI 3) |
 |---|---|---|---|---|---|
-| `open_url` | `Intent.ACTION_VIEW` via `KaleActivity` | `UIWindowScene::openURL` (fallback `UIApplication::openURL`) | `NSWorkspace::openURL` | `gtk4::UriLauncher` (`xdg-desktop-portal` / `gio`) | `Windows::System::Launcher::LaunchUriAsync` |
+| `open_url` | `Intent.ACTION_VIEW` via `KaleActivity` | `UIApplication::openURL` | `NSWorkspace::openURL` | `gtk4::UriLauncher` (`xdg-desktop-portal` / `gio`) | `Windows::System::Launcher::LaunchUriAsync` |
 | `share` | `Intent.ACTION_SEND` + `Intent.createChooser` | `UIActivityViewController` (with iPad popover anchor) | `NSSharingServicePicker` anchored to the active `NSWindow` | `InterAppError::Unsupported` (no universal desktop share sheet) | WinRT `DataTransferManager` (`IDataTransferManagerInterop::ShowShareUIForWindow`) |
 | `on_activation` (`OpenUrl`) | `KaleActivity.getIntent()` + `onNewIntent` (consumed once, skips history & notification intents) | `KaleSceneDelegate` `UISceneConnectionOptions.URLContexts` + `scene:openURLContexts:` / `continueUserActivity:` | `NSApplicationDelegate` `application:openURLs:` | `gio::Application` (`HANDLES_OPEN`) `connect_open` | `AppInstance::GetActivatedEventArgs()` (`ExtendedActivationKind::Protocol`) + CLI URI fallback |
 | Native escape hatch | `kale::platform::android::use_activity_result`, `IntentSpec`, `launch_intent`, `finish_with_result` | `WINDOW_SCENE` / presenting `UIViewController` | `NSWindow` / `NSWorkspace` | `gtk4::Window` / `gio::Application` / `gio::DBusConnection` | `HWND` / `Launcher::LaunchUriForResultsAsync` |
@@ -52,6 +53,7 @@ let outcome: ShareOutcome = apps
 // Inbound URL launches (cold start and warm start, FIFO on UI thread tick)
 apps.on_activation(ctx, move |event| match event {
     ActivationEvent::OpenUrl(url) => { /* route deep link / callback URL */ }
+    _ => {}
 })?;
 ```
 
@@ -72,9 +74,21 @@ launcher.start_for_result(intent, move |result| {
 })?;
 ```
 
-Apps launched by another Android app for a result can inspect `launch_intent(ctx)` and return a result with `finish_with_result(ctx, result_code, data)`.
+Apps launched by another Android app for a result can inspect `launch_intent(ctx)` and return a result with `finish_with_result(ctx, result_code, data)`. The original `ACTION_VIEW` intent retains its URI. Later links arrive through `on_activation`.
 
-## Android Configuration Changes
+## Reactive Configuration
+
+Read these contexts inside window content. Each host publishes changes through the reactive tick, so a component can update its layout or appearance while keeping its state.
+
+| Backend | Appearance and content bounds | Locale and layout direction |
+|---|---|---|
+| Android | Activity configuration and native layout | Activity configuration, or explicit updates from an embedding host |
+| UIKit | View traits and safe-area layout | Foundation locale notifications and the root view’s effective layout direction |
+| AppKit | Effective appearance and content frame | Foundation locale notifications and the app’s interface direction at setup |
+| GTK 4 | GTK settings and allocated size | Process locale from `LC_ALL` or `LANG` at setup and live window direction changes |
+| WinUI 3 | XAML theme and page size | Windows user locale on settings changes, with direction inferred from the locale unless the root uses RTL |
+
+### Android Activity recreation
 
 `android-lib/standalone-host/src/main/AndroidManifest.xml` declares:
 
@@ -90,5 +104,5 @@ Run `cargo kale run -p inter-app-demo` on desktop (or add `--target ios` / `--ta
 - Opening external URLs (`https://`, `mailto:`, custom URL input)
 - Triggering the native share sheet
 - Receiving inbound URL activations (e.g. `open <url>` on macOS, `xcrun simctl openurl` on iOS, `adb shell am start -a android.intent.action.VIEW -d ...` on Android, or passing a URI argument on GTK/Windows)
-- Observing live reactive `COLOR_SCHEME`, `LOCALE`, `LAYOUT_DIRECTION`, and `CONTENT_BOUNDS` updates across rotation, dark mode, and locale switches
+- Observing configuration signals as the host changes appearance, size, locale or layout direction
 - Calling another Android Activity for result via `use_activity_result` on Android

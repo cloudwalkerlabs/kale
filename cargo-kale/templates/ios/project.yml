@@ -30,6 +30,7 @@ settings:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
 {{icon_setting}}    dependencies:
       - sdk: UIKit.framework
+      - sdk: AVFoundation.framework
       - sdk: Foundation.framework
       - sdk: CoreFoundation.framework
       - sdk: QuartzCore.framework
@@ -52,7 +53,7 @@ settings:
       path: Info.plist
       properties:
         CFBundleDisplayName: "{{app_name}}"
-        UILaunchScreen: {}
+{{usage_descriptions}}        UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

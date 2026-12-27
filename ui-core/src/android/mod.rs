@@ -12,6 +12,8 @@ mod callback;
 mod inter_app;
 mod java;
 mod notifications;
+mod permissions;
+pub use permissions::should_show_permission_rationale;
 pub mod ui;
 
 pub use activity_result::{

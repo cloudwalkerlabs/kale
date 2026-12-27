@@ -21,5 +21,5 @@ cargo kale run --target android -p inter-app-demo
 ## Triggering Inbound URL Activations
 
 - **GTK 4 (Linux/macOS):** `cargo run -p inter-app-demo --features gtk -- "kale-demo://open/hello"`
-- **iOS Simulator:** `xcrun simctl openurl booted "kale-demo://open/hello"`
+- **iOS Simulator:** Register `kale-demo` in the host’s `CFBundleURLTypes` before installing the app, then run `xcrun simctl openurl booted "kale-demo://open/hello"`
 - **Android:** `adb shell am start -a android.intent.action.VIEW -d "kale-demo://open/hello" io.cloudwalkerlabs.kale.interappdemo/io.cloudwalkerlabs.kale.KaleActivity`

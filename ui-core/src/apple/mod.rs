@@ -28,7 +28,40 @@ pub(crate) mod action_target;
 pub(crate) mod app_loop;
 pub(crate) mod bounds;
 pub(crate) mod notifications;
+mod permissions;
 
 pub(crate) mod cg_canvas;
 
 pub(crate) mod rich_text;
+
+pub(crate) fn provide_locale(ctx: &kale_core::SetupContext) {
+    use crate::widgets::LOCALE;
+    use objc2_foundation::{
+        NSCurrentLocaleDidChangeNotification, NSLocale, NSNotification, NSNotificationCenter,
+        NSOperationQueue,
+    };
+    use std::ptr::NonNull;
+
+    fn current() -> String {
+        NSLocale::currentLocale()
+            .localeIdentifier()
+            .to_string()
+            .replace('_', "-")
+    }
+
+    let locale = ctx.provide_context(&LOCALE, current());
+    let center = NSNotificationCenter::defaultCenter();
+    let changed = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+        locale.update_if_changes(current());
+    });
+    // Locale notifications can originate off the UI thread.
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(NSCurrentLocaleDidChangeNotification),
+            None,
+            Some(&NSOperationQueue::mainQueue()),
+            &changed,
+        )
+    };
+    ctx.on_cleanup(move || unsafe { center.removeObserver(observer.as_ref()) });
+}

@@ -161,13 +161,11 @@ pub(crate) struct ActivationSender(mpsc::UnboundedSender<Option<ActivationEvent>
 
 impl ActivationSender {
     pub fn open_url(&self, url: impl Into<String>) -> bool {
-        let url = url.into();
-        let trimmed = url.trim();
-        if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control()) {
+        let Ok(url) = validate_url(&url.into()) else {
             return false;
-        }
+        };
         self.0
-            .unbounded_send(Some(ActivationEvent::OpenUrl(trimmed.to_string())))
+            .unbounded_send(Some(ActivationEvent::OpenUrl(url)))
             .is_ok()
     }
 
@@ -299,11 +297,7 @@ impl ExternalApps {
 /// Validates an RFC 3986 scheme prefix and forbids control characters or whitespace.
 pub(crate) fn validate_url(raw: &str) -> Result<String, InterAppError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed
-            .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-    {
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(InterAppError::InvalidUrl(raw.to_string()));
     }
     let Some((scheme, rest)) = trimmed.split_once(':') else {

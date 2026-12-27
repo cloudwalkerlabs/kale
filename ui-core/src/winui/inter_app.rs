@@ -1,15 +1,17 @@
 use super::hstring;
+use super::notifications_bindings::AppInstance;
 use crate::inter_app::*;
 use futures::channel::oneshot;
 use kale_core::SetupContext;
 use std::sync::Mutex;
+use windows::ApplicationModel::Activation::{ActivationKind, ProtocolActivatedEventArgs};
 use windows::ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager};
 use windows::Foundation::{TypedEventHandler, Uri};
 use windows::System::Launcher;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::IDataTransferManagerInterop;
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-use windows_core::HSTRING;
+use windows_core::{HSTRING, Interface};
 use windows_future::AsyncOperationCompletedHandler;
 
 pub(super) fn install(ctx: &SetupContext) {
@@ -19,10 +21,21 @@ pub(super) fn install(ctx: &SetupContext) {
 }
 
 fn collect_launch_urls(sender: &ActivationSender) {
+    if let Ok(launch) = AppInstance::GetCurrent().and_then(|app| app.GetActivatedEventArgs())
+        && let Ok(data) = launch.Data()
+        && let Ok(protocol) = data.cast::<ProtocolActivatedEventArgs>()
+        && protocol.Kind() == Ok(ActivationKind::Protocol)
+        && let Ok(uri) = protocol.Uri().and_then(|uri| uri.AbsoluteUri())
+    {
+        sender.open_url(uri.to_string());
+        return;
+    }
     // Unpackaged desktop apps invoked via a registered custom URI scheme pass
     // the URI as a command-line argument (e.g. `my_app.exe "kale-demo://..."`).
-    for arg in std::env::args().skip(1) {
-        if validate_url(&arg).is_ok() {
+    for arg in std::env::args_os().skip(1) {
+        if let Some(arg) = arg.to_str()
+            && !std::path::Path::new(arg.trim()).has_root()
+        {
             sender.open_url(arg);
         }
     }

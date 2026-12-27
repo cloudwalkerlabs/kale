@@ -542,10 +542,7 @@ fn logical_key(event: &NSEvent) -> Option<Key> {
 }
 
 fn provide_locale(ctx: &SetupContext, mtm: MainThreadMarker) {
-    let locale = NSLocale::currentLocale()
-        .localeIdentifier()
-        .to_string()
-        .replace('_', "-");
+    crate::apple::provide_locale(ctx);
     let direction = if NSApplication::sharedApplication(mtm).userInterfaceLayoutDirection()
         == NSUserInterfaceLayoutDirection::RightToLeft
     {
@@ -553,7 +550,6 @@ fn provide_locale(ctx: &SetupContext, mtm: MainThreadMarker) {
     } else {
         crate::widgets::LayoutDirection::Ltr
     };
-    ctx.provide_context(&crate::widgets::LOCALE, locale);
     ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
 }
 

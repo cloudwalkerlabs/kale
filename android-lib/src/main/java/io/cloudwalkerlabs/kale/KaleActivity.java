@@ -25,7 +25,7 @@ import java.util.Locale;
  *
  * The library declares its entry point with {@code ui_core::android_main!}.
  */
-public class KaleActivity extends ComponentActivity {
+public class KaleActivity extends ComponentActivity implements KalePermissions.Host {
     public static final String META_LIB_NAME = "io.cloudwalkerlabs.kale.lib_name";
     private static final int ACTIVE = 0;
     private static final int INACTIVE = 1;
@@ -33,6 +33,12 @@ public class KaleActivity extends ComponentActivity {
 
     private long nativeHandle;
     private KaleNotifications notifications;
+    private KalePermissions permissions;
+
+    @Override
+    public KalePermissions kalePermissions() {
+        return permissions;
+    }
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
         @Override
         public void handleOnBackPressed() {
@@ -56,8 +62,13 @@ public class KaleActivity extends ComponentActivity {
         System.loadLibrary(libraryName());
         notifications = new KaleNotifications(this);
         KaleInterApp.attach(this);
+        permissions = new KalePermissions(this);
         KaleNotifications.consume(getIntent());
-        KaleInterApp.consume(getIntent());
+        // Preserve getIntent() for launch_intent(), and avoid replaying a deep
+        // link when Android restores the same activity after recreation.
+        if (savedInstanceState == null) {
+            KaleInterApp.consume(getIntent());
+        }
         nativeHandle = nativeCreate();
     }
 
