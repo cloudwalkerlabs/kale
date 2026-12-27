@@ -27,3 +27,41 @@ fn declaration_order_determines_jni_order() {
         ]
     ));
 }
+
+#[test]
+fn explicit_indices_reserve_positions_and_ignore_omits_metadata() {
+    #[derive(JniArgs)]
+    struct Args<'a> {
+        first: i32,
+        #[jni(ignore)]
+        _label: &'a str,
+        second: i32,
+        #[jni(index = 0)]
+        enabled: bool,
+    }
+
+    let values = Args::into_values(Args {
+        first: 9,
+        _label: "local",
+        second: 4,
+        enabled: true,
+    });
+    assert!(matches!(
+        values,
+        [JValue::Bool(true), JValue::Int(9), JValue::Int(4)]
+    ));
+}
+
+#[test]
+fn all_ignored_fields_produce_no_arguments() {
+    #[derive(JniArgs)]
+    struct Args {
+        #[jni(ignore)]
+        _metadata: String,
+    }
+
+    let values = Args::into_values(Args {
+        _metadata: String::new(),
+    });
+    assert!(values.is_empty());
+}

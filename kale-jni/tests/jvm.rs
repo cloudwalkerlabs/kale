@@ -36,8 +36,12 @@ declare_java_access! {
 
 #[derive(JniArgs)]
 struct Subtract {
-    left: i32,
+    #[jni(index = 1)]
     right: i32,
+    #[jni(ignore)]
+    _label: &'static str,
+    #[jni(index = 0)]
+    left: i32,
 }
 
 static SUBTRACT: JavaMethodDescriptor<Subtract, i32> =
@@ -80,7 +84,11 @@ fn exercise(env: &mut Env, fixture: &Fixture) -> Result<ClassName> {
     );
     let manual = ClassBinding::<2>::load(env, &context, jni_str!("my.example.ClassName"))?;
     let target = manual.bind(env, &object)?;
-    let args = || Subtract { right: 4, left: 9 };
+    let args = || Subtract {
+        right: 4,
+        _label: "Rust-only metadata",
+        left: 9,
+    };
     assert_eq!(SUBTRACT.call(env, &target, args())?, 5);
     assert!(matches!(
         WRONG_RETURN.call(env, &target, args()),

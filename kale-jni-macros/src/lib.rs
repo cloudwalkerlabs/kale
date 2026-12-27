@@ -392,9 +392,10 @@ pub fn declare_java_access(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Convert a named struct into JNI arguments in field declaration order.
-/// Structs may have one lifetime for borrowed JNI references.
-#[proc_macro_derive(JniArgs)]
+/// Convert a named struct into JNI arguments. Use `#[jni(index = N)]` to
+/// reserve a zero-based position and `#[jni(ignore)]` to omit a field.
+/// Remaining fields fill free positions in declaration order.
+#[proc_macro_derive(JniArgs, attributes(jni))]
 pub fn derive_jni_args(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     generate_args(&input)
@@ -424,8 +425,8 @@ fn generate_args(input: &DeriveInput) -> Result<Tokens> {
             ));
         }
     };
-    let count = fields.named.len();
-    let names = fields.named.iter().map(|field| &field.ident);
+    let names = argument_fields(fields)?;
+    let count = names.len();
     Ok(quote! {
         impl #runtime::JniArgs<#count> for #marker {
             type Input<'a> = #borrowed;
@@ -434,4 +435,145 @@ fn generate_args(input: &DeriveInput) -> Result<Tokens> {
             }
         }
     })
+}
+
+fn argument_fields(fields: &syn::FieldsNamed) -> Result<Vec<&Ident>> {
+    let mut indexed = Vec::new();
+    let mut unassigned = Vec::new();
+    for field in &fields.named {
+        let name = field.ident.as_ref().expect("named field");
+        let mut index = None;
+        let mut ignore = false;
+        for attr in field
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("jni"))
+        {
+            if attr.meta.require_list()?.tokens.is_empty() {
+                return Err(Error::new_spanned(attr, "expected `index = N` or `ignore`"));
+            }
+            attr.parse_nested_meta(|meta| {
+                if index.is_some() || ignore {
+                    return Err(meta.error("use only one JNI option per field"));
+                }
+                if meta.path.is_ident("ignore") {
+                    ignore = true;
+                } else if meta.path.is_ident("index") {
+                    index = Some(meta.value()?.parse::<syn::LitInt>()?);
+                } else {
+                    return Err(meta.error("expected `index = N` or `ignore`"));
+                }
+                Ok(())
+            })?;
+        }
+        if let Some(index) = index {
+            indexed.push((index, name));
+        } else if !ignore {
+            unassigned.push(name);
+        }
+    }
+
+    let count = indexed.len() + unassigned.len();
+    let mut slots = vec![None; count];
+    for (literal, name) in indexed {
+        let index = literal.base10_parse::<usize>()?;
+        let slot = slots.get_mut(index).ok_or_else(|| {
+            Error::new_spanned(
+                &literal,
+                format!("JNI argument index must be in 0..{count}"),
+            )
+        })?;
+        if slot.replace(name).is_some() {
+            return Err(Error::new_spanned(
+                &literal,
+                format!("duplicate JNI argument index {index}"),
+            ));
+        }
+    }
+    let mut remaining = unassigned.into_iter();
+    Ok(slots
+        .into_iter()
+        .map(|slot| {
+            slot.unwrap_or_else(|| remaining.next().expect("one field per unassigned slot"))
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_argument_positions() {
+        for (input, message) in [
+            (
+                quote!(
+                    struct Args {
+                        #[jni(index = 0)]
+                        a: i32,
+                        #[jni(index = 0)]
+                        b: i32,
+                    }
+                ),
+                "duplicate JNI argument index 0",
+            ),
+            (
+                quote!(
+                    struct Args {
+                        #[jni(index = 1)]
+                        a: i32,
+                        #[jni(ignore)]
+                        b: i32,
+                    }
+                ),
+                "JNI argument index must be in 0..1",
+            ),
+            (
+                quote!(
+                    struct Args {
+                        #[jni(ignore, index = 0)]
+                        a: i32,
+                    }
+                ),
+                "use only one JNI option per field",
+            ),
+            (
+                quote!(
+                    struct Args {
+                        #[jni(index = 0)]
+                        #[jni(index = 1)]
+                        a: i32,
+                    }
+                ),
+                "use only one JNI option per field",
+            ),
+            (
+                quote!(
+                    struct Args {
+                        #[jni(skip)]
+                        a: i32,
+                    }
+                ),
+                "expected `index = N` or `ignore`",
+            ),
+            (
+                quote!(
+                    struct Args {
+                        #[jni()]
+                        a: i32,
+                    }
+                ),
+                "expected `index = N` or `ignore`",
+            ),
+        ] {
+            let input: DeriveInput = syn::parse2(input).unwrap();
+            let Data::Struct(data) = input.data else {
+                unreachable!()
+            };
+            let Fields::Named(fields) = data.fields else {
+                unreachable!()
+            };
+            assert_eq!(argument_fields(&fields).unwrap_err().to_string(), message);
+        }
+    }
 }

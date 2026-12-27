@@ -123,7 +123,7 @@ impl JniReturn for JString<'static> {
     }
 }
 
-/// Convert named arguments into a fixed-size array in Java declaration order.
+/// Convert named arguments into a fixed-size array in Java parameter order.
 /// The input lifetime is independent of the return frame. Implementations
 /// supply safe JNI values, which the descriptor validates before dispatch.
 pub trait JniArgs<const N: usize> {

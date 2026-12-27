@@ -53,9 +53,12 @@
 //!
 //! # Handwritten descriptors
 //!
-//! Derive [`JniArgs`] on a named struct with primitive fields and at most one
-//! lifetime for borrowed JNI references. The descriptor uses the static type
-//! as a marker and accepts arguments borrowed for the call.
+//! Derive [`JniArgs`] on a named struct with at most one lifetime. By default
+//! fields follow declaration order. Use `#[jni(index = N)]` to reserve a
+//! zero-based Java parameter position. Unindexed fields fill the remaining
+//! positions in declaration order. `#[jni(ignore)]` omits Rust-only metadata
+//! from both the argument count and conversion. Duplicate or out-of-range
+//! indices and conflicting options are compile errors.
 //!
 //! ```no_run
 //! use kale_jni::{ClassBinding, JavaStaticMethodDescriptor, JniArgs, jni};
@@ -63,8 +66,11 @@
 //!
 //! #[derive(JniArgs)]
 //! struct FuncAArgs<'a> {
-//!     a: &'a JString<'a>,
+//!     #[jni(index = 1)]
 //!     b: i32,
+//!     #[jni(ignore)]
+//!     _label: &'a str,
+//!     a: &'a JString<'a>,
 //! }
 //!
 //! static FUNC_A: JavaStaticMethodDescriptor<FuncAArgs<'static>, ()> =
@@ -72,7 +78,7 @@
 //!
 //! fn update(env: &mut Env, binding: &ClassBinding<1>) -> Result<()> {
 //!     let name = env.new_string("hello")?;
-//!     FUNC_A.call(env, binding, FuncAArgs { b: 42, a: &name })
+//!     FUNC_A.call(env, binding, FuncAArgs { b: 42, _label: "update", a: &name })
 //! }
 //! ```
 //!
