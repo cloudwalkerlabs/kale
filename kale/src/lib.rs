@@ -186,6 +186,14 @@ pub fn use_file_picker(ctx: &core::SetupContext) -> widgets::FilePicker {
     <DefaultPlatform as widgets::FilePickerPlatform>::file_picker(ctx)
 }
 
+/// Creates a permission handle scoped to the calling component.
+pub fn use_permission(
+    ctx: &core::SetupContext,
+    permission: widgets::Permission,
+) -> widgets::PermissionHandle {
+    <DefaultPlatform as widgets::PermissionPlatform>::permission(ctx, permission)
+}
+
 /// Everything an app usually needs: the reactive runtime, the widget types of
 /// the current platform, and the widget traits (imported anonymously so their
 /// methods resolve without clashing with the type names).
@@ -209,7 +217,8 @@ pub mod prelude {
         FontFamily, FontWeight, InputEvent, JustifyContent, Key, KeyModifiers, KeyShortcut,
         KeyboardType, LAYOUT_DIRECTION, LOCALE, LayoutDirection, LazyListBuilder, LineCap,
         LineJoin, ListComparator, ListData, ListOrientation, ListState, MenuItemRole, Modifier,
-        NavBarAction, NavRouteOptions, NavStack, Path, PathSegment, Platform, Point, PointerButton,
+        NavBarAction, NavRouteOptions, NavStack, Path, PathSegment, Permission, PermissionError,
+        PermissionHandle, PermissionResult, PermissionStatus, Platform, Point, PointerButton,
         PointerPhase, Rect, ReturnKey, RichText, RichTextBuilder, RichTextRun, RichTextStyle,
         SHORTCUT_REGISTRY, ScrollAlign, ScrollDirection, Selection, SheetOptions, ShortcutRegistry,
         StrokeStyle, SurfaceStyle, THEME, TOAST, TextAlignment, TextEditor, TextStyle, Theme,

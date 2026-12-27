@@ -2,6 +2,7 @@
 //! components in `cargo test` without a display server, simulator, or emulator.
 
 use crate::widgets::box_with_bounds::publication::PendingBounds;
+mod permissions;
 use crate::widgets::stack::StackPadding;
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
@@ -27,6 +28,7 @@ use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
     ReadStoredSignal, SetupContext, Signal, StoredSignal,
 };
+pub use permissions::MockPermissions;
 use std::cell::RefCell;
 use std::error::Error;
 use std::ops::Range;
@@ -2584,6 +2586,7 @@ pub struct TestHarness {
     shortcuts: Rc<ShortcutRegistry>,
     app_menu_bars: MockMenuBarStack,
     app_trays: MockTrayStore,
+    permissions: MockPermissions,
     quit_baseline: std::cell::Cell<usize>,
 }
 
@@ -2593,6 +2596,7 @@ impl TestHarness {
         let root_view = MockView::new(MockKind::Root);
         let root_ctx = SetupContext::new_root(&scope);
         let root_component = root_ctx.component_id();
+        let permissions = MockPermissions::install(&root_ctx);
 
         let color_scheme = root_ctx.provide_context(&COLOR_SCHEME, ColorScheme::Light);
         let locale = root_ctx.provide_context(&LOCALE, "en-US".to_string());
@@ -2634,10 +2638,15 @@ impl TestHarness {
             shortcuts,
             app_menu_bars,
             app_trays,
+            permissions,
             quit_baseline,
         };
         harness.tick();
         harness
+    }
+
+    pub fn permissions(&self) -> MockPermissions {
+        self.permissions.clone()
     }
 
     /// Runs the reactive tick loop synchronously.

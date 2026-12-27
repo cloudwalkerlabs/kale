@@ -1,0 +1,25 @@
+[package]
+name = "permission-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+gtk = ["kale/gtk"]
+
+[dependencies]
+kale = { path = "../../kale" }
+
+[package.metadata.kale]
+name = "Permission Demo"
+identifier = "io.cloudwalkerlabs.kale.permissiondemo"
+
+[package.metadata.kale.android]
+permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+
+[package.metadata.kale.apple]
+camera_usage_description = "Check camera access for this demo. No photos or videos are taken."
+microphone_usage_description = "Check microphone access for this demo. No audio is recorded."

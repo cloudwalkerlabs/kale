@@ -10,6 +10,7 @@
 - [Kale UI Theme Provider](./theme-provider-handoff.md) — reactive `ThemeProvider`, tokens, stock-control defaults, and visual verification handoff
 - [Native Vector Resources](./vector-resources.md) — native SVG resources across AppKit, UIKit, Android, GTK 4, and WinUI 3
 - [Android Backend (View system)](./android.md)
+- [Runtime permissions](./permission-requests.md) — checking and requesting camera and microphone access
 - [Text Editing: Owning Text and Selection](./text-editing-research.md)
 - [Rich text implementation plan](./rich-text-plan.md)
 - [List Scroll State](./list-scroll-state.md): design for reading and driving a list's scroll position (not built yet)

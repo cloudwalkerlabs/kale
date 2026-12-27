@@ -28,6 +28,7 @@ pub(crate) mod action_target;
 pub(crate) mod app_loop;
 pub(crate) mod bounds;
 pub(crate) mod notifications;
+mod permissions;
 
 pub(crate) mod cg_canvas;
 

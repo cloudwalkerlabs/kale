@@ -10,6 +10,8 @@ mod bindings;
 mod callback;
 mod java;
 mod notifications;
+mod permissions;
+pub use permissions::should_show_permission_rationale;
 pub mod ui;
 
 pub use app::{MountedView, mount_view, on_load, on_load_with_state};
