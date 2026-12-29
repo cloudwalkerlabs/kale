@@ -1,5 +1,5 @@
 use super::java::JavaObject;
-use crate::widgets::NativeViewRegistry;
+use crate::widgets::{NativeView, NativeViewRegistry};
 use kale_core::{ContextKey, SetupContext, Signal};
 use std::rc::Rc;
 
@@ -101,4 +101,21 @@ java_view_types! {
     StackLayoutView,
     /// `io.cloudwalkerlabs.kale.KaleCanvasView` showing a [`canvas::Canvas`]
     CanvasView,
+}
+
+/// Creates an Android view once per mount on the UI thread. The factory can
+/// install listeners and register their removal with [`SetupContext::on_cleanup`].
+/// The resulting component keeps the concrete handle for `.bind(...)` and
+/// registers the base view with the nearest Kale container.
+///
+/// Return a [`JavaObject`] holding a global reference to an `android.view.View`,
+/// or a typed wrapper convertible to one. The hosting activity is available
+/// through [`ACTIVITY`].
+pub fn native_view<T>(
+    create: impl FnOnce(&mut SetupContext) -> T + 'static,
+) -> NativeView<JavaObject, T>
+where
+    T: Into<JavaObject> + Clone + 'static,
+{
+    NativeView::from_factory(create, Into::into, &VIEW_REGISTRY_KEY)
 }

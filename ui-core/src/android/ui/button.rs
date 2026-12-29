@@ -335,32 +335,26 @@ impl Component for Button {
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: NativeView::from_parts(
-                move |ctx| {
-                    let button = ButtonView(super::new_view(ctx, "android/widget/Button"));
-                    let listener = new_callback(on_click);
-                    button.call_void(
+            view: crate::android::native_view(move |ctx| {
+                let button = ButtonView(super::new_view(ctx, "android/widget/Button"));
+                let listener = new_callback(on_click);
+                button.call_void(
+                    SET_ON_CLICK,
+                    SET_ON_CLICK_SIG,
+                    &[JValue::Object(listener.as_obj())],
+                );
+
+                let button_ = button.clone();
+                ctx.on_cleanup(move || {
+                    button_.call_void(
                         SET_ON_CLICK,
                         SET_ON_CLICK_SIG,
-                        &[JValue::Object(listener.as_obj())],
+                        &[JValue::Object(&JObject::null())],
                     );
-
-                    let button_ = button.clone();
-                    ctx.on_cleanup(move || {
-                        button_.call_void(
-                            SET_ON_CLICK,
-                            SET_ON_CLICK_SIG,
-                            &[JValue::Object(&JObject::null())],
-                        );
-                        listener.call_void("release", "()V", &[]);
-                    });
-                    button
-                },
-                Into::into,
-                |_, _| {},
-                Default::default(),
-                &super::VIEW_REGISTRY_KEY,
-            ),
+                    listener.call_void("release", "()V", &[]);
+                });
+                button
+            }),
             title: Box::new(title),
             icon: None,
             role: ButtonRole::Default,

@@ -977,8 +977,13 @@ dependencies = [
 name = "kale"
 version = "0.7.0"
 dependencies = [
+ "gtk4",
  "kale-core",
  "kale-ui-core",
+ "naui-winui3",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-ui-kit",
  "tokio",
  "tokio-util",
  "tracing",

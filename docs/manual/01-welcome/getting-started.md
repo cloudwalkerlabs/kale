@@ -125,6 +125,8 @@ fn app(ctx: &mut SetupContext) {
 5. **`count_reset.update_if_changes(0)`** skips notifying subscribers if `count` is already `0`.
 6. **`Show::new(...)`** mounts the congratulatory label only while `count >= 5` and disposes it when `count` drops back below `5`.
 
+To mount a platform control alongside these widgets, try the [native view example](../06-native/native-views.md#embedding-a-native-view-inside-kale-ui).
+
 ## 5. App Metadata in `Cargo.toml`
 
 Platform metadata lives under `[package.metadata.kale]` in `Cargo.toml`:

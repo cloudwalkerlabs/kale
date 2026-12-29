@@ -46,7 +46,7 @@ where
 
 /// Shared widget traits, modifiers and layout types. Use these to write
 /// components that are generic over [`widgets::Platform`].
-pub use kale_ui_core::{inter_app, notifications, widgets};
+pub use kale_ui_core::{Prop, inter_app, notifications, widgets};
 
 /// Headless [`MockPlatform`] and [`TestHarness`] for unit-testing reactive
 /// components without a native display or simulator.

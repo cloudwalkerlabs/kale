@@ -1,4 +1,4 @@
-use crate::widgets::NativeViewRegistry;
+use crate::widgets::{NativeView, NativeViewRegistry};
 use gtk4::Widget;
 use gtk4::prelude::WidgetExt;
 use kale_core::{ContextKey, SetupContext};
@@ -63,4 +63,17 @@ pub(super) fn attach_scoped_css(
         });
     }
     (class, provider)
+}
+
+/// Creates a GTK widget once per mount on the UI thread. The factory can
+/// install listeners and register their removal with [`SetupContext::on_cleanup`].
+/// The resulting component keeps the concrete handle for `.bind(...)` and
+/// registers the base view with the nearest Kale container.
+pub fn native_view<T>(
+    create: impl FnOnce(&mut SetupContext) -> T + 'static,
+) -> NativeView<Widget, T>
+where
+    T: gtk4::prelude::IsA<Widget> + Clone + 'static,
+{
+    NativeView::from_factory(create, gtk4::prelude::Cast::upcast, &VIEW_REGISTRY_KEY)
 }

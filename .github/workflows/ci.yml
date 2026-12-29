@@ -53,6 +53,8 @@ jobs:
         run: cargo check --target aarch64-linux-android -p kale-ui-core --features android
       - name: check demos android
         run: cargo check --target aarch64-linux-android -p flex-demo -p list-demo -p text-demo -p widgets-demo
+      - name: check Android native view caller
+        run: cargo check --locked --target aarch64-linux-android -p kale --test native_view
 
   macos:
     name: check (macos & ios)
@@ -71,6 +73,10 @@ jobs:
         run: cargo check --target aarch64-apple-darwin -p flex-demo -p list-demo -p text-demo -p widgets-demo
       - name: check demos ios
         run: cargo check --target aarch64-apple-ios -p list-demo -p text-demo -p widgets-demo
+      - name: check UIKit native view caller
+        run: cargo check --locked --target aarch64-apple-ios -p kale --test native_view
+      - name: check AppKit native view layout and cleanup
+        run: cargo run --locked -p kale --example native_view -- --check
 
   # The Gradle side of Android: the plugin's unit tests, then a real APK build
   # of the demo through `cargo kale`, which exercises the generated project,

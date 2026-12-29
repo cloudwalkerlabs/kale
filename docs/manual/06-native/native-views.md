@@ -2,9 +2,9 @@
 
 Start with the view you need and who creates it.
 
-1. **Your app supplies a control.** Use `NativeView` to mount it inside a Kale UI `Flex` or `Stack`. For example, your app can supply an `MKMapView` ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
+1. **Your app supplies a control.** Use the backend’s `native_view` factory to mount it inside a Kale UI `Flex` or `Stack`. For example, your app can supply an `MKMapView` ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
 2. **Kale creates the control.** Use the widget's typed bindings where available. On AppKit, `Button::bind` accepts a `Prop` targeting the button's `Retained<NSButton>`. You can bind an additional property while keeping the button's title, action, and layout modifier ([#170](https://github.com/cloudwalkerlabs/kale/issues/170)).
-3. **Your app already has a native host.** Use `mount_view` to add a Kale UI subtree to an existing AppKit, UIKit, or Android view hierarchy.
+3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, or Android view hierarchy.
 
 ---
 
@@ -27,49 +27,59 @@ Kale UI views participate in the same native hierarchy and layout pass as the su
 
 ---
 
-## Embedding a Native View Inside Kale UI (`NativeView`)
+## Embedding a Native View Inside Kale UI
 
-Every Kale UI container (`Flex`, `Stack`, `Window`) provides a `NativeViewRegistry<BaseView>` in context under `DefaultPlatform::native_view_registry_key()`.
+On macOS, run the [AppKit example](../../../kale/examples/native_view/appkit.rs) from the repository root.
 
-Use `NativeView::from_parts(...)` to wrap any native view so it:
-1. Creates the native view during `setup`.
-2. Registers itself (with its `Modifier`) into the nearest parent `NativeViewRegistry`.
-3. Binds reactive signals directly to native setters via `.bind(prop, signal)`.
-4. Automatically removes itself from the parent view on component disposal.
+```sh
+cargo run -p kale --example native_view
+```
 
-This AppKit sketch assumes your app defines `create_my_custom_nsview` and a typed `TOOLTIP` property. The `gtk` feature gate assumes your app forwards that feature to Kale.
+Click the native button to change its title and width. Hide it, then show it again. The new button picks up the current count because the signal lives outside `Show`. Each click increments it once.
+
+The factory creates the `NSButton` on the main thread. The button's target calls back into Rust, and `button::on_action` keeps that target alive until the component's cleanup removes it. The title binding runs after registration and invalidates the enclosing layout when the text changes.
 
 ```rust
-use kale::prelude::{Component, Signal, WithModifier};
+use kale::platform::appkit::{button, native_view};
+use kale::prelude::*;
+use objc2_app_kit::NSButton;
+use objc2_foundation::MainThreadMarker;
 
-#[cfg(all(target_os = "macos", not(feature = "gtk")))]
-pub fn custom_nsview(
-    tooltip: impl Signal<Value = String> + 'static,
-) -> impl Component + WithModifier {
-    use kale::platform::appkit::platform::AppKit;
-    use kale::widgets::{Modifier, NativeView, Platform};
-
-    // Define a native view component using AppKit's registry key
-    NativeView::from_parts(
-        |_ctx| create_my_custom_nsview(),        // creates N (Retained<MyNSView>)
-        |v| v.into_super(),                      // converts N -> Retained<NSView>
-        |_view, _scope| {},                      // optional post-update hook
-        Modifier::new(),
-        AppKit::native_view_registry_key(),
-    )
-    .bind(TOOLTIP, tooltip)
+fn counter(clicks: StoredSignal<u32>) -> impl Component {
+    let title = clicks.clone().map_value(|n| format!("Clicks: {n}"));
+    native_view(move |ctx| {
+        let button = NSButton::new(MainThreadMarker::new().unwrap());
+        button::on_action(ctx, &button, move || clicks.update(clicks.read() + 1));
+        button
+    })
+    .bind(button::PROP_TITLE, title)
+    .modifier(Modifier::new().height(32usize))
 }
 ```
 
-Because `NativeView` implements `WithModifier` and `Component`, you can drop `custom_nsview(...)` straight into any `Flex::with_child(...)` or `Stack::child(...)`, apply `.modifier(Modifier::new().sized(300, 200))`, and toggle it with `Show` — just like a built-in widget.
+Add the native SDK bindings to your app's target-specific dependencies. The [example manifest](../../../kale/Cargo.toml) lists the AppKit dependencies under macOS dev-dependencies. For a shared app, gate this module with `#[cfg(all(target_os = "macos", not(feature = "gtk")))]` if your app forwards the `gtk` feature to Kale.
 
-### Accessing Platform Backends
-`kale::platform` exposes the active backend module based on your compile target:
-- `kale::platform::appkit` (macOS, default)
-- `kale::platform::uikit` (iOS)
-- `kale::platform::android` (Android)
-- `kale::platform::gtk` (Linux, or macOS with `gtk` feature)
-- `kale::platform::winui` (Windows)
+To check the example without opening a window, run `cargo run -p kale --example native_view -- --check`. It measures the button in both Flex and Stack, clicks it, unmounts it through `Show`, and checks the old target and the new button after remounting.
+
+### Using the factory on each backend
+
+Use `kale::platform::<backend>::native_view(|ctx| ...)` with the backend for your target. The [facade callers](../../../kale/tests/native_view.rs) show a button on each platform.
+
+| Backend | Factory return value | Registry view |
+|---|---|---|
+| `appkit` | `Retained<NSView>` or a retained subclass such as `Retained<NSButton>` | `Retained<NSView>` |
+| `uikit` | `Retained<UIView>` or a retained subclass such as `Retained<UIButton>` | `Retained<UIView>` |
+| `android` | A `JavaObject` holding a global reference to an Android view, or a typed wrapper convertible to `JavaObject` | `JavaObject` |
+| `gtk` | A `gtk4::Widget` or a widget subclass | `gtk4::Widget` |
+| `winui` | A XAML `UIElement` or a control such as `Button` | `UIElement` |
+
+On Android, read `ctx.use_context(&android::ACTIVITY)` inside the factory to get the current host. Create a new view for that activity on each mount. See [Android integration](../../android.md) for JNI details.
+
+The factory runs once per mount. Kale registers the view with the nearest container, applies the default modifier unless you supply one, and removes the view when the component is disposed. Use `ctx.on_cleanup` to disconnect any native listeners you install, including when another object retains the view.
+
+The resulting `NativeView` keeps your concrete handle for `.bind(prop, signal)`. Define a `kale::Prop<(), Handle, Value>` with `Prop::new` for a custom setter. On AppKit and UIKit, call the backend's `invalidate_layout(view)` after changing a property's natural size so Flex and Stack measure it again.
+
+For custom integrations, `NativeView::from_parts` still accepts a base-view conversion, an update hook, a modifier, and a registry key.
 
 ---
 

@@ -229,27 +229,21 @@ impl Component for Button {
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: NativeView::from_parts(
-                move |_| {
-                    let mtm = MainThreadMarker::new().expect("must be on main thread");
-                    let button = UIButton::buttonWithType(UIButtonType::System, mtm);
-                    let target = ActionTarget::new(move |_| on_click(), mtm);
-                    unsafe {
-                        button.addTarget_action_forControlEvents(
-                            Some(target.as_object()),
-                            sel!(performAction:),
-                            UIControlEvents::PrimaryActionTriggered,
-                        );
-                    }
-                    // UIControl does not retain its targets.
-                    ActionTarget::attach_to(target, &button);
-                    button
-                },
-                |button| button.into_super().into_super(),
-                |_, _| {},
-                Default::default(),
-                &super::VIEW_REGISTRY_KEY,
-            ),
+            view: crate::uikit::native_view(move |_| {
+                let mtm = MainThreadMarker::new().expect("must be on main thread");
+                let button = UIButton::buttonWithType(UIButtonType::System, mtm);
+                let target = ActionTarget::new(move |_| on_click(), mtm);
+                unsafe {
+                    button.addTarget_action_forControlEvents(
+                        Some(target.as_object()),
+                        sel!(performAction:),
+                        UIControlEvents::PrimaryActionTriggered,
+                    );
+                }
+                // UIControl does not retain its targets.
+                ActionTarget::attach_to(target, &button);
+                button
+            }),
             title: Box::new(title),
             icon: None,
             role: ButtonRole::Default,

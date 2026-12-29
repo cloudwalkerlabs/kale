@@ -1,4 +1,4 @@
-use crate::widgets::NativeViewRegistry;
+use crate::widgets::{NativeView, NativeViewRegistry};
 use kale_core::{ContextKey, SetupContext, Signal};
 use objc2::rc::Retained;
 use objc2_ui_kit::{UIView, UIWindowScene};
@@ -11,6 +11,7 @@ mod controller_host;
 pub mod divider;
 mod drawer;
 pub mod flex;
+pub use flex::invalidate_layout;
 pub mod image;
 pub mod label;
 pub mod list;
@@ -41,4 +42,18 @@ pub(crate) fn window_scene(ctx: &SetupContext) -> Retained<UIWindowScene> {
     ctx.use_context(&WINDOW_SCENE)
         .expect("component must be set up under a connected UIWindowScene")
         .read()
+}
+
+/// Creates a UIKit view once per mount on the UI thread. The factory can
+/// install listeners and register their removal with [`SetupContext::on_cleanup`].
+/// The resulting component keeps the concrete handle for `.bind(...)` and
+/// registers the base view with the nearest Kale container.
+/// Call [`invalidate_layout`] after changing the view's natural size.
+pub fn native_view<T>(
+    create: impl FnOnce(&mut SetupContext) -> Retained<T> + 'static,
+) -> NativeView<Retained<UIView>, Retained<T>>
+where
+    T: objc2::ClassType + AsRef<UIView> + 'static,
+{
+    NativeView::from_factory(create, |view| Retained::from(&*view), &VIEW_REGISTRY_KEY)
 }

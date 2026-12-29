@@ -7,8 +7,8 @@ use crate::widgets::{
 use crate::{Prop, apple_view_props, widgets};
 use kale_core::{Component, SetupContext, Signal};
 use objc2::rc::Retained;
-use objc2::{ClassType, sel};
-use objc2_app_kit::{NSButton, NSCellImagePosition, NSColor, NSImageScaling, NSView};
+use objc2::sel;
+use objc2_app_kit::{NSButton, NSCellImagePosition, NSColor, NSControl, NSImageScaling, NSView};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 const BUTTON_ICON_PT: f32 = 14.0;
@@ -125,29 +125,42 @@ impl Component for Button {
     }
 }
 
+/// Installs a target and action for this component's lifetime. Use this on
+/// a new control in a [`native_view`](super::native_view) factory. AppKit
+/// holds the target weakly, so the cleanup closure keeps it alive.
+pub fn on_action(ctx: &SetupContext, control: &NSControl, action: impl Fn() + 'static) {
+    let target = ActionTarget::new(move |_| action(), MainThreadMarker::from(control));
+    // SAFETY: ActionTarget implements performAction: with the signature AppKit expects.
+    unsafe {
+        control.setTarget(Some(target.as_object()));
+        control.setAction(Some(sel!(performAction:)));
+    }
+    let control = Retained::<NSControl>::from(control);
+    ctx.on_cleanup(move || {
+        if control
+            .target()
+            .as_deref()
+            .is_some_and(|current| std::ptr::eq(current, target.as_object()))
+        {
+            unsafe {
+                control.setAction(None);
+                control.setTarget(None);
+            }
+        }
+    });
+}
+
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: NativeView::from_parts(
-                move |_| {
-                    let mtm = MainThreadMarker::new().expect("must be on main thread");
-                    let target = ActionTarget::new(move |_| on_click(), mtm);
-                    let button = unsafe {
-                        NSButton::buttonWithTitle_target_action(
-                            &NSString::new(),
-                            Some(target.as_object()),
-                            Some(sel!(performAction:)),
-                            mtm,
-                        )
-                    };
-                    ActionTarget::attach_to(target, button.as_super().as_super());
-                    button
-                },
-                |button| button.into_super().into_super(),
-                move |_, _| {},
-                Default::default(),
-                &super::VIEW_REGISTRY_KEY,
-            ),
+            view: crate::appkit::native_view(move |ctx| {
+                let mtm = MainThreadMarker::new().expect("must be on main thread");
+                let button = unsafe {
+                    NSButton::buttonWithTitle_target_action(&NSString::new(), None, None, mtm)
+                };
+                on_action(ctx, &button, on_click);
+                button
+            }),
             title: Box::new(title),
             icon: None,
             role: ButtonRole::Default,
