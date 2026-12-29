@@ -1,26 +1,14 @@
 use super::{ACTIVITY, platform::Android};
+use crate::android::bindings::{FilePickerDocument, FilePickerOpenDocument, KaleFilePicker};
 use crate::android::{JavaObject, callback::new_callback, java};
 use crate::widgets::{FilePickResult, FilePicker, FilePickerPlatform, PickedFile};
 use jni::refs::IntoAuto;
-use jni::{Env, objects::JValue, strings::JNIString};
 use kale_core::{SetupContext, Signal};
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::mem::ManuallyDrop;
 use std::os::fd::FromRawFd;
-
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleFilePicker";
-
-pub(crate) fn register_class(env: &mut Env) {
-    // Older Android support libraries can still host apps without a picker.
-    match env.find_class(JNIString::new(CLASS)) {
-        Ok(class) => java::keep_app_class(env, CLASS, &class),
-        Err(_) => {
-            let _ = env.exception_clear();
-        }
-    }
-}
 
 impl FilePickerPlatform for Android {
     fn file_picker(ctx: &SetupContext) -> FilePicker {
@@ -29,17 +17,17 @@ impl FilePickerPlatform for Android {
             let activity = activity
                 .as_ref()
                 .ok_or_else(|| io::Error::other("The file picker needs a host activity"))?;
-            if java::app_class(CLASS).is_none() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "The file picker needs an updated Kale Android library",
-                ));
-            }
-            let request = JavaObject::construct(
-                CLASS,
-                "(Landroid/app/Activity;)V",
-                &[JValue::Object(activity.as_obj())],
-            );
+            let binding =
+                java::with_env(java::try_app_binding::<KaleFilePicker>).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "The file picker needs an updated Kale Android library",
+                    )
+                })?;
+            let request = java::with_env_checked("KaleFilePicker.<init>", |env| {
+                let obj = binding.new(env, activity.as_obj())?.auto();
+                Ok(JavaObject::new(env, &obj))
+            });
             let complete = RefCell::new(Some(complete));
             let callback = new_callback({
                 let request = request.clone();
@@ -50,48 +38,59 @@ impl FilePickerPlatform for Android {
                 }
             });
 
-            let error = java::with_env(|env| {
-                let error = request.call(
-                    env,
-                    "launch",
-                    "(Landroid/app/Activity;Lio/cloudwalkerlabs/kale/NativeCallback;)Ljava/lang/String;",
-                    &[JValue::Object(activity.as_obj()), JValue::Object(callback.as_obj())],
-                ).l().expect("nullable launch error");
-                if error.is_null() {
-                    None
-                } else {
-                    let error = java::check(
-                        env,
-                        env.as_cast::<jni::objects::JString>(&error),
-                        "launch error",
-                    );
-                    Some(java::check(env, error.try_to_string(env), "launch error"))
-                }
+            let error = java::with_env_checked("KaleFilePicker.launch", |env| {
+                let receiver = binding.bind(env, request.as_obj())?;
+                let error = receiver.launch(env, activity.as_obj(), callback.as_obj())?;
+                error
+                    .map(|error| error.auto().try_to_string(env))
+                    .transpose()
             });
             if let Some(error) = error {
                 return Err(io::Error::other(error));
             }
-            Ok(Box::new(move || request.call_void("abandon", "()V", &[])))
+            Ok(Box::new(move || {
+                java::with_env_checked("KaleFilePicker.abandon", |env| {
+                    let binding = java::app_binding::<KaleFilePicker>(env)?;
+                    binding.bind(env, request.as_obj())?.abandon(env)
+                });
+            }))
         })
     }
 }
 
 fn pick_result(request: &JavaObject) -> FilePickResult {
-    let error = request.try_call_string("error").map_err(io::Error::other)?;
+    let (error, document) = java::with_env(|env| -> jni::errors::Result<_> {
+        let binding = java::app_binding::<KaleFilePicker>(env)?;
+        let receiver = binding.bind(env, request.as_obj())?;
+        let error = match receiver.error(env)? {
+            Some(error) => Some(error.auto().try_to_string(env)?),
+            None => None,
+        };
+        if let Some(error) = error {
+            return Ok((Some(error), None));
+        }
+        let document = receiver
+            .document(env)?
+            .and_then(|obj| JavaObject::from_local(env, obj));
+        Ok((None, document))
+    })
+    .map_err(io::Error::other)?;
+
     if let Some(error) = error {
         return Err(io::Error::other(error));
     }
-    let document = request.call_object(
-        "document",
-        "()Lio/cloudwalkerlabs/kale/KaleFilePicker$Document;",
-        &[],
-    );
     Ok(document.map(|document| {
-        let name = document
-            .try_call_string("displayName")
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "Selected document".into());
+        let name = java::with_env(|env| -> jni::errors::Result<Option<String>> {
+            let binding = java::app_binding::<FilePickerDocument>(env)?;
+            let receiver = binding.bind(env, document.as_obj())?;
+            Ok(match receiver.displayName(env)? {
+                Some(name) => Some(name.auto().try_to_string(env)?),
+                None => None,
+            })
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "Selected document".into());
 
         PickedFile::new(name, move || AndroidDocumentReader::open(&document))
     }))
@@ -105,24 +104,21 @@ struct AndroidDocumentReader {
 impl AndroidDocumentReader {
     fn open(document: &JavaObject) -> io::Result<Self> {
         let open_document = java::with_env(|env| -> jni::errors::Result<Option<JavaObject>> {
-            let object = document
-                .try_call(
-                    env,
-                    "open",
-                    "()Lio/cloudwalkerlabs/kale/KaleFilePicker$OpenDocument;",
-                    &[],
-                )?
-                .l()?;
-            if object.is_null() {
-                return Ok(None);
-            }
-            let object = object.auto();
-            Ok(Some(JavaObject::new(env, &object)))
+            let binding = java::app_binding::<FilePickerDocument>(env)?;
+            let receiver = binding.bind(env, document.as_obj())?;
+            let res = receiver.open(env);
+            let result = java::clear_exception(env, res)?;
+            Ok(result.and_then(|obj| JavaObject::from_local(env, obj)))
         })
         .map_err(|error| io::Error::other(format!("Could not open the document: {error}")))?
         .ok_or_else(|| io::Error::other("The document provider returned no descriptor"))?;
 
-        let fd = match java::with_env(|env| open_document.try_call(env, "fd", "()I", &[])?.i()) {
+        let fd = match java::with_env(|env| -> jni::errors::Result<i32> {
+            let binding = java::app_binding::<FilePickerOpenDocument>(env)?;
+            let receiver = binding.bind(env, open_document.as_obj())?;
+            let res = receiver.fd(env);
+            java::clear_exception(env, res)
+        }) {
             Ok(fd) if fd >= 0 => fd,
             Ok(_) => {
                 close_open_document(&open_document);
@@ -150,7 +146,17 @@ impl AndroidDocumentReader {
     }
 
     fn check_error(&self) -> io::Result<()> {
-        match self.document.try_call_string("checkError") {
+        let result = java::with_env(|env| -> jni::errors::Result<Option<String>> {
+            let binding = java::app_binding::<FilePickerOpenDocument>(env)?;
+            let receiver = binding.bind(env, self.document.as_obj())?;
+            let res = receiver.checkError(env);
+            let error = java::clear_exception(env, res)?;
+            Ok(match error {
+                Some(message) => Some(message.auto().try_to_string(env)?),
+                None => None,
+            })
+        });
+        match result {
             Ok(None) => Ok(()),
             Ok(Some(message)) => Err(io::Error::other(format!(
                 "The document provider reported an error: {message}"
@@ -180,6 +186,11 @@ impl Drop for AndroidDocumentReader {
 
 fn close_open_document(document: &JavaObject) {
     java::with_env(|env| {
-        let _ = document.try_call(env, "close", "()V", &[]);
+        if let Ok(binding) = java::app_binding::<FilePickerOpenDocument>(env)
+            && let Ok(receiver) = binding.bind(env, document.as_obj())
+        {
+            let res = receiver.close(env);
+            let _ = java::clear_exception(env, res);
+        }
     });
 }

@@ -1046,6 +1046,7 @@ dependencies = [
  "gtk4",
  "jni",
  "kale-core",
+ "kale-jni",
  "kale-resources",
  "libc",
  "naui-winui3",

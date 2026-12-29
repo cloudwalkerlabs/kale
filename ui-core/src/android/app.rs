@@ -5,13 +5,14 @@
 //! signal: wakers may fire from any thread and only write one byte, so waking
 //! never touches the JVM.
 
+use super::bindings::{KaleActivity, KaleDialogs};
 use super::java::{self, JavaObject};
 use super::ui::{ACTIVITY, ContentFrame, TICK_WAKER, window::install_registry};
 use crate::widgets::{AppLifecycle, COLOR_SCHEME, ColorScheme, HostLifecycle, MobileLifecycle};
-use jni::objects::{JObject, JString, JValue};
-use jni::strings::JNIString;
+use jni::objects::{JClassLoader, JObject, JString};
+use jni::refs::{Auto, IntoAuto, Weak as JniWeak};
 use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jint, jlong};
-use jni::{Env, EnvUnowned, JavaVM, NativeMethod};
+use jni::{Env, EnvUnowned, JavaVM};
 use kale_core::{ComponentId, ReactiveScope, SetupContext, StoredSignal};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -88,6 +89,40 @@ struct AppState {
     signal: Arc<TickSignal>,
     waker: Waker,
     lifecycle: Rc<MobileLifecycle>,
+    /// Weak reference to the host's `ClassLoader` so native `ALooper` ticks
+    /// carry the correct loader context without keeping the loader alive.
+    loader: RefCell<Option<JniWeak<JClassLoader<'static>>>>,
+}
+
+impl AppState {
+    fn record_host_loader(&self, env: &mut Env, activity: &JObject) {
+        if let Some(loader) = java::capture_object_loader(env, activity) {
+            *self.loader.borrow_mut() = Some(loader);
+        }
+    }
+
+    fn upgrade_loader<'local>(
+        &self,
+        env: &mut Env<'local>,
+    ) -> Option<Auto<'local, JClassLoader<'local>>> {
+        let mut slot = self.loader.borrow_mut();
+        let weak = slot.as_ref()?;
+        match weak.upgrade_local(env).ok().flatten() {
+            Some(loader) => Some(loader.auto()),
+            None => {
+                *slot = None;
+                None
+            }
+        }
+    }
+
+    fn with_loader<T>(&self, f: impl FnOnce() -> T) -> T {
+        java::with_env(|env| {
+            let loader = self.upgrade_loader(env);
+            let _guard = java::push_loader(env, loader.as_deref());
+            f()
+        })
+    }
 }
 
 struct HostConfiguration {
@@ -99,29 +134,14 @@ struct HostConfiguration {
 impl HostConfiguration {
     fn provide(ctx: &SetupContext, activity: &JavaObject) -> Self {
         let scheme = ctx.provide_context(&COLOR_SCHEME, activity_color_scheme(activity));
-        let locale_value = java::call_static_object(
-            "io/cloudwalkerlabs/kale/KaleDialogs",
-            "currentLocale",
-            "()Ljava/lang/String;",
-            &[],
-        )
-        .map(|obj| {
-            java::with_env(|env| {
-                let string =
-                    java::check(env, env.as_cast::<JString>(obj.as_obj()), "currentLocale");
-                java::check(env, string.try_to_string(env), "currentLocale")
-            })
-        })
-        .unwrap_or_else(|| "en-US".to_string());
-        let rtl = java::with_env(|env| {
-            let res = java::static_method(
-                env,
-                "io/cloudwalkerlabs/kale/KaleDialogs",
-                "isRtl",
-                "(Landroid/app/Activity;)Z",
-                &[JValue::Object(activity.as_obj())],
-            );
-            java::check(env, res, "isRtl").z().unwrap_or(false)
+        let (locale_value, rtl) = java::with_env_checked("HostConfiguration", |env| {
+            let dialogs = java::app_binding::<KaleDialogs>(env)?;
+            let locale = match dialogs.currentLocale(env)? {
+                Some(s) => s.auto().try_to_string(env)?,
+                None => "en-US".to_string(),
+            };
+            let rtl = dialogs.isRtl(env, activity.as_obj())?;
+            Ok((locale, rtl))
         });
         let locale = ctx.provide_context(&crate::widgets::LOCALE, locale_value);
         let layout_direction = ctx.provide_context(
@@ -178,14 +198,16 @@ impl MountedView {
     pub fn set_lifecycle(&self, value: AppLifecycle) {
         self.lifecycle.update(value);
         if value == AppLifecycle::Background {
-            tick_now(&self.app.scope, &self.app.waker);
+            self.app
+                .with_loader(|| tick_now(&self.app.scope, &self.app.waker));
         }
     }
 }
 
 impl Drop for MountedView {
     fn drop(&mut self) {
-        self.app.scope.dispose_component(self.root);
+        self.app
+            .with_loader(|| self.app.scope.dispose_component(self.root));
     }
 }
 
@@ -200,12 +222,17 @@ pub fn mount_view(
         .get()
         .expect("load the app library before mounting a view");
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
-    let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
-        let lifecycle = app.lifecycle.host(ctx);
-        let configuration = HostConfiguration::provide(ctx, &activity);
-        install_registry(ctx, parent);
-        setup(ctx);
-        (lifecycle, configuration)
+    let (root, (lifecycle, configuration)) = java::with_env(|env| {
+        app.record_host_loader(env, activity.as_obj());
+        let loader = app.upgrade_loader(env);
+        let _guard = java::push_loader(env, loader.as_deref());
+        app.scope.setup_child(app.root, |ctx| {
+            let lifecycle = app.lifecycle.host(ctx);
+            let configuration = HostConfiguration::provide(ctx, &activity);
+            install_registry(ctx, parent);
+            setup(ctx);
+            (lifecycle, configuration)
+        })
     });
     MountedView {
         root,
@@ -231,10 +258,19 @@ thread_local! {
     static ACTIVE_BACK: RefCell<Weak<ActivityBack>> = const { RefCell::new(Weak::new()) };
 }
 
+fn enable_back_handler(activity: &JavaObject) {
+    java::with_env_checked("KaleActivity.enableKaleBackHandler", |env| {
+        let binding = java::app_binding_with_natives::<KaleActivity>(env, KALE_ACTIVITY_NATIVES)?;
+        binding
+            .bind(env, activity.as_obj())?
+            .enableKaleBackHandler(env)
+    });
+}
+
 pub(crate) fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
     if let Some(back) = ACTIVE_BACK.with(|active| active.borrow().upgrade()) {
         back.handler.replace(Some(Box::new(handler)));
-        back.activity.call_void("enableKaleBackHandler", "()V", &[]);
+        enable_back_handler(&back.activity);
     }
 }
 
@@ -245,7 +281,7 @@ pub(crate) fn register_scoped_back_handler(
     if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
         let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
         back.scoped.borrow_mut().push(handler.clone());
-        back.activity.call_void("enableKaleBackHandler", "()V", &[]);
+        enable_back_handler(&back.activity);
         ctx.on_cleanup(move || {
             back.scoped
                 .borrow_mut()
@@ -264,7 +300,7 @@ pub(crate) fn register_modal_back_handler(
     if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
         let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
         back.modal_scoped.borrow_mut().push(handler.clone());
-        back.activity.call_void("enableKaleBackHandler", "()V", &[]);
+        enable_back_handler(&back.activity);
         ctx.on_cleanup(move || {
             back.modal_scoped
                 .borrow_mut()
@@ -272,6 +308,18 @@ pub(crate) fn register_modal_back_handler(
         });
     }
 }
+
+const KALE_ACTIVITY_NATIVES: &[(&str, &str, *mut c_void)] = &[
+    ("nativeCreate", "()J", native_create as *mut c_void),
+    ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
+    ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
+    ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
+    (
+        "nativeConfigurationChanged",
+        "(JILjava/lang/String;Z)V",
+        native_configuration_changed as *mut c_void,
+    ),
+];
 
 /// Entry point for [`android_main!`](crate::android_main). Stores the app's
 /// setup function and registers the native methods of the `io.cloudwalkerlabs.kale`
@@ -298,37 +346,27 @@ pub unsafe fn on_load_with_state(vm: *mut jni::sys::JavaVM, state: Setup, view: 
 unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> jint {
     let vm = unsafe { JavaVM::from_raw(vm) };
     vm.with_top_local_frame(|env| {
-        register(
-            env,
-            "io/cloudwalkerlabs/kale/KaleActivity",
-            &[
-                ("nativeCreate", "()J", native_create as *mut c_void),
-                ("nativeDestroy", "(J)V", native_destroy as *mut c_void),
-                ("nativeLifecycle", "(JI)V", native_lifecycle as *mut c_void),
-                ("nativeOnBack", "(J)Z", native_on_back as *mut c_void),
-                (
-                    "nativeConfigurationChanged",
-                    "(JILjava/lang/String;Z)V",
-                    native_configuration_changed as *mut c_void,
-                ),
-            ],
-        );
+        let activity_class = java::checked(env, "KaleActivity", |env| {
+            env.find_class(jni::jni_str!("io/cloudwalkerlabs/kale/KaleActivity"))
+        })
+        .auto();
+        let loader = java::checked(env, "KaleActivity class loader", |env| {
+            activity_class.get_class_loader(env)
+        })
+        .auto();
+        java::set_default_loader(env, &loader);
+        let _guard = java::push_loader(env, Some(&loader));
+        java::checked(env, "register KaleActivity", |env| {
+            java::register_loaded_class::<KaleActivity>(env, &activity_class, KALE_ACTIVITY_NATIVES)
+        });
+
         super::ui::layout::register_natives(env);
         super::ui::canvas::try_register_natives(env);
         super::callback::register_natives(env);
         super::notifications::register(env);
         super::inter_app::register(env);
-        super::activity_result::register_class(env);
-        super::permissions::register(env);
         super::ui::list::register_natives(env);
-        super::ui::drawer::register_class(env);
-        super::ui::file_picker::register_class(env);
-        super::ui::label::register_class(env);
-        super::ui::overlay::register_class(env);
-        super::ui::picker::register_class(env);
-        super::ui::pressable::register_class(env);
         super::ui::text_input::register_natives(env);
-        super::ui::tab_view::register_class(env);
         super::ui::window::register_natives(env);
 
         Ok::<_, jni::errors::Error>(())
@@ -338,43 +376,33 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
     JNI_VERSION_1_6
 }
 
-pub(crate) fn register(env: &mut Env, class: &'static str, methods: &[(&str, &str, *mut c_void)]) {
-    let descriptors: Vec<_> = methods
-        .iter()
-        .map(|&(name, sig, function)| (JNIString::new(name), JNIString::new(sig), function))
-        .collect();
-    // Each call site supplies the descriptor and its matching JNI callback.
-    let methods: Vec<_> = descriptors
-        .iter()
-        .map(|(name, sig, function)| unsafe { NativeMethod::from_raw_parts(name, sig, *function) })
-        .collect();
-    let found = env.find_class(jni::strings::JNIString::new(class));
-    let found = java::check(env, found, class);
-    let result = unsafe { env.register_native_methods(&found, &methods) };
-    java::check(env, result, class);
-    java::keep_app_class(env, class, &found);
-}
-
 extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
     let &(setup_state, setup_view) = SETUP.get().expect("android_main! setup function");
-    let activity = java::with_env(|env| JavaObject::new(env, &activity));
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
-    let back = Rc::new(ActivityBack {
-        activity: activity.clone(),
-        handler: RefCell::new(None),
-        modal_scoped: RefCell::new(Vec::new()),
-        scoped: RefCell::new(Vec::new()),
+    let (activity, back, root, lifecycle, configuration) = java::with_env(|env| {
+        app.record_host_loader(env, &activity);
+        let loader = app.upgrade_loader(env);
+        let _guard = java::push_loader(env, loader.as_deref());
+        let activity = JavaObject::new(env, &activity);
+        let back = Rc::new(ActivityBack {
+            activity: activity.clone(),
+            handler: RefCell::new(None),
+            modal_scoped: RefCell::new(Vec::new()),
+            scoped: RefCell::new(Vec::new()),
+        });
+        let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
+            let lifecycle = app.lifecycle.host(ctx);
+            let configuration = HostConfiguration::provide(ctx, &activity);
+            ctx.set_static_context(&TICK_WAKER, app.waker.clone());
+            ctx.set_static_context(&ACTIVITY_BACK, back.clone());
+            let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
+            setup_view(ctx);
+            ACTIVE_BACK.with(|active| active.replace(previous));
+            (lifecycle, configuration)
+        });
+        (activity, back, root, lifecycle, configuration)
     });
-    let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
-        let lifecycle = app.lifecycle.host(ctx);
-        let configuration = HostConfiguration::provide(ctx, &activity);
-        ctx.set_static_context(&TICK_WAKER, app.waker.clone());
-        ctx.set_static_context(&ACTIVITY_BACK, back.clone());
-        let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
-        setup_view(ctx);
-        ACTIVE_BACK.with(|active| active.replace(previous));
-        (lifecycle, configuration)
-    });
+    let _ = activity;
     Box::into_raw(Box::new(ActivityState {
         root,
         app,
@@ -489,6 +517,7 @@ fn start_app(setup: Setup) -> Rc<AppState> {
         waker,
         signal,
         lifecycle,
+        loader: RefCell::new(None),
     });
 
     let registered = unsafe {
@@ -531,34 +560,40 @@ extern "system" fn native_lifecycle(
     state.lifecycle.update(lifecycle);
     if lifecycle == AppLifecycle::Background {
         let app = state.app.clone();
-        tick_now(&app.scope, &app.waker);
+        app.with_loader(|| tick_now(&app.scope, &app.waker));
     }
 }
 
 extern "system" fn native_on_back(_env: EnvUnowned, _activity: JObject, handle: jlong) -> jboolean {
-    let back = unsafe { &*(handle as *const ActivityState) }.back.clone();
-    let modal_scoped = back.modal_scoped.borrow().clone();
-    if modal_scoped.iter().rev().any(|handler| handler()) {
-        return true;
-    }
-    let scoped = back.scoped.borrow().clone();
-    if scoped.iter().rev().any(|handler| handler()) {
-        return true;
-    }
-    let Some(mut handler) = back.handler.take() else {
-        return false;
-    };
-    let handled = handler();
-    // A running callback can replace itself. Keep that replacement.
-    if back.handler.borrow().is_none() {
-        back.handler.replace(Some(handler));
-    }
-    handled
+    let state = unsafe { &*(handle as *const ActivityState) };
+    let app = state.app.clone();
+    let back = state.back.clone();
+    app.with_loader(|| {
+        let modal_scoped = back.modal_scoped.borrow().clone();
+        if modal_scoped.iter().rev().any(|handler| handler()) {
+            return true;
+        }
+        let scoped = back.scoped.borrow().clone();
+        if scoped.iter().rev().any(|handler| handler()) {
+            return true;
+        }
+        let Some(mut handler) = back.handler.take() else {
+            return false;
+        };
+        let handled = handler();
+        // A running callback can replace itself. Keep that replacement.
+        if back.handler.borrow().is_none() {
+            back.handler.replace(Some(handler));
+        }
+        handled
+    })
 }
 
 extern "system" fn native_destroy(_env: EnvUnowned, _activity: JObject, handle: jlong) {
     let state = unsafe { Box::from_raw(handle as *mut ActivityState) };
-    state.app.scope.dispose_component(state.root);
+    state
+        .app
+        .with_loader(|| state.app.scope.dispose_component(state.root));
 }
 
 impl Drop for AppState {
@@ -578,10 +613,13 @@ unsafe extern "C" fn on_tick(_fd: c_int, _events: c_int, data: *mut c_void) -> c
     state.signal.scheduled.store(false, Ordering::Release);
 
     // This callback is not a JNI call, so local references created during the
-    // tick would never be freed without an explicit frame.
+    // tick would never be freed without an explicit frame, and there is no
+    // Java stack frame to supply the app ClassLoader.
     let _ = jni::JavaVM::singleton()
         .expect("JavaVM initialised")
-        .with_local_frame(64, |_| -> jni::errors::Result<()> {
+        .with_local_frame(64, |env| -> jni::errors::Result<()> {
+            let loader = state.upgrade_loader(env);
+            let _guard = java::push_loader(env, loader.as_deref());
             tick_now(&state.scope, &state.waker);
             Ok(())
         });

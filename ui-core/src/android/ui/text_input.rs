@@ -15,8 +15,8 @@
 
 use super::{EditTextView, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
-use crate::android::app::register;
-use crate::android::java::with_env;
+use crate::android::bindings::{KaleEditText, View};
+use crate::android::java::{self, checked, with_env, with_env_checked};
 use crate::encoding::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::widgets::text_input::contains_line_break;
 use crate::widgets::{
@@ -24,6 +24,7 @@ use crate::widgets::{
     ReturnKey, Selection, TextEditor, WithModifier,
 };
 use jni::objects::{JClass, JString, JValue};
+use jni::refs::IntoAuto;
 use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned};
 use kale_core::{Component, SetupContext, Signal};
@@ -31,8 +32,36 @@ use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleEditText";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[
+    (
+        "nativeReplace",
+        "(JIILjava/lang/String;Z)Z",
+        native_replace as *mut c_void,
+    ),
+    (
+        "nativeSelectionChanged",
+        "(JII)V",
+        native_selection_changed as *mut c_void,
+    ),
+    (
+        "nativeEndBatchEdit",
+        "(JZ)V",
+        native_end_batch_edit as *mut c_void,
+    ),
+    (
+        "nativeFocusChanged",
+        "(JZ)V",
+        native_focus_changed as *mut c_void,
+    ),
+    ("nativeSubmit", "(J)V", native_submit as *mut c_void),
+    ("nativeRelease", "(J)V", native_release as *mut c_void),
+];
+
+fn edit_text_binding(env: &mut Env) -> jni::errors::Result<Arc<KaleEditText>> {
+    java::app_binding_with_natives::<KaleEditText>(env, NATIVES)
+}
 
 pub struct TextInput {
     editor: TextEditor,
@@ -175,7 +204,10 @@ impl Shared {
         let text_changed = !matches!(&changes, Some(edits) if edits.is_empty());
         let view = self.view();
         if text_changed {
-            view.call_void("beginAppEdits", "()V", &[]);
+            with_env_checked("KaleEditText.beginAppEdits", |env| {
+                let binding = edit_text_binding(env)?;
+                binding.bind(env, view.as_obj())?.beginAppEdits(env)
+            });
             match changes {
                 Some(edits) => {
                     let text = view_text(view);
@@ -206,32 +238,28 @@ impl Shared {
         let range = self
             .editor
             .with_state_untracked(|state| utf16_range(&state.text, state.selection.range()));
-        self.view().call_void(
-            "applySelection",
-            "(II)V",
-            &[
-                JValue::Int(range.start as jint),
-                JValue::Int(range.end as jint),
-            ],
-        );
+        with_env_checked("KaleEditText.applySelection", |env| {
+            let binding = edit_text_binding(env)?;
+            binding.bind(env, self.view().as_obj())?.applySelection(
+                env,
+                range.start as jint,
+                range.end as jint,
+            )
+        });
     }
 }
 
 fn apply_edit(view: &EditTextView, range: Range<usize>, text: &str) {
-    with_env(|env| {
-        let string = env.new_string(text);
-        let string = crate::android::java::check(env, string, "new_string");
-        view.call_void(
-            "applyEdit",
-            "(IILjava/lang/String;)V",
-            &[
-                JValue::Int(range.start as jint),
-                JValue::Int(range.end as jint),
-                JValue::Object(&string),
-            ],
-        );
-        env.delete_local_ref(string);
-    })
+    with_env_checked("KaleEditText.applyEdit", |env| {
+        let string = env.new_string(text)?.auto();
+        let binding = edit_text_binding(env)?;
+        binding.bind(env, view.as_obj())?.applyEdit(
+            env,
+            range.start as jint,
+            range.end as jint,
+            &string,
+        )
+    });
 }
 
 fn view_text(view: &EditTextView) -> String {
@@ -326,34 +354,7 @@ extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlon
 }
 
 pub(crate) fn register_natives(env: &mut Env) {
-    register(
-        env,
-        CLASS,
-        &[
-            (
-                "nativeReplace",
-                "(JIILjava/lang/String;Z)Z",
-                native_replace as *mut c_void,
-            ),
-            (
-                "nativeSelectionChanged",
-                "(JII)V",
-                native_selection_changed as *mut c_void,
-            ),
-            (
-                "nativeEndBatchEdit",
-                "(JZ)V",
-                native_end_batch_edit as *mut c_void,
-            ),
-            (
-                "nativeFocusChanged",
-                "(JZ)V",
-                native_focus_changed as *mut c_void,
-            ),
-            ("nativeSubmit", "(J)V", native_submit as *mut c_void),
-            ("nativeRelease", "(J)V", native_release as *mut c_void),
-        ],
-    );
+    let _ = checked(env, "KaleEditText", edit_text_binding);
 }
 
 impl Component for TextInput {
@@ -396,17 +397,20 @@ impl Component for TextInput {
                 move |ctx| {
                     // Freed by `release()` on cleanup.
                     let handle = Box::into_raw(Box::new(shared.clone()));
-                    let view = EditTextView(JavaObject::construct(
-                        CLASS,
-                        "(Landroid/content/Context;J)V",
-                        &[
-                            JValue::Object(super::activity(ctx).as_obj()),
-                            JValue::Long(handle as jlong),
-                        ],
-                    ));
+                    let activity = super::activity(ctx);
+                    let view = with_env_checked("KaleEditText.<init>", |env| {
+                        let binding = edit_text_binding(env)?;
+                        let obj = binding.new(env, activity.as_obj(), handle as jlong)?.auto();
+                        Ok(EditTextView(JavaObject::new(env, &obj)))
+                    });
                     let _ = shared.view.set(view.clone());
                     let view_ = view.clone();
-                    ctx.on_cleanup(move || view_.call_void("release", "()V", &[]));
+                    ctx.on_cleanup(move || {
+                        with_env_checked("KaleEditText.release", |env| {
+                            let binding = edit_text_binding(env)?;
+                            binding.bind(env, view_.as_obj())?.release(env)
+                        });
+                    });
                     view
                 }
             },
@@ -426,17 +430,28 @@ impl Component for TextInput {
                 ReturnKey::Send => 4,
                 ReturnKey::Go => 2,
             };
-            view.call_void("setInputSingleLine", "(I)V", &[JValue::Int(key)]);
+            with_env_checked("KaleEditText.setInputSingleLine", |env| {
+                let binding = edit_text_binding(env)?;
+                binding
+                    .bind(env, view.as_obj())?
+                    .setInputSingleLine(env, key)
+            });
         }
 
         if secure {
-            view.call_void("setSecureInput", "()V", &[]);
+            with_env_checked("KaleEditText.setSecureInput", |env| {
+                let binding = edit_text_binding(env)?;
+                binding.bind(env, view.as_obj())?.setSecureInput(env)
+            });
             if let Some(revealed) = revealed {
                 let view = view.clone();
                 ctx.create_effect(move |_, prev: Option<bool>| {
                     let next = revealed.read();
                     if prev.unwrap_or(false) != next {
-                        view.call_void("setRevealed", "(Z)V", &[JValue::Bool(next)]);
+                        with_env_checked("KaleEditText.setRevealed", |env| {
+                            let binding = edit_text_binding(env)?;
+                            binding.bind(env, view.as_obj())?.setRevealed(env, next)
+                        });
                     }
                     next
                 });
@@ -450,7 +465,10 @@ impl Component for TextInput {
                 KeyboardType::Phone => 4,
                 KeyboardType::Url => 5,
             };
-            view.call_void("setInputHint", "(I)V", &[JValue::Int(hint)]);
+            with_env_checked("KaleEditText.setInputHint", |env| {
+                let binding = edit_text_binding(env)?;
+                binding.bind(env, view.as_obj())?.setInputHint(env, hint)
+            });
         }
 
         if enabled.is_some() || read_only.is_some() {
@@ -458,20 +476,30 @@ impl Component for TextInput {
             ctx.create_effect(move |_, _| {
                 let enabled = enabled.as_ref().is_none_or(|signal| signal.read());
                 let read_only = read_only.as_ref().is_some_and(|signal| signal.read());
-                view.call_void(
-                    "setInputAccess",
-                    "(ZZ)V",
-                    &[JValue::Bool(enabled), JValue::Bool(read_only)],
-                );
+                with_env_checked("KaleEditText.setInputAccess", |env| {
+                    let binding = edit_text_binding(env)?;
+                    binding
+                        .bind(env, view.as_obj())?
+                        .setInputAccess(env, enabled, read_only)
+                });
             });
         }
 
         if let Some(focus) = focus {
             let focus_view = view.clone();
             if let Some(report) = focus.bind(ctx, move |focused| {
-                focus_view.call_void("setInputFocused", "(Z)V", &[JValue::Bool(focused)]);
+                with_env_checked("KaleEditText.setInputFocused", |env| {
+                    let binding = edit_text_binding(env)?;
+                    binding
+                        .bind(env, focus_view.as_obj())?
+                        .setInputFocused(env, focused)
+                });
             }) {
-                report(view.call_bool("hasFocus"));
+                let focused = with_env_checked("View.hasFocus", |env| {
+                    let view_b = java::system_binding::<View>(env)?;
+                    view_b.bind(env, view.as_obj())?.hasFocus(env)
+                });
+                report(focused);
                 let _ = shared.report_focus.set(Box::new(report));
             }
         }

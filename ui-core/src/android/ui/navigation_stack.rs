@@ -3,13 +3,15 @@ use super::layout::{
     ViewGroupLayout, attach, layout_view, measure_spec, measure_view, new_layout_view,
     request_layout, resolve_size,
 };
-use crate::android::callback::new_callback;
+use crate::android::bindings::{KaleDialogs, View};
+use crate::android::callback::{self, new_callback};
 use crate::android::{ACTIVITY, JavaObject, java};
 use crate::widgets::{
     Color, LAYOUT_DIRECTION, LayoutDirection, NativeView, NavBarAction, NavBarLayoutInput,
     NavigationPlatform, NavigationStack, bind_routes, layout_nav_bar,
 };
 use jni::objects::{JObject, JValue};
+use jni::refs::IntoAuto;
 use kale_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,8 +20,6 @@ const MATCH_PARENT: i32 = -1;
 const VIEW_VISIBLE: i32 = 0;
 const VIEW_GONE: i32 = 8;
 const TITLE_TEXT_SIZE_SP: f32 = 18.0;
-const WINDOW_LAYOUT_CLASS: &str = "io/cloudwalkerlabs/kale/KaleWindowLayout";
-const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
 
 fn density(activity: &JavaObject) -> f32 {
     jni::JavaVM::singleton()
@@ -87,17 +87,24 @@ fn show_overflow_menu(anchor: &JavaObject, actions: &[NavBarAction]) {
     if actions.is_empty() {
         return;
     }
-    let _ = jni::JavaVM::singleton().expect("JavaVM initialised").with_local_frame(16 + actions.len() * 3, |env| {
-        let str_class = env.find_class(jni::jni_str!("java/lang/String"))?;
-        let cb_class = env.find_class(jni::jni_str!("io/cloudwalkerlabs/kale/NativeCallback"))?;
-        let labels = env.new_object_array(actions.len() as i32, str_class, JObject::null())?;
-        let enabled = env.new_boolean_array(actions.len())?;
-        let callbacks = env.new_object_array(actions.len() as i32, cb_class, JObject::null())?;
+    java::with_env_checked("KaleDialogs.showPopupMenu", |env| {
+        let str_class = env.find_class(jni::jni_str!("java/lang/String"))?.auto();
+        let cb_binding = callback::binding(env);
+        let cb_class = cb_binding.class(env)?;
+        let labels = env
+            .new_object_array(actions.len() as i32, &*str_class, JObject::null())?
+            .auto();
+        let enabled = env.new_boolean_array(actions.len())?.auto();
+        let callbacks = env
+            .new_object_array(actions.len() as i32, &*cb_class, JObject::null())?
+            .auto();
         let mut enabled_flags = Vec::with_capacity(actions.len());
 
         for (i, action) in actions.iter().enumerate() {
-            let label = env.new_string(action.resolved_accessibility_label())?;
-            labels.set_element(env, i, label)?;
+            let label = env
+                .new_string(action.resolved_accessibility_label())?
+                .auto();
+            labels.set_element(env, i, &*label)?;
             enabled_flags.push(action.enabled.read());
             let act = action.clone();
             let cb = new_callback(move || act.invoke());
@@ -105,19 +112,8 @@ fn show_overflow_menu(anchor: &JavaObject, actions: &[NavBarAction]) {
         }
         enabled.set_region(env, 0, &enabled_flags)?;
 
-        let class = env.find_class(jni::strings::JNIString::new(DIALOGS_CLASS))?;
-        env.call_static_method(
-            class,
-            jni::jni_str!("showPopupMenu"),
-            jni::jni_sig!("(Landroid/view/View;[Ljava/lang/String;[Z[Lio/cloudwalkerlabs/kale/NativeCallback;)V"),
-            &[
-                JValue::Object(anchor.as_obj()),
-                JValue::Object(&labels),
-                JValue::Object(&enabled),
-                JValue::Object(&callbacks),
-            ],
-        )?;
-        Ok::<(), jni::errors::Error>(())
+        let dialogs = java::app_binding::<KaleDialogs>(env)?;
+        dialogs.showPopupMenu(env, anchor.as_obj(), &labels, &enabled, &callbacks)
     });
 }
 
@@ -152,10 +148,14 @@ impl NavBarLayout {
     }
 
     fn set_visibility_if_changed(view: &JavaObject, target: i32) {
-        let current = view.call_int("getVisibility");
-        if current != target {
-            view.call_void("setVisibility", "(I)V", &[JValue::Int(target)]);
-        }
+        java::with_env_checked("View.setVisibility", |env| {
+            let view_b = java::system_binding::<View>(env)?;
+            let view_ref = view_b.bind(env, view.as_obj())?;
+            if view_ref.getVisibility(env)? != target {
+                view_ref.setVisibility(env, target)?;
+            }
+            Ok(())
+        });
     }
 
     fn compute_plan(&self, width: i32, height: i32) -> CachedNavMeasure {
@@ -612,16 +612,28 @@ impl NavigationPlatform for super::platform::Android {
                                 // insets never cover the toolbar when the window is edge-to-edge,
                                 // while the inner page host still reports content bounds below
                                 // the toolbar and any remaining insets (e.g. IME) after rotation.
-                                let inset_host = super::new_view(route_ctx, WINDOW_LAYOUT_CLASS);
-                                inset_host.call_void(
-                                    "connectPage",
-                                    "(JZ)V",
-                                    &[JValue::Long(0), JValue::Bool(edge_to_edge)],
-                                );
+                                let inset_host = super::window::new_window_layout(route_ctx);
+                                java::with_env_checked("KaleWindowLayout.connectPage", |env| {
+                                    let binding = super::window::window_layout_binding(env)?;
+                                    binding.bind(env, inset_host.as_obj())?.connectPage(
+                                        env,
+                                        0,
+                                        edge_to_edge,
+                                    )
+                                });
                                 {
                                     let inset_host = inset_host.clone();
                                     route_ctx.on_cleanup(move || {
-                                        inset_host.call_void("disconnect", "()V", &[]);
+                                        java::with_env_checked(
+                                            "KaleWindowLayout.disconnect",
+                                            |env| {
+                                                let binding =
+                                                    super::window::window_layout_binding(env)?;
+                                                binding
+                                                    .bind(env, inset_host.as_obj())?
+                                                    .disconnect(env)
+                                            },
+                                        );
                                     });
                                 }
 

@@ -1,13 +1,23 @@
-use super::{app, java};
+use super::bindings::KaleInterApp;
+use super::java;
 use crate::inter_app::*;
-use jni::objects::{JClass, JObject, JString, JValue};
-use jni::strings::JNIString;
+use jni::objects::{JClass, JString};
+use jni::refs::IntoAuto;
 use jni::{Env, EnvUnowned};
 use kale_core::SetupContext;
 use std::cell::{OnceCell, RefCell};
 use std::ffi::c_void;
+use std::sync::Arc;
 
-pub(crate) const CLASS: &str = "io/cloudwalkerlabs/kale/KaleInterApp";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[(
+    "nativeOpenUrl",
+    "(Ljava/lang/String;)V",
+    open_url as *mut c_void,
+)];
+
+pub(crate) fn try_binding(env: &mut Env) -> Option<Arc<KaleInterApp>> {
+    java::try_app_binding_with_natives::<KaleInterApp>(env, NATIVES)
+}
 
 thread_local! {
     // Launch intents can arrive before nativeCreate builds the app root.
@@ -17,19 +27,7 @@ thread_local! {
 
 pub(crate) fn register(env: &mut Env) {
     // Older Android support libraries can still run apps without KaleInterApp.
-    if env.find_class(JNIString::new(CLASS)).is_err() {
-        let _ = env.exception_clear();
-        return;
-    }
-    app::register(
-        env,
-        CLASS,
-        &[(
-            "nativeOpenUrl",
-            "(Ljava/lang/String;)V",
-            open_url as *mut c_void,
-        )],
-    );
+    let _ = try_binding(env);
 }
 
 extern "system" fn open_url(_: EnvUnowned, _: JClass, url: JString) {
@@ -59,10 +57,13 @@ pub(crate) fn install(ctx: &SetupContext) {
 }
 
 pub(crate) fn active_activity() -> Option<super::JavaObject> {
-    if java::app_class(CLASS).is_none() {
-        return None;
-    }
-    java::call_static_object(CLASS, "activeActivity", "()Landroid/app/Activity;", &[])
+    java::with_env(|env| {
+        let binding = try_binding(env)?;
+        let activity = java::checked(env, "KaleInterApp.activeActivity", |env| {
+            binding.activeActivity(env)
+        })?;
+        super::JavaObject::from_local(env, activity)
+    })
 }
 
 struct Android;
@@ -70,21 +71,13 @@ struct Android;
 impl Backend for Android {
     fn open_url(&self, url: String) -> Task<bool> {
         Box::pin(async move {
-            if java::app_class(CLASS).is_none() {
-                return Err(InterAppError::Unavailable);
-            }
             java::with_env(|env| {
-                let url = env.new_string(url).map_err(native)?;
-                let res = java::static_method(
-                    env,
-                    CLASS,
-                    "openUrl",
-                    "(Ljava/lang/String;)I",
-                    &[JValue::Object(&url)],
-                );
-                let code = java::clear_exception(env, res)
-                    .and_then(|value| value.i())
-                    .map_err(native)?;
+                let Some(binding) = try_binding(env) else {
+                    return Err(InterAppError::Unavailable);
+                };
+                let url = env.new_string(url).map_err(native)?.auto();
+                let res = binding.openUrl(env, &url);
+                let code = java::clear_exception(env, res).map_err(native)?;
                 match code {
                     1 => Ok(true),
                     0 => Ok(false),
@@ -96,35 +89,29 @@ impl Backend for Android {
 
     fn share(&self, content: ShareContent) -> Task<ShareOutcome> {
         Box::pin(async move {
-            if java::app_class(CLASS).is_none() {
-                return Err(InterAppError::Unavailable);
-            }
             let text = content.combined_text();
             let title = content.title;
             java::with_env(|env| {
-                let title_obj = match title {
-                    Some(title) => env.new_string(title).map_err(native)?.into(),
-                    None => JObject::null(),
+                let Some(binding) = try_binding(env) else {
+                    return Err(InterAppError::Unavailable);
                 };
-                let text_obj = env.new_string(text).map_err(native)?;
-                let res = java::static_method(
-                    env,
-                    CLASS,
-                    "share",
-                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                    &[JValue::Object(&title_obj), JValue::Object(&text_obj)],
-                );
-                let error = java::clear_exception(env, res)
-                    .and_then(|value| value.l())
+                let title_obj = title
+                    .map(|title| env.new_string(title).map(IntoAuto::auto))
+                    .transpose()
                     .map_err(native)?;
-                if error.is_null() {
-                    Ok(ShareOutcome::Dispatched)
-                } else {
-                    let error = env
-                        .as_cast::<JString>(&error)
-                        .and_then(|s| s.try_to_string(env))
-                        .map_err(native)?;
-                    Err(InterAppError::Native(error))
+                let null_title = JString::null();
+                let title_ref = title_obj.as_deref().unwrap_or(&null_title);
+                let text_obj = env.new_string(text).map_err(native)?.auto();
+                let res = binding.share(env, title_ref, &text_obj);
+                let error = java::clear_exception(env, res).map_err(native)?;
+                match error {
+                    None => Ok(ShareOutcome::Dispatched),
+                    Some(error) => {
+                        let error = error.auto();
+                        Err(InterAppError::Native(
+                            error.try_to_string(env).map_err(native)?,
+                        ))
+                    }
                 }
             })
         })

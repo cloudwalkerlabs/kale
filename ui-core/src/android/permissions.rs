@@ -1,21 +1,17 @@
-use super::{ACTIVITY, JavaObject, callback::new_callback, java, platform::Android};
+use super::{
+    ACTIVITY, JavaObject,
+    bindings::KalePermissions,
+    callback::{new_callback, release_callback},
+    java,
+    platform::Android,
+};
 use crate::widgets::permission::*;
-use jni::{Env, objects::JValue, strings::JNIString};
+use jni::objects::JValue;
+use jni::refs::IntoAuto;
 use kale_core::{ContextKey, SetupContext, Signal};
 use std::cell::RefCell;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KalePermissions";
 static SLOT: ContextKey<Slot> = ContextKey::new();
-
-pub(crate) fn register(env: &mut Env) {
-    // Older Android support libraries can still run apps without this API.
-    match env.find_class(JNIString::new(CLASS)) {
-        Ok(class) => java::keep_app_class(env, CLASS, &class),
-        Err(_) => {
-            let _ = env.exception_clear();
-        }
-    }
-}
 
 pub(crate) fn provide_host(ctx: &SetupContext) {
     ctx.set_static_context(&SLOT, Slot::default());
@@ -50,7 +46,7 @@ fn activity_rationale(activity: &JavaObject, name: &str) -> Result<bool, Permiss
         if destroyed || finishing {
             return Err(PermissionError::HostUnavailable);
         }
-        let name = env.new_string(name).map_err(native)?;
+        let name = env.new_string(name).map_err(native)?.auto();
         activity
             .try_call(
                 env,
@@ -79,9 +75,6 @@ impl PermissionPlatform for Android {
                     let activity = activity.clone();
                     move || {
                         let activity = activity.as_ref().ok_or(PermissionError::HostUnavailable)?;
-                        if java::app_class(CLASS).is_none() {
-                            return Err(PermissionError::Unsupported);
-                        }
                         match call(activity, name, None)? {
                             0 => Ok(Access::Promptable),
                             1 => Ok(Access::Decided(PermissionStatus::Granted)),
@@ -103,7 +96,7 @@ impl PermissionPlatform for Android {
                         match call(activity, name, Some(&callback)) {
                             Ok(_) => Ok(()),
                             Err(error) => {
-                                callback.call_void("release", "()V", &[]);
+                                release_callback(&callback);
                                 Err(error)
                             }
                         }
@@ -124,29 +117,15 @@ fn call(
     callback: Option<&JavaObject>,
 ) -> Result<i32, PermissionError> {
     java::with_env(|env| {
-        let name = env.new_string(name).map_err(native)?;
-        let activity = JValue::Object(activity.as_obj());
-        let name = JValue::Object(&name);
-        let result = match callback {
-            None => java::static_method(
-                env,
-                CLASS,
-                "check",
-                "(Landroid/app/Activity;Ljava/lang/String;)I",
-                &[activity, name],
-            ),
-            Some(callback) => java::static_method(
-                env,
-                CLASS,
-                "launch",
-                "(Landroid/app/Activity;Ljava/lang/String;Lio/cloudwalkerlabs/kale/NativeCallback;)I",
-                &[activity, name, JValue::Object(callback.as_obj())],
-            ),
+        let Some(binding) = java::try_app_binding::<KalePermissions>(env) else {
+            return Err(PermissionError::Unsupported);
         };
-        match java::clear_exception(env, result)
-            .and_then(|value| value.i())
-            .map_err(native)?
-        {
+        let name = env.new_string(name).map_err(native)?.auto();
+        let result = match callback {
+            None => binding.check(env, activity.as_obj(), &name),
+            Some(callback) => binding.launch(env, activity.as_obj(), &name, callback.as_obj()),
+        };
+        match java::clear_exception(env, result).map_err(native)? {
             -1 => Err(PermissionError::HostUnavailable),
             -2 => Err(PermissionError::MissingDeclaration),
             -3 => Err(PermissionError::Busy),

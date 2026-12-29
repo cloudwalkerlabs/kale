@@ -2,33 +2,50 @@
 //! closure. The closure is freed by `release()`, which the owning component
 //! calls on cleanup.
 
-use super::app::register;
-use super::java::JavaObject;
-use jni::objects::{JClass, JValue};
+use super::bindings::NativeCallback;
+use super::java::{self, JavaObject};
+use jni::Env;
+use jni::EnvUnowned;
+use jni::objects::JClass;
+use jni::refs::IntoAuto;
 use jni::sys::jlong;
-use jni::{Env, EnvUnowned};
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::Arc;
 
 type Callback = Rc<dyn Fn()>;
 
-pub(crate) const CLASS: &str = "io/cloudwalkerlabs/kale/NativeCallback";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[
+    ("nativeInvoke", "(J)V", native_invoke as *mut c_void),
+    ("nativeRelease", "(J)V", native_release as *mut c_void),
+];
+
+pub(crate) fn binding(env: &mut Env) -> Arc<NativeCallback> {
+    java::checked(env, "NativeCallback", |env| {
+        java::app_binding_with_natives::<NativeCallback>(env, NATIVES)
+    })
+}
 
 /// Creates a `NativeCallback` running `f` on the main thread.
 pub(crate) fn new_callback(f: impl Fn() + 'static) -> JavaObject {
     let handle = Box::into_raw(Box::new(Rc::new(f) as Callback));
-    JavaObject::construct(CLASS, "(J)V", &[JValue::Long(handle as jlong)])
+    java::with_env_checked("NativeCallback.<init>", |env| {
+        let binding = java::app_binding_with_natives::<NativeCallback>(env, NATIVES)?;
+        let obj = binding.new(env, handle as jlong)?.auto();
+        Ok(JavaObject::new(env, &obj))
+    })
+}
+
+/// Releases a `NativeCallback`, freeing its Rust closure.
+pub(crate) fn release_callback(callback: &JavaObject) {
+    java::with_env_checked("NativeCallback.release", |env| {
+        let binding = java::app_binding_with_natives::<NativeCallback>(env, NATIVES)?;
+        binding.bind(env, callback.as_obj())?.release(env)
+    });
 }
 
 pub(crate) fn register_natives(env: &mut Env) {
-    register(
-        env,
-        CLASS,
-        &[
-            ("nativeInvoke", "(J)V", native_invoke as *mut c_void),
-            ("nativeRelease", "(J)V", native_release as *mut c_void),
-        ],
-    );
+    let _ = binding(env);
 }
 
 extern "system" fn native_invoke(_env: EnvUnowned, _class: JClass, handle: jlong) {

@@ -7,20 +7,32 @@
 //! [`Flex`](super::flex::Flex) is one such layout.
 
 use crate::android::JavaObject;
-use crate::android::app::register;
-use crate::android::bindings::android::view::View;
-use crate::android::java::{check, with_env};
-use jni::jni_sig;
+use crate::android::bindings::{KaleLayout, View};
+use crate::android::java::{self, check, checked, with_env, with_env_checked};
+use jni::errors::Error;
 use jni::objects::{JClass, JValue};
-use jni::refs::Reference;
+use jni::refs::{IntoAuto, Reference};
 use jni::sys::{jint, jlong};
 use jni::{Env, EnvUnowned};
 use kale_core::SetupContext;
 use std::any::Any;
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::Arc;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleLayout";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[
+    ("nativeMeasure", "(JII)J", native_measure as *mut c_void),
+    ("nativeLayout", "(JII)V", native_layout as *mut c_void),
+    ("nativeInvalidate", "(J)V", native_invalidate as *mut c_void),
+];
+
+fn kale_layout(env: &mut Env) -> jni::errors::Result<Arc<KaleLayout>> {
+    java::app_binding_with_natives::<KaleLayout>(env, NATIVES)
+}
+
+fn view_binding(env: &mut Env) -> jni::errors::Result<Arc<View>> {
+    java::system_binding::<View>(env)
+}
 
 /// Measure and layout passes of a `KaleLayout`, all values in pixels.
 ///
@@ -43,7 +55,21 @@ pub trait ViewGroupLayout: Any {
 /// Creates a `KaleLayout` with no layout attached yet. Until one is
 /// attached it measures as small as its specs allow and places nothing.
 pub fn new_layout_view(ctx: &SetupContext) -> JavaObject {
-    super::new_view(ctx, CLASS)
+    let activity = super::activity(ctx);
+    with_env_checked("KaleLayout.<init>", |env| {
+        let binding = kale_layout(env)?;
+        let obj = binding.new(env, activity.as_obj())?.auto();
+        Ok(JavaObject::new(env, &obj))
+    })
+}
+
+fn set_native_handle(view: &JavaObject, handle: jlong) {
+    with_env_checked("KaleLayout.nativeHandle", |env| {
+        let binding = kale_layout(env)?;
+        binding
+            .bind(env, view.as_obj())?
+            .set_nativeHandle(env, handle)
+    });
 }
 
 /// Makes `layout` drive the measure and layout passes of `view`, a view from
@@ -51,11 +77,11 @@ pub fn new_layout_view(ctx: &SetupContext) -> JavaObject {
 pub fn attach(ctx: &SetupContext, view: &JavaObject, layout: Rc<dyn ViewGroupLayout>) {
     // A thin pointer to the fat `Rc<dyn _>` fits the Java `long` field.
     let handle = Box::into_raw(Box::new(layout));
-    view.set_long_field("nativeHandle", handle as jlong);
+    set_native_handle(view, handle as jlong);
     ctx.on_cleanup({
         let view = view.clone();
         move || {
-            view.set_long_field("nativeHandle", 0);
+            set_native_handle(&view, 0);
             drop(unsafe { Box::from_raw(handle) });
         }
     });
@@ -63,33 +89,24 @@ pub fn attach(ctx: &SetupContext, view: &JavaObject, layout: Rc<dyn ViewGroupLay
 
 /// The layout [`attach`]ed to `view`, if `view` is a `KaleLayout` with one.
 pub fn attached_layout(view: &JavaObject) -> Option<Rc<dyn ViewGroupLayout>> {
-    with_env(|env| {
-        let class = crate::android::java::app_class(CLASS).expect("KaleLayout registered");
-        let is_layout = env.is_instance_of(view.as_obj(), &**class);
-        if !check(env, is_layout, "is_instance_of") {
-            return None;
-        }
-        let handle = env
-            .get_field(view.as_obj(), jni::jni_str!("nativeHandle"), jni_sig!("J"))
-            .and_then(|value| value.j());
-        match check(env, handle, "nativeHandle") {
-            0 => None,
-            // Non-zero, so attached and not yet cleaned up.
-            handle => Some(unsafe { &*(handle as *const Rc<dyn ViewGroupLayout>) }.clone()),
+    with_env_checked("KaleLayout.attached_layout", |env| {
+        let binding = kale_layout(env)?;
+        match binding.bind(env, view.as_obj()) {
+            Ok(receiver) => match receiver.get_nativeHandle(env)? {
+                0 => Ok(None),
+                // Non-zero, so attached and not yet cleaned up.
+                handle => Ok(Some(
+                    unsafe { &*(handle as *const Rc<dyn ViewGroupLayout>) }.clone(),
+                )),
+            },
+            Err(Error::WrongObjectType) => Ok(None),
+            Err(err) => Err(err),
         }
     })
 }
 
 pub(crate) fn register_natives(env: &mut Env) {
-    register(
-        env,
-        CLASS,
-        &[
-            ("nativeMeasure", "(JII)J", native_measure as *mut c_void),
-            ("nativeLayout", "(JII)V", native_layout as *mut c_void),
-            ("nativeInvalidate", "(J)V", native_invalidate as *mut c_void),
-        ],
-    );
+    let _ = checked(env, "KaleLayout", kale_layout);
 }
 
 /// The `handle` must come from [`attach`] and not yet be cleaned up; the Java
@@ -159,16 +176,15 @@ pub fn resolve_size(desired: i32, spec: i32) -> i32 {
 pub fn measure_view(view: &JavaObject, width_spec: i32, height_spec: i32) -> (i32, i32) {
     with_env(|env| {
         assert!(!view.as_obj().is_null(), "cannot measure a null View");
-        match env.as_cast::<View>(view.as_obj()) {
-            Ok(view) => {
-                let result = view.measure(env, width_spec, height_spec);
-                check(env, result, "View.measure");
-                let width = view.get_measured_width(env);
-                let width = check(env, width, "View.getMeasuredWidth");
-                let height = view.get_measured_height(env);
-                (width, check(env, height, "View.getMeasuredHeight"))
-            }
-            Err(jni::errors::Error::WrongObjectType) => {
+        let binding = checked(env, "android.view.View", view_binding);
+        match binding.bind(env, view.as_obj()) {
+            Ok(view) => checked(env, "View.measure", |env| {
+                view.measure(env, width_spec, height_spec)?;
+                let width = view.getMeasuredWidth(env)?;
+                let height = view.getMeasuredHeight(env)?;
+                Ok((width, height))
+            }),
+            Err(Error::WrongObjectType) => {
                 // Native escape hatches can supply objects with compatible methods.
                 view.call(
                     env,
@@ -186,7 +202,7 @@ pub fn measure_view(view: &JavaObject, width_spec: i32, height_spec: i32) -> (i3
                     .expect("int return");
                 (width, height)
             }
-            Err(err) => check(env, Err(err), "cast to View"),
+            Err(err) => check(env, Err(err), "bind View"),
         }
     })
 }
@@ -195,12 +211,12 @@ pub fn measure_view(view: &JavaObject, width_spec: i32, height_spec: i32) -> (i3
 pub fn layout_view(view: &JavaObject, left: i32, top: i32, right: i32, bottom: i32) {
     with_env(|env| {
         assert!(!view.as_obj().is_null(), "cannot lay out a null View");
-        match env.as_cast::<View>(view.as_obj()) {
-            Ok(view) => {
-                let result = view.layout(env, left, top, right, bottom);
-                check(env, result, "View.layout");
-            }
-            Err(jni::errors::Error::WrongObjectType) => {
+        let binding = checked(env, "android.view.View", view_binding);
+        match binding.bind(env, view.as_obj()) {
+            Ok(view) => checked(env, "View.layout", |env| {
+                view.layout(env, left, top, right, bottom)
+            }),
+            Err(Error::WrongObjectType) => {
                 view.call(
                     env,
                     "layout",
@@ -213,7 +229,7 @@ pub fn layout_view(view: &JavaObject, left: i32, top: i32, right: i32, bottom: i
                     ],
                 );
             }
-            Err(err) => check(env, Err(err), "cast to View"),
+            Err(err) => check(env, Err(err), "bind View"),
         }
     })
 }
@@ -222,23 +238,20 @@ pub fn layout_view(view: &JavaObject, left: i32, top: i32, right: i32, bottom: i
 pub fn force_layout_view(view: &JavaObject) {
     with_env(|env| {
         assert!(!view.as_obj().is_null(), "cannot forceLayout a null View");
-        match env.as_cast::<View>(view.as_obj()) {
-            Ok(view) => {
-                let result = view.force_layout(env);
-                check(env, result, "View.forceLayout");
-            }
-            Err(jni::errors::Error::WrongObjectType) => {
+        let binding = checked(env, "android.view.View", view_binding);
+        match binding.bind(env, view.as_obj()) {
+            Ok(view) => checked(env, "View.forceLayout", |env| view.forceLayout(env)),
+            Err(Error::WrongObjectType) => {
                 view.call(env, "forceLayout", "()V", &[]);
             }
-            Err(err) => check(env, Err(err), "cast to View"),
+            Err(err) => check(env, Err(err), "bind View"),
         }
     })
 }
 
 pub(super) fn request_layout(view: &JavaObject) {
-    with_env(|env| {
-        let view = check(env, env.as_cast::<View>(view.as_obj()), "cast to View");
-        let result = view.request_layout(env);
-        check(env, result, "View.requestLayout");
+    with_env_checked("View.requestLayout", |env| {
+        let binding = view_binding(env)?;
+        binding.bind(env, view.as_obj())?.requestLayout(env)
     });
 }

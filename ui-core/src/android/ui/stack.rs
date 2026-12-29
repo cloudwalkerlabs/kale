@@ -8,11 +8,14 @@ use super::layout::{
     request_layout, resolve_size,
 };
 use super::{StackLayoutView, VIEW_REGISTRY_KEY};
-use crate::android::{JavaObject, callback::new_callback, java::with_env};
+use crate::android::JavaObject;
+use crate::android::bindings::{View, ViewGroup};
+use crate::android::callback::{new_callback, release_callback};
+use crate::android::java::{self, with_env_checked};
 use crate::widgets::box_with_bounds::publication::PendingBounds;
 use crate::widgets::{self, Alignment, Modifier, NativeView, NativeViewRegistry, StackLayout};
 use crate::widgets::{ContentBounds, StackWithBounds, WithModifier};
-use jni::objects::JValue;
+use jni::refs::IntoAuto;
 use kale_core::{
     BoxedComponent, Component, ComponentId, FunctionTracker, SetupContext, Signal, StoredSignal,
 };
@@ -101,16 +104,11 @@ impl ViewGroupLayout for StackState {
         }
         if let Some((bounds, callback)) = &self.bounds
             && bounds.record(content_width, content_height)
-            && !with_env(|env| {
-                self.view
-                    .call(
-                        env,
-                        "post",
-                        "(Ljava/lang/Runnable;)Z",
-                        &[JValue::Object(callback.as_obj())],
-                    )
-                    .z()
-                    .expect("boolean return")
+            && !with_env_checked("View.post", |env| {
+                let view_b = java::system_binding::<View>(env)?;
+                view_b
+                    .bind(env, self.view.as_obj())?
+                    .post(env, callback.as_obj())
             })
         {
             bounds.clear();
@@ -129,37 +127,35 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
             .insert(component_id, view.clone(), modifier);
 
         // Child order is drawing order: keep it in component order.
-        let parent = view.call_object("getParent", "()Landroid/view/ViewParent;", &[]);
-        if parent.is_some_and(|parent| state.view.is_same(parent.as_obj())) {
-            state.view.call_void(
-                "removeView",
-                "(Landroid/view/View;)V",
-                &[JValue::Object(view.as_obj())],
-            );
-        }
-        let index = next.map_or(-1, |next| {
-            state.view.call_int_with_args(
-                "indexOfChild",
-                "(Landroid/view/View;)I",
-                &[JValue::Object(next.as_obj())],
-            )
+        with_env_checked("Stack.update_view", |env| {
+            let view_b = java::system_binding::<View>(env)?;
+            let group_b = java::system_binding::<ViewGroup>(env)?;
+            let view_ref = view_b.bind(env, view.as_obj())?;
+            let group_ref = group_b.bind(env, state.view.as_obj())?;
+            let parent = view_ref.getParent(env)?.map(IntoAuto::auto);
+            if let Some(parent) = parent.as_deref()
+                && env.is_same_object(state.view.as_obj(), parent)?
+            {
+                group_ref.removeView(env, view.as_obj())?;
+            }
+            let index = match next {
+                Some(next) => group_ref.indexOfChild(env, next.as_obj())?,
+                None => -1,
+            };
+            group_ref.addViewAt(env, view.as_obj(), index)
         });
-        state.view.call_void(
-            "addView",
-            "(Landroid/view/View;I)V",
-            &[JValue::Object(view.as_obj()), JValue::Int(index)],
-        );
         request_layout(&state.view);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: JavaObject) {
         let state = &self.0;
         state.layout.borrow_mut().remove(&view);
-        state.view.call_void(
-            "removeView",
-            "(Landroid/view/View;)V",
-            &[JValue::Object(view.as_obj())],
-        );
+        with_env_checked("Stack.clear_view", |env| {
+            let group_b = java::system_binding::<ViewGroup>(env)?;
+            group_b
+                .bind(env, state.view.as_obj())?
+                .removeView(env, view.as_obj())
+        });
     }
 }
 
@@ -232,12 +228,14 @@ impl Component for Stack {
                 let view = view.clone();
                 let callback = callback.clone();
                 move || {
-                    view.call_void(
-                        "removeCallbacks",
-                        "(Ljava/lang/Runnable;)Z",
-                        &[JValue::Object(callback.as_obj())],
-                    );
-                    callback.call_void("release", "()V", &[]);
+                    with_env_checked("View.removeCallbacks", |env| {
+                        let view_b = java::system_binding::<View>(env)?;
+                        let _ = view_b
+                            .bind(env, view.as_obj())?
+                            .removeCallbacks(env, callback.as_obj())?;
+                        Ok(())
+                    });
+                    release_callback(&callback);
                 }
             });
             (bounds, callback)

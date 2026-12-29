@@ -1,26 +1,213 @@
-//! Thin helpers over the `jni` crate.
+//! Thin helpers over `jni` and `kale-jni`.
+//!
+//! App and AndroidX classes are resolved through a loader-scoped weak
+//! [`LoaderRegistry`] rather than a process-wide strong `Global<JClass>` table.
+//! Only weak references to `ClassLoader`s and `JClass`es are retained so
+//! host-owned classes remain collectible once live host objects are dropped.
 
 use jni::errors::{Error, JniError, Result};
-use jni::objects::{JClass, JObject, JString};
-use jni::refs::{Global, IntoAuto, Reference};
+use jni::objects::{JClass, JClassLoader, JObject, JString};
+use jni::refs::{Auto, Global, IntoAuto, LoaderContext, Reference, Weak};
 use jni::signature::RuntimeMethodSignature;
 use jni::strings::JNIString;
-use jni::{Env, JValue, JValueOwned, JavaVM};
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use jni::{Env, JValue, JValueOwned, JavaVM, NativeMethod};
+use kale_jni::{JavaBinding, LoaderRegistry};
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
 
-type AppClass = Arc<Global<JClass<'static>>>;
+/// Process-wide loader-scoped weak cache of typed `kale-jni` bindings.
+static REGISTRY: LoaderRegistry = LoaderRegistry::new();
 
-static APP_CLASSES: LazyLock<Mutex<HashMap<&'static str, AppClass>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Weak reference to the most recent app `ClassLoader` observed from
+/// `JNI_OnLoad` or a live host activity. Never pins the loader strongly.
+static DEFAULT_LOADER: Mutex<Option<Weak<JClassLoader<'static>>>> = Mutex::new(None);
 
-pub(crate) fn keep_app_class(env: &Env, name: &'static str, class: &JClass) {
-    let class = check(env, env.new_global_ref(class), name);
-    APP_CLASSES.lock().unwrap().insert(name, Arc::new(class));
+thread_local! {
+    /// Stack of active host `ClassLoader` weak refs installed for the current
+    /// callback (for example an `ALooper` tick or a host mount).
+    static LOADER_STACK: RefCell<Vec<Weak<JClassLoader<'static>>>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn app_class(name: &str) -> Option<AppClass> {
-    APP_CLASSES.lock().unwrap().get(name).cloned()
+/// Records `loader` weakly as the fallback loader when no scoped loader is
+/// active on the current thread.
+pub(crate) fn set_default_loader(env: &Env, loader: &JClassLoader) {
+    if loader.is_null() {
+        return;
+    }
+    let weak = check(env, env.new_weak_ref(loader), "new_weak_ref(ClassLoader)");
+    *DEFAULT_LOADER.lock().unwrap() = Some(weak);
+}
+
+/// Captures a weak reference to `object`'s class loader, if non-null, and
+/// refreshes the weak default loader.
+pub(crate) fn capture_object_loader(
+    env: &mut Env,
+    object: &JObject,
+) -> Option<Weak<JClassLoader<'static>>> {
+    if object.is_null() {
+        return None;
+    }
+    let class = checked(env, "get_object_class", |env| env.get_object_class(object)).auto();
+    let loader = checked(env, "get_class_loader", |env| class.get_class_loader(env)).auto();
+    if loader.is_null() {
+        return None;
+    }
+    set_default_loader(env, &loader);
+    let weak = env.new_weak_ref(&*loader);
+    Some(check(env, weak, "new_weak_ref(ClassLoader)"))
+}
+
+/// Restores the thread-local active loader stack when dropped.
+pub(crate) struct LoaderScopeGuard {
+    pushed: bool,
+}
+
+impl Drop for LoaderScopeGuard {
+    fn drop(&mut self) {
+        if self.pushed {
+            LOADER_STACK.with(|stack| {
+                stack.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+/// Installs `loader` as the active class loader for the current thread until
+/// the returned guard is dropped.
+///
+/// The caller should keep a live local `JClassLoader` on its stack for the
+/// lifetime of the guard so upgrading the weak entry inside nested calls always
+/// succeeds.
+pub(crate) fn push_loader(env: &Env, loader: Option<&JClassLoader>) -> LoaderScopeGuard {
+    let Some(loader) = loader.filter(|loader| !loader.is_null()) else {
+        return LoaderScopeGuard { pushed: false };
+    };
+    let weak = check(env, env.new_weak_ref(loader), "push_loader");
+    LOADER_STACK.with(|stack| stack.borrow_mut().push(weak));
+    LoaderScopeGuard { pushed: true }
+}
+
+/// Promotes the active loader for the current thread (falling back to the weak
+/// default loader) into a local reference for the current JNI frame.
+fn active_loader<'local>(env: &mut Env<'local>) -> Option<Auto<'local, JClassLoader<'local>>> {
+    let scoped = LOADER_STACK.with(|stack| {
+        let stack = stack.borrow();
+        stack
+            .iter()
+            .rev()
+            .find_map(|weak| weak.upgrade_local(env).ok().flatten().map(IntoAuto::auto))
+    });
+    if scoped.is_some() {
+        return scoped;
+    }
+    let mut default = DEFAULT_LOADER.lock().unwrap();
+    let weak = default.as_ref()?;
+    match weak.upgrade_local(env).ok().flatten() {
+        Some(loader) => Some(loader.auto()),
+        None => {
+            *default = None;
+            None
+        }
+    }
+}
+
+/// Runs `f` with the active `LoaderContext` (the scoped or default app
+/// `ClassLoader`, or `LoaderContext::None` if none is active).
+pub(crate) fn with_app_loader<'local, T>(
+    env: &mut Env<'local>,
+    f: impl FnOnce(&mut Env<'local>, &LoaderContext<'_, '_>) -> T,
+) -> T {
+    let loader = active_loader(env);
+    let context = match loader.as_deref() {
+        Some(loader) => LoaderContext::Loader(loader),
+        None => LoaderContext::None,
+    };
+    f(env, &context)
+}
+
+/// Resolves and weakly caches a bootstrap/Android SDK binding `B`.
+pub(crate) fn system_binding<B: JavaBinding>(env: &mut Env) -> Result<Arc<B>> {
+    REGISTRY.get::<B>(env, &LoaderContext::None)
+}
+
+/// Resolves and weakly caches an app or AndroidX binding `B` in the active
+/// host class loader.
+pub(crate) fn app_binding<B: JavaBinding>(env: &mut Env) -> Result<Arc<B>> {
+    with_app_loader(env, |env, loader| REGISTRY.get::<B>(env, loader))
+}
+
+/// Resolves and weakly caches an app binding `B`, ensuring its native methods
+/// are registered for each distinct loaded class identity before use.
+pub(crate) fn app_binding_with_natives<B: JavaBinding>(
+    env: &mut Env,
+    methods: &[(&str, &str, *mut c_void)],
+) -> Result<Arc<B>> {
+    with_app_loader(env, |env, loader| {
+        REGISTRY.get_with_natives::<B>(env, loader, |env, class| {
+            register_native_methods(env, class, methods)
+        })
+    })
+}
+
+/// Resolves an optional app binding `B`, clearing any Java exception and
+/// returning `None` if the class is not present in the app's Android AAR.
+pub(crate) fn try_app_binding<B: JavaBinding>(env: &mut Env) -> Option<Arc<B>> {
+    match app_binding::<B>(env) {
+        Ok(binding) => Some(binding),
+        Err(_) => {
+            env.exception_clear();
+            None
+        }
+    }
+}
+
+/// Resolves an optional app binding `B` and registers its native methods if the
+/// class is present in the app's Android AAR.
+pub(crate) fn try_app_binding_with_natives<B: JavaBinding>(
+    env: &mut Env,
+    methods: &[(&str, &str, *mut c_void)],
+) -> Option<Arc<B>> {
+    match app_binding_with_natives::<B>(env, methods) {
+        Ok(binding) => Some(binding),
+        Err(_) => {
+            env.exception_clear();
+            None
+        }
+    }
+}
+
+/// Registers an already resolved `JClass` and its native methods in the weak
+/// loader registry (used during `JNI_OnLoad`).
+pub(crate) fn register_loaded_class<B: JavaBinding>(
+    env: &mut Env,
+    class: &JClass,
+    methods: &[(&str, &str, *mut c_void)],
+) -> Result<Arc<B>> {
+    let register = (!methods.is_empty()).then_some(|env: &mut Env<'_>, class: &JClass<'_>| {
+        register_native_methods(env, class, methods)
+    });
+    REGISTRY.register_class::<B>(env, class, register)
+}
+
+pub(crate) fn register_native_methods(
+    env: &mut Env,
+    class: &JClass,
+    methods: &[(&str, &str, *mut c_void)],
+) -> Result<()> {
+    if methods.is_empty() {
+        return Ok(());
+    }
+    let descriptors: Vec<_> = methods
+        .iter()
+        .map(|&(name, sig, function)| (JNIString::new(name), JNIString::new(sig), function))
+        .collect();
+    // Each call site supplies the descriptor and its matching JNI callback.
+    let native_methods: Vec<_> = descriptors
+        .iter()
+        .map(|(name, sig, function)| unsafe { NativeMethod::from_raw_parts(name, sig, *function) })
+        .collect();
+    unsafe { env.register_native_methods(class, &native_methods) }
 }
 
 pub(crate) fn static_method<'local>(
@@ -32,30 +219,9 @@ pub(crate) fn static_method<'local>(
 ) -> Result<JValueOwned<'local>> {
     let name = JNIString::new(name);
     let sig = RuntimeMethodSignature::from_str(sig)?;
-    match app_class(class) {
-        Some(class) => env.call_static_method(&**class, name, sig.method_signature(), args),
-        None => env.call_static_method(JNIString::new(class), name, sig.method_signature(), args),
-    }
-}
-
-pub(crate) fn call_static_void(class: &str, name: &str, sig: &str, args: &[JValue]) {
-    with_env(|env| {
-        let result = static_method(env, class, name, sig, args);
-        check(env, result, name);
-    });
-}
-
-pub(crate) fn call_static_object(
-    class: &str,
-    name: &str,
-    sig: &str,
-    args: &[JValue],
-) -> Option<JavaObject> {
-    with_env(|env| {
-        let result = static_method(env, class, name, sig, args);
-        let object = check(env, result, name).l().expect("object return");
-        JavaObject::from_local(env, object)
-    })
+    let binary = JNIString::new(class.replace('/', "."));
+    let class = with_app_loader(env, |env, loader| loader.load_class(env, &binary, false))?.auto();
+    env.call_static_method(&*class, name, sig.method_signature(), args)
 }
 
 /// Borrows the current JNI frame, attaching the thread if needed.
@@ -70,6 +236,23 @@ pub(crate) fn with_env<T>(f: impl FnOnce(&mut Env) -> T) -> T {
         result => result,
     }
     .expect("get current thread JNI environment")
+}
+
+/// Runs `f` with the current JNI frame and unwraps its result, printing and
+/// clearing any pending Java exception on failure.
+pub(crate) fn with_env_checked<T>(what: &str, f: impl FnOnce(&mut Env) -> Result<T>) -> T {
+    with_env(|env| checked(env, what, f))
+}
+
+/// Runs `f` with `env` and unwraps its result, printing and clearing any
+/// pending Java exception on failure.
+pub(crate) fn checked<'local, T>(
+    env: &mut Env<'local>,
+    what: &str,
+    f: impl FnOnce(&mut Env<'local>) -> Result<T>,
+) -> T {
+    let result = f(env);
+    check(env, result, what)
 }
 
 /// Unwraps a JNI result. A pending Java exception is printed to logcat and
@@ -111,7 +294,7 @@ impl JavaObject {
         )))
     }
 
-    fn from_local(env: &Env, object: JObject) -> Option<Self> {
+    pub(crate) fn from_local(env: &Env, object: JObject) -> Option<Self> {
         if object.is_null() {
             return None;
         }
@@ -123,11 +306,11 @@ impl JavaObject {
     pub fn construct(class: &str, sig: &str, args: &[JValue]) -> Self {
         with_env(|env| {
             let sig = check(env, RuntimeMethodSignature::from_str(sig), class);
-            // Looper callbacks can run outside a Java native-method frame.
-            let obj = match app_class(class) {
-                Some(class) => env.new_object(&**class, sig.method_signature(), args),
-                None => env.new_object(JNIString::new(class), sig.method_signature(), args),
-            };
+            let binary = JNIString::new(class.replace('/', "."));
+            let resolved =
+                with_app_loader(env, |env, loader| loader.load_class(env, &binary, false));
+            let resolved = check(env, resolved, class).auto();
+            let obj = env.new_object(&*resolved, sig.method_signature(), args);
             let obj = check(env, obj, class).auto();
             Self::new(env, &obj)
         })
@@ -211,18 +394,6 @@ impl JavaObject {
                 .and_then(|value| value.try_to_string(env));
             clear_exception(env, result).map(Some)
         })
-    }
-
-    pub fn set_long_field(&self, name: &str, value: i64) {
-        with_env(|env| {
-            let result = env.set_field(
-                self.as_obj(),
-                JNIString::new(name),
-                jni::jni_sig!("J"),
-                JValue::Long(value),
-            );
-            check(env, result, name);
-        });
     }
 
     pub fn is_same(&self, other: &JObject) -> bool {

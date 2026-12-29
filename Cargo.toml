@@ -31,6 +31,7 @@ version = "0.7.0"
 
 [workspace.dependencies]
 kale_core = { path = "core", version = "0.7.0", package = "kale-core" }
+kale-jni = { path = "kale-jni", version = "0.7.0" }
 kale-resources = { path = "resources", version = "0.7.0" }
 kale-resources-build = { path = "resources-build", version = "0.7.0" }
 kale-ui-core = { path = "ui-core", version = "0.7.0" }
