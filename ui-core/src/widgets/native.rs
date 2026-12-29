@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 pub struct NativeView<BN: 'static, N: 'static> {
     pub(crate) create: Box<dyn FnOnce(&mut SetupContext) -> N>,
-    pub(crate) on_update: Box<dyn FnMut(&mut N, &ReactiveScope)>,
+    on_update: Option<Box<dyn FnMut(&mut N, &ReactiveScope)>>,
     pub(crate) modifier: Modifier,
     pub(crate) registry_key: &'static ContextKey<Rc<dyn NativeViewRegistry<BN>>>,
     pub(crate) to_base: fn(N) -> BN,
@@ -30,7 +30,7 @@ where
     pub fn setup_in_component(self, ctx: &mut SetupContext) -> N {
         let Self {
             create,
-            mut on_update,
+            on_update,
             modifier,
             registry_key,
             to_base,
@@ -66,7 +66,7 @@ where
             binder(native_view.clone(), ctx);
         }
 
-        {
+        if let Some(mut on_update) = on_update {
             let mut native_view = native_view.clone();
             ctx.create_effect(move |scope, _| {
                 on_update(&mut native_view, scope);
@@ -85,11 +85,22 @@ where
         modifier: Modifier,
         registry_key: &'static ContextKey<Rc<dyn NativeViewRegistry<BN>>>,
     ) -> Self {
+        let mut view = Self::from_factory(create, to_base, registry_key);
+        view.on_update = Some(Box::new(on_update));
+        view.modifier = modifier;
+        view
+    }
+
+    pub(crate) fn from_factory(
+        create: impl FnOnce(&mut SetupContext) -> N + 'static,
+        to_base: fn(N) -> BN,
+        registry_key: &'static ContextKey<Rc<dyn NativeViewRegistry<BN>>>,
+    ) -> Self {
         Self {
             create: Box::new(create),
             to_base,
-            on_update: Box::new(on_update),
-            modifier,
+            on_update: None,
+            modifier: Modifier::default(),
             registry_key,
             prop_binders: Vec::new(),
             keyed_binders: Vec::new(),
@@ -218,5 +229,72 @@ mod tests {
         .setup_in_component(&mut ctx);
 
         assert_eq!(view.get(), 2);
+    }
+
+    #[test]
+    fn from_factory_registers_binds_and_cleans_up() {
+        use std::cell::RefCell;
+
+        struct RecordingRegistry {
+            events: RefCell<Vec<(&'static str, ComponentId)>>,
+        }
+
+        impl NativeViewRegistry<()> for RecordingRegistry {
+            fn update_view(&self, component_id: ComponentId, _view: (), _modifier: Modifier) {
+                self.events.borrow_mut().push(("update", component_id));
+            }
+
+            fn clear_view(&self, component_id: ComponentId, _view: ()) {
+                self.events.borrow_mut().push(("clear", component_id));
+            }
+        }
+
+        static REGISTRY: ContextKey<Rc<dyn NativeViewRegistry<()>>> = ContextKey::new();
+        const VALUE: Prop<(), Rc<Cell<i32>>, i32> = Prop::new(|view, value| view.set(value));
+
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let registry = Rc::new(RecordingRegistry {
+            events: RefCell::new(Vec::new()),
+        });
+        ctx.set_static_context(
+            &REGISTRY,
+            registry.clone() as Rc<dyn NativeViewRegistry<()>>,
+        );
+
+        let signal = ctx.create_signal(10);
+        let cleaned = Rc::new(Cell::new(false));
+        let cleaned_flag = cleaned.clone();
+        let captured = Rc::new(RefCell::new(None));
+        let captured_ref = captured.clone();
+
+        let child_id = ctx.child(
+            NativeView::from_factory(
+                move |ctx| {
+                    let handle = Rc::new(Cell::new(0));
+                    ctx.on_cleanup(move || cleaned_flag.set(true));
+                    *captured_ref.borrow_mut() = Some(handle.clone());
+                    handle
+                },
+                |_| (),
+                &REGISTRY,
+            )
+            .bind(VALUE, signal.clone()),
+        );
+
+        let handle = captured.borrow().clone().unwrap();
+        assert_eq!(handle.get(), 10);
+        assert_eq!(*registry.events.borrow(), vec![("update", child_id)]);
+
+        signal.update(42);
+        scope.tick(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+        assert_eq!(handle.get(), 42);
+
+        scope.dispose_component(child_id);
+        assert!(cleaned.get());
+        assert_eq!(
+            *registry.events.borrow(),
+            vec![("update", child_id), ("clear", child_id)]
+        );
     }
 }

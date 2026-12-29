@@ -24,7 +24,8 @@ pub type Flex = CommonFlex<Retained<UIView>>;
 /// Flex and Stack views, whose own size may depend on `view`'s. Call it when a prop
 /// changes a view's natural size: unlike Auto Layout, the manual frames set
 /// by Flex are not recomputed on `invalidateIntrinsicContentSize`.
-pub(crate) fn invalidate_layout(view: &UIView) {
+pub fn invalidate_layout(view: &UIView) {
+    view.invalidateIntrinsicContentSize();
     let mut current = view.superview();
     while let Some(parent) = current {
         parent.invalidateIntrinsicContentSize();

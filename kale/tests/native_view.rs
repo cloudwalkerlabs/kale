@@ -1,0 +1,72 @@
+// These callers compile against the facade without starting a UI loop.
+// Constructing a component must defer all native work until setup.
+#[cfg(not(all(target_os = "macos", feature = "gtk")))]
+use kale::prelude::*;
+
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+#[test]
+fn appkit_button() {
+    use kale::platform::appkit::{button, native_view};
+    use objc2_app_kit::NSButton;
+    use objc2_foundation::MainThreadMarker;
+
+    let view = native_view(|_| NSButton::new(MainThreadMarker::new().unwrap()))
+        .bind(button::PROP_TITLE, "AppKit".to_owned());
+    let _ = Stack::new().child(view);
+}
+
+#[cfg(target_os = "ios")]
+#[test]
+fn uikit_button() {
+    use kale::platform::uikit::{button, native_view};
+    use objc2_foundation::MainThreadMarker;
+    use objc2_ui_kit::{UIButton, UIButtonType};
+
+    let view = native_view(|ctx| {
+        let button =
+            UIButton::buttonWithType(UIButtonType::System, MainThreadMarker::new().unwrap());
+        button::on_action(ctx, &button, || {});
+        button
+    })
+    .bind(button::PROP_TITLE, "UIKit".to_owned());
+    let _ = Stack::new().child(view);
+}
+
+#[cfg(target_os = "android")]
+#[test]
+fn android_button() {
+    use jni::objects::JValue;
+    use kale::platform::android::{ACTIVITY, ButtonView, JavaObject, button, native_view};
+
+    let view = native_view(|ctx| {
+        let activity = ctx.use_context(&ACTIVITY).unwrap().read();
+        ButtonView(JavaObject::construct(
+            "android/widget/Button",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(activity.as_obj())],
+        ))
+    })
+    .bind(button::PROP_TITLE, "Android".to_owned());
+    let _ = Stack::new().child(view);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn gtk_button() {
+    use kale::platform::gtk::{button, native_view};
+
+    let view = native_view(|_| gtk4::Button::new()).bind(button::PROP_LABEL, "GTK".to_owned());
+    let _ = Stack::new().child(view);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn winui_button() {
+    use kale::platform::winui::native_view;
+    use naui_winui3::Microsoft::UI::Xaml::Controls::Button as XamlButton;
+
+    const ENABLED: kale::Prop<(), XamlButton, bool> =
+        kale::Prop::new(|button, enabled| button.SetIsEnabled(enabled).unwrap());
+    let view = native_view(|_| XamlButton::new().unwrap()).bind(ENABLED, true);
+    let _ = Stack::new().child(view);
+}

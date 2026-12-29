@@ -351,37 +351,31 @@ impl Component for Button {
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: NativeView::from_parts(
-                move |ctx| {
-                    let button = XamlButton::new().expect("failed to create WinUI Button");
-                    let handler_id = insert_click_handler(on_click);
-                    let handler = RoutedEventHandler::new(
-                        move |_: windows_core::Ref<windows_core::IInspectable>,
-                              _: windows_core::Ref<RoutedEventArgs>| {
-                            call_click_handler(handler_id);
-                            Ok(())
-                        },
-                    );
-                    match button.Click(&handler) {
-                        Ok(token) => {
-                            let button_cleanup = button.clone();
-                            ctx.on_cleanup(move || {
-                                super::ignore_error(button_cleanup.RemoveClick(token));
-                                remove_click_handler(handler_id);
-                            });
-                        }
-                        Err(error) => {
-                            tracing::warn!(?error, "failed to subscribe to WinUI Button Click");
-                            ctx.on_cleanup(move || remove_click_handler(handler_id));
-                        }
+            view: super::native_view(move |ctx| {
+                let button = XamlButton::new().expect("failed to create WinUI Button");
+                let handler_id = insert_click_handler(on_click);
+                let handler = RoutedEventHandler::new(
+                    move |_: windows_core::Ref<windows_core::IInspectable>,
+                          _: windows_core::Ref<RoutedEventArgs>| {
+                        call_click_handler(handler_id);
+                        Ok(())
+                    },
+                );
+                match button.Click(&handler) {
+                    Ok(token) => {
+                        let button_cleanup = button.clone();
+                        ctx.on_cleanup(move || {
+                            super::ignore_error(button_cleanup.RemoveClick(token));
+                            remove_click_handler(handler_id);
+                        });
                     }
-                    button
-                },
-                |button| super::to_element(&button),
-                |_, _| {},
-                Default::default(),
-                &super::VIEW_REGISTRY_KEY,
-            ),
+                    Err(error) => {
+                        tracing::warn!(?error, "failed to subscribe to WinUI Button Click");
+                        ctx.on_cleanup(move || remove_click_handler(handler_id));
+                    }
+                }
+                button
+            }),
             title: Box::new(title),
             icon: None,
             enabled: None,

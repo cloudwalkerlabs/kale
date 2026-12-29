@@ -4,10 +4,9 @@ use crate::widgets::{
     self, ButtonRole, COLOR_SCHEME, Color, ColorScheme, Modifier, NativeView, VectorAsset,
     WithModifier, button_icon_size, contrasting_foreground, shade_color, use_theme,
 };
-use glib::object::Cast;
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
-use gtk4::prelude::{BoxExt, ButtonExt, WidgetExt};
+use gtk4::prelude::{BoxExt, ButtonExt, ObjectExt, WidgetExt};
 use kale_core::{Component, SetupContext, Signal};
 
 const BUTTON_ICON_PX: f32 = 16.0;
@@ -155,17 +154,13 @@ impl Component for Button {
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: NativeView::from_parts(
-                move |_| {
-                    let button = gtk4::Button::new();
-                    button.connect_clicked(move |_| on_click());
-                    button
-                },
-                |b| b.upcast(),
-                |_, _| {},
-                Default::default(),
-                &super::VIEW_REGISTRY_KEY,
-            ),
+            view: crate::gtk::native_view(move |ctx| {
+                let button = gtk4::Button::new();
+                let handler = button.connect_clicked(move |_| on_click());
+                let button_cleanup = button.clone();
+                ctx.on_cleanup(move || button_cleanup.disconnect(handler));
+                button
+            }),
             title: Box::new(title),
             icon: None,
             role: ButtonRole::Default,

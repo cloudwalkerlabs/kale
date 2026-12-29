@@ -33,7 +33,7 @@ mod window;
 
 pub use platform::WinUI;
 
-use crate::widgets::{APP_LIFECYCLE, AppLifecycle};
+use crate::widgets::{APP_LIFECYCLE, AppLifecycle, NativeView};
 use kale_core::{ReactiveScope, SetupContext};
 use naui_winui3::Microsoft::UI::Dispatching::{DispatcherQueue, DispatcherQueueHandler};
 use naui_winui3::Microsoft::UI::Xaml::Controls::XamlControlsResources;
@@ -309,4 +309,18 @@ pub(crate) fn com_identity<T: Interface>(value: &T) -> usize {
         .cast::<IUnknown>()
         .map(|u| u.as_raw() as usize)
         .unwrap_or_else(|_| value.as_raw() as usize)
+}
+
+/// Creates a WinUI element once per mount on the UI thread. The factory can
+/// install listeners and register their removal with [`SetupContext::on_cleanup`].
+/// The resulting component keeps the concrete handle for `.bind(...)` and
+/// registers the base view with the nearest Kale container.
+pub fn native_view<T>(
+    create: impl FnOnce(&mut SetupContext) -> T + 'static,
+) -> NativeView<UIElement, T>
+where
+    T: Interface + Clone + 'static,
+    for<'a> &'a T: windows_core::Param<UIElement>,
+{
+    NativeView::from_factory(create, |view| to_element(&view), &VIEW_REGISTRY_KEY)
 }
