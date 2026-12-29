@@ -8,9 +8,13 @@ Before making API-shaping or runtime-architecture changes, read [docs/architectu
 
 That document captures the intended direction for:
 - SolidJS-style fine-grained reactivity without a virtual DOM
-- shared cross-platform widget APIs
-- first-class native-view escape hatches
+- choosing between platform APIs, internal reuse, and portable public APIs
+- native control ownership and integration with existing hosts
 - why the project should prefer direct native view ownership over a React Native-style shadow tree
+
+Start with the native interaction and its ownership, layout, and lifecycle requirements. Keep platform-specific controls and services under `kale::platform` and share implementation privately where useful. In app code, isolate platform choices in a Rust module and keep shared state and commands above it.
+
+Before adding a common API, identify a concrete use case across platforms, document the observable behavior and support limits, and test the contract on each supported backend. Use capability traits or target and feature gates for narrower support. Check runtime availability separately and expose a documented outcome when a capability is unavailable.
 
 ## Build & Test Commands
 

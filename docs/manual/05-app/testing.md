@@ -110,4 +110,4 @@ mod tests {
 
 ---
 
-**Next:** [Part 6: Native Escape Hatches →](../06-native/native-views.md)
+**Next:** [Part 6: Native Views and Hosts →](../06-native/native-views.md)

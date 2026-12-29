@@ -1,6 +1,6 @@
 # What is Kale UI?
 
-**Kale UI** is a cross-platform native UI framework written in Rust. You write your app once in a single Rust crate, and it compiles to real native platform widgets on every target:
+**Kale UI** lets you build a native app in Rust for a single platform or share screens across targets. Each target uses its own native widgets.
 
 | Target | Native Backend |
 |---|---|
@@ -15,8 +15,8 @@
 Kale UI is built on three core ideas (see [Architecture Principles](../../architecture-principles.md) for the full design rationale):
 
 1. **Fine-grained reactivity, no Virtual DOM.** Inspired by [SolidJS](https://www.solidjs.com/), a component's setup function runs **once**. Signals wire directly to individual native view properties, so updating a counter updates only that label's text — never diffing a tree of widget descriptions.
-2. **A shared cross-platform vocabulary for the common 80%.** Layout (`Flex`, `Stack`, `ScrollView`), controls (`Label`, `Button`, `TextInput`, `Toggle`, `Slider`, `Picker`), virtualized `List`/`LazyList`, navigation (`NavigationStack`, `TabView`), and modals (`Sheet`, `Alert`, `ContextMenu`) work across every backend through one API.
-3. **First-class native escape hatches.** Because every widget is a real native view participating in the platform's own layout pass, you can embed a native `MKMapView`, `SurfaceView`, or custom `NSView` inside a Kale UI `Flex` — or mount a Kale UI subtree inside an existing iOS, Android, or macOS app.
+2. **Shared behavior.** Use `Flex` for a layout that follows the same rules on each target. When an interaction varies, keep the state and action in the parent component and choose the presentation in a platform module.
+3. **Native integration.** The [native view guide](../06-native/native-views.md) explains how to mount an app-supplied view such as `MKMapView`, customize a built-in button, or use `mount_view` to add a Kale UI subtree to an existing iOS, Android, or macOS app.
 
 ## What Makes a Kale UI App Look Like?
 
