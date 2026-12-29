@@ -25,6 +25,7 @@ pub type Flex = CommonFlex<Retained<UIView>>;
 /// changes a view's natural size: unlike Auto Layout, the manual frames set
 /// by Flex are not recomputed on `invalidateIntrinsicContentSize`.
 pub fn invalidate_layout(view: &UIView) {
+    view.invalidateIntrinsicContentSize();
     let mut current = view.superview();
     while let Some(parent) = current {
         parent.invalidateIntrinsicContentSize();

@@ -230,4 +230,71 @@ mod tests {
 
         assert_eq!(view.get(), 2);
     }
+
+    #[test]
+    fn from_factory_registers_binds_and_cleans_up() {
+        use std::cell::RefCell;
+
+        struct RecordingRegistry {
+            events: RefCell<Vec<(&'static str, ComponentId)>>,
+        }
+
+        impl NativeViewRegistry<()> for RecordingRegistry {
+            fn update_view(&self, component_id: ComponentId, _view: (), _modifier: Modifier) {
+                self.events.borrow_mut().push(("update", component_id));
+            }
+
+            fn clear_view(&self, component_id: ComponentId, _view: ()) {
+                self.events.borrow_mut().push(("clear", component_id));
+            }
+        }
+
+        static REGISTRY: ContextKey<Rc<dyn NativeViewRegistry<()>>> = ContextKey::new();
+        const VALUE: Prop<(), Rc<Cell<i32>>, i32> = Prop::new(|view, value| view.set(value));
+
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let registry = Rc::new(RecordingRegistry {
+            events: RefCell::new(Vec::new()),
+        });
+        ctx.set_static_context(
+            &REGISTRY,
+            registry.clone() as Rc<dyn NativeViewRegistry<()>>,
+        );
+
+        let signal = ctx.create_signal(10);
+        let cleaned = Rc::new(Cell::new(false));
+        let cleaned_flag = cleaned.clone();
+        let captured = Rc::new(RefCell::new(None));
+        let captured_ref = captured.clone();
+
+        let child_id = ctx.child(
+            NativeView::from_factory(
+                move |ctx| {
+                    let handle = Rc::new(Cell::new(0));
+                    ctx.on_cleanup(move || cleaned_flag.set(true));
+                    *captured_ref.borrow_mut() = Some(handle.clone());
+                    handle
+                },
+                |_| (),
+                &REGISTRY,
+            )
+            .bind(VALUE, signal.clone()),
+        );
+
+        let handle = captured.borrow().clone().unwrap();
+        assert_eq!(handle.get(), 10);
+        assert_eq!(*registry.events.borrow(), vec![("update", child_id)]);
+
+        signal.update(42);
+        scope.tick(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+        assert_eq!(handle.get(), 42);
+
+        scope.dispose_component(child_id);
+        assert!(cleaned.get());
+        assert_eq!(
+            *registry.events.borrow(),
+            vec![("update", child_id), ("clear", child_id)]
+        );
+    }
 }

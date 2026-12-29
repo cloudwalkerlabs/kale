@@ -113,6 +113,10 @@ fn check() {
         assert!(container.subviews().is_empty());
         assert!(first.target().is_none());
         assert!(first.action().is_none());
+        // Clicking the retained old button after unmount must be a no-op.
+        unsafe { first.performClick(None) };
+        layout();
+        assert_eq!(clicks.read(), 1);
 
         visible.update(true);
         layout();
@@ -126,5 +130,41 @@ fn check() {
         assert!(second.target().is_none());
         assert!(parent.subviews().is_empty());
     }
+
+    // Disposing the component synchronously from inside its own action callback
+    // must keep ActionTarget alive until the callback returns.
+    let parent = NSView::new(mtm);
+    parent.setFrameSize(NSSize::new(200.0, 100.0));
+    let dispose_target = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let dispose_target_init = dispose_target.clone();
+    let mounted = mount_view(&parent, |ctx| {
+        let scope = ctx.scope();
+        let child_id = std::rc::Rc::new(std::cell::Cell::new(None));
+        let child_id_for_action = child_id.clone();
+        let id = ctx.child(native_view(move |ctx| {
+            let button = NSButton::new(MainThreadMarker::new().unwrap());
+            let scope = scope.clone();
+            let fired = std::rc::Rc::new(std::cell::Cell::new(0u32));
+            let fired_check = fired.clone();
+            button::on_action(ctx, &button, move || {
+                if let Some(id) = child_id_for_action.get() {
+                    scope.dispose_component(id);
+                }
+                // Access captured state after synchronous disposal.
+                fired.set(fired.get() + 1);
+            });
+            *dispose_target_init.borrow_mut() = Some((button.clone(), fired_check));
+            button
+        }));
+        child_id.set(Some(id));
+    });
+    let (button, fired) = dispose_target.borrow_mut().take().unwrap();
+    // SAFETY: The factory installed a matching target and action.
+    unsafe { button.performClick(None) };
+    assert_eq!(fired.get(), 1);
+    assert!(button.target().is_none());
+    assert!(button.action().is_none());
+    drop(mounted);
+
     println!("AppKit Flex and Stack checks passed");
 }

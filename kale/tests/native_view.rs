@@ -22,8 +22,11 @@ fn uikit_button() {
     use objc2_foundation::MainThreadMarker;
     use objc2_ui_kit::{UIButton, UIButtonType};
 
-    let view = native_view(|_| {
-        UIButton::buttonWithType(UIButtonType::System, MainThreadMarker::new().unwrap())
+    let view = native_view(|ctx| {
+        let button =
+            UIButton::buttonWithType(UIButtonType::System, MainThreadMarker::new().unwrap());
+        button::on_action(ctx, &button, || {});
+        button
     })
     .bind(button::PROP_TITLE, "UIKit".to_owned());
     let _ = Stack::new().child(view);
@@ -32,9 +35,8 @@ fn uikit_button() {
 #[cfg(target_os = "android")]
 #[test]
 fn android_button() {
-    use kale::platform::android::{
-        __jni::objects::JValue, ACTIVITY, ButtonView, JavaObject, button, native_view,
-    };
+    use jni::objects::JValue;
+    use kale::platform::android::{ACTIVITY, ButtonView, JavaObject, button, native_view};
 
     let view = native_view(|ctx| {
         let activity = ctx.use_context(&ACTIVITY).unwrap().read();

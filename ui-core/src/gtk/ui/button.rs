@@ -6,7 +6,7 @@ use crate::widgets::{
 };
 #[allow(deprecated)]
 use gtk4::prelude::StyleContextExt;
-use gtk4::prelude::{BoxExt, ButtonExt, WidgetExt};
+use gtk4::prelude::{BoxExt, ButtonExt, ObjectExt, WidgetExt};
 use kale_core::{Component, SetupContext, Signal};
 
 const BUTTON_ICON_PX: f32 = 16.0;
@@ -154,9 +154,11 @@ impl Component for Button {
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: crate::gtk::native_view(move |_| {
+            view: crate::gtk::native_view(move |ctx| {
                 let button = gtk4::Button::new();
-                button.connect_clicked(move |_| on_click());
+                let handler = button.connect_clicked(move |_| on_click());
+                let button_cleanup = button.clone();
+                ctx.on_cleanup(move || button_cleanup.disconnect(handler));
                 button
             }),
             title: Box::new(title),

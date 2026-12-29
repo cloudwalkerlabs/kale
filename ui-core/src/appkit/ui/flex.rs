@@ -269,6 +269,7 @@ pub type Flex = CommonFlex<Retained<NSView>>;
 /// `invalidateIntrinsicContentSize` alone. A list cell is the usual non-Flex
 /// end, and it resizes itself when its intrinsic size is invalidated.
 pub fn invalidate_layout(view: &NSView) {
+    view.invalidateIntrinsicContentSize();
     // SAFETY: called on the main thread; `superview` returns a retained
     // reference, so it stays valid while we walk up.
     let mut current = unsafe { view.superview() };

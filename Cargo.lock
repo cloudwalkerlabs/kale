@@ -978,6 +978,7 @@ name = "kale"
 version = "0.7.0"
 dependencies = [
  "gtk4",
+ "jni",
  "kale-core",
  "kale-ui-core",
  "naui-winui3",

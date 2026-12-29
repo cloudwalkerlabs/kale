@@ -12,7 +12,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 #[allow(deprecated)]
 use objc2_ui_kit::{
-    UIButton, UIButtonType, UIColor, UIControlEvents, UIControlState, UIEdgeInsets,
+    UIButton, UIButtonType, UIColor, UIControl, UIControlEvents, UIControlState, UIEdgeInsets,
     UIGraphicsBeginImageContextWithOptions, UIGraphicsEndImageContext,
     UIGraphicsGetImageFromCurrentImageContext, UIImage, UIImageRenderingMode, UIView,
 };
@@ -226,22 +226,36 @@ impl Component for Button {
     }
 }
 
+/// Installs a primary-action target for this component's lifetime. Use this on
+/// a new control in a [`native_view`](super::native_view) factory. UIKit
+/// holds targets weakly, so the cleanup closure keeps it alive.
+pub fn on_action(ctx: &SetupContext, control: &UIControl, action: impl Fn() + 'static) {
+    let target = ActionTarget::new(move |_| action(), MainThreadMarker::from(control));
+    // SAFETY: ActionTarget implements performAction: with the signature UIKit expects.
+    unsafe {
+        control.addTarget_action_forControlEvents(
+            Some(target.as_object()),
+            sel!(performAction:),
+            UIControlEvents::PrimaryActionTriggered,
+        );
+    }
+    let control = Retained::<UIControl>::from(control);
+    ctx.on_cleanup(move || unsafe {
+        control.removeTarget_action_forControlEvents(
+            Some(target.as_object()),
+            Some(sel!(performAction:)),
+            UIControlEvents::PrimaryActionTriggered,
+        );
+    });
+}
+
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
-            view: crate::uikit::native_view(move |_| {
+            view: crate::uikit::native_view(move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
                 let button = UIButton::buttonWithType(UIButtonType::System, mtm);
-                let target = ActionTarget::new(move |_| on_click(), mtm);
-                unsafe {
-                    button.addTarget_action_forControlEvents(
-                        Some(target.as_object()),
-                        sel!(performAction:),
-                        UIControlEvents::PrimaryActionTriggered,
-                    );
-                }
-                // UIControl does not retain its targets.
-                ActionTarget::attach_to(target, &button);
+                on_action(ctx, &button, on_click);
                 button
             }),
             title: Box::new(title),

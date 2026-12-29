@@ -18,6 +18,9 @@ define_class!(
     impl ActionTarget {
         #[unsafe(method(performAction:))]
         fn perform_action(&self, sender: &AnyObject) {
+            // Keep self alive across the callback in case it synchronously
+            // disposes the component that owns the only Retained<ActionTarget>.
+            let _keep_alive: Retained<Self> = Retained::from(self);
             self.ivars()(sender);
         }
     }
