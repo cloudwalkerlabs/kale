@@ -298,13 +298,14 @@ fn ordered(start: jint, end: jint) -> Range<usize> {
 
 extern "system" fn native_replace(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     start: jint,
     end: jint,
     text: JString,
     composing: jboolean,
 ) -> jboolean {
+    let _guard = java::callback_loader(&class);
     let text = with_env(|env| text.try_to_string(env).expect("Java string"));
     let shared = unsafe { shared_from_handle(handle) };
     shared.replace(ordered(start, end), text, composing)
@@ -312,11 +313,12 @@ extern "system" fn native_replace(
 
 extern "system" fn native_selection_changed(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     start: jint,
     end: jint,
 ) {
+    let _guard = java::callback_loader(&class);
     // Java gives the selection as (start, end) in anchor order; the editor's
     // range is what matters for the comparison.
     let shared = unsafe { shared_from_handle(handle) };
@@ -325,10 +327,11 @@ extern "system" fn native_selection_changed(
 
 extern "system" fn native_end_batch_edit(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     composing: jboolean,
 ) {
+    let _guard = java::callback_loader(&class);
     unsafe { shared_from_handle(handle) }.end_batch_edit(composing);
 }
 
@@ -343,13 +346,15 @@ extern "system" fn native_focus_changed(
     }
 }
 
-extern "system" fn native_submit(_env: EnvUnowned, _class: JClass, handle: jlong) {
+extern "system" fn native_submit(_env: EnvUnowned, class: JClass, handle: jlong) {
+    let _guard = java::callback_loader(&class);
     if let Some(submit) = &unsafe { shared_from_handle(handle) }.submit {
         submit();
     }
 }
 
-extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, class: JClass, handle: jlong) {
+    let _guard = java::callback_loader(&class);
     drop(unsafe { Box::from_raw(handle as *mut Rc<Shared>) });
 }
 

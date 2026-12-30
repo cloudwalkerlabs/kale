@@ -50,7 +50,7 @@ impl FilePickerPlatform for Android {
             }
             Ok(Box::new(move || {
                 java::with_env_checked("KaleFilePicker.abandon", |env| {
-                    let binding = java::app_binding::<KaleFilePicker>(env)?;
+                    let binding = java::object_binding::<KaleFilePicker>(env, &request)?;
                     binding.bind(env, request.as_obj())?.abandon(env)
                 });
             }))
@@ -60,7 +60,7 @@ impl FilePickerPlatform for Android {
 
 fn pick_result(request: &JavaObject) -> FilePickResult {
     let (error, document) = java::with_env(|env| -> jni::errors::Result<_> {
-        let binding = java::app_binding::<KaleFilePicker>(env)?;
+        let binding = java::object_binding::<KaleFilePicker>(env, request)?;
         let receiver = binding.bind(env, request.as_obj())?;
         let error = match receiver.error(env)? {
             Some(error) => Some(error.auto().try_to_string(env)?),
@@ -81,7 +81,7 @@ fn pick_result(request: &JavaObject) -> FilePickResult {
     }
     Ok(document.map(|document| {
         let name = java::with_env(|env| -> jni::errors::Result<Option<String>> {
-            let binding = java::app_binding::<FilePickerDocument>(env)?;
+            let binding = java::object_binding::<FilePickerDocument>(env, &document)?;
             let receiver = binding.bind(env, document.as_obj())?;
             Ok(match receiver.displayName(env)? {
                 Some(name) => Some(name.auto().try_to_string(env)?),
@@ -104,7 +104,7 @@ struct AndroidDocumentReader {
 impl AndroidDocumentReader {
     fn open(document: &JavaObject) -> io::Result<Self> {
         let open_document = java::with_env(|env| -> jni::errors::Result<Option<JavaObject>> {
-            let binding = java::app_binding::<FilePickerDocument>(env)?;
+            let binding = java::object_binding::<FilePickerDocument>(env, &document)?;
             let receiver = binding.bind(env, document.as_obj())?;
             let res = receiver.open(env);
             let result = java::clear_exception(env, res)?;
@@ -114,7 +114,7 @@ impl AndroidDocumentReader {
         .ok_or_else(|| io::Error::other("The document provider returned no descriptor"))?;
 
         let fd = match java::with_env(|env| -> jni::errors::Result<i32> {
-            let binding = java::app_binding::<FilePickerOpenDocument>(env)?;
+            let binding = java::object_binding::<FilePickerOpenDocument>(env, &open_document)?;
             let receiver = binding.bind(env, open_document.as_obj())?;
             let res = receiver.fd(env);
             java::clear_exception(env, res)
@@ -147,7 +147,7 @@ impl AndroidDocumentReader {
 
     fn check_error(&self) -> io::Result<()> {
         let result = java::with_env(|env| -> jni::errors::Result<Option<String>> {
-            let binding = java::app_binding::<FilePickerOpenDocument>(env)?;
+            let binding = java::object_binding::<FilePickerOpenDocument>(env, &self.document)?;
             let receiver = binding.bind(env, self.document.as_obj())?;
             let res = receiver.checkError(env);
             let error = java::clear_exception(env, res)?;
@@ -186,7 +186,7 @@ impl Drop for AndroidDocumentReader {
 
 fn close_open_document(document: &JavaObject) {
     java::with_env(|env| {
-        if let Ok(binding) = java::app_binding::<FilePickerOpenDocument>(env)
+        if let Ok(binding) = java::object_binding::<FilePickerOpenDocument>(env, document)
             && let Ok(receiver) = binding.bind(env, document.as_obj())
         {
             let res = receiver.close(env);

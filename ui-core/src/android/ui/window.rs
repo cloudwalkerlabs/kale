@@ -123,7 +123,7 @@ extern "system" fn native_bounds(
 // can dispose the window and release its binding.
 extern "system" fn native_key(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     code: jint,
     character: jint,
@@ -132,6 +132,7 @@ extern "system" fn native_key(
     alt: jboolean,
     pressed: jboolean,
 ) {
+    let _guard = java::callback_loader(&class);
     let Some(handler) = (unsafe { &*(handle as *const WindowBinding) })
         .on_input
         .clone()
@@ -176,7 +177,7 @@ fn pointer_button(buttons: jint) -> Option<PointerButton> {
 
 extern "system" fn native_pointer(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     action: jint,
     id: jint,
@@ -184,6 +185,7 @@ extern "system" fn native_pointer(
     y: jfloat,
     buttons: jint,
 ) {
+    let _guard = java::callback_loader(&class);
     let (handler, pixels_per_dp) = {
         let binding = unsafe { &*(handle as *const WindowBinding) };
         let Some(handler) = binding.on_input.clone() else {
@@ -209,11 +211,12 @@ extern "system" fn native_pointer(
 
 extern "system" fn native_scroll(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     x: jfloat,
     y: jfloat,
 ) {
+    let _guard = java::callback_loader(&class);
     let handler = (unsafe { &*(handle as *const WindowBinding) })
         .on_input
         .clone();

@@ -259,12 +259,13 @@ pub(crate) fn try_register_natives(env: &mut Env) {
 
 extern "system" fn native_draw(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     canvas: JObject,
     width_dp: jfloat,
     height_dp: jfloat,
 ) {
+    let _guard = java::callback_loader(&class);
     if handle == 0 {
         return;
     }

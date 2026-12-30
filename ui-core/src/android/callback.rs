@@ -48,13 +48,15 @@ pub(crate) fn register_natives(env: &mut Env) {
     let _ = binding(env);
 }
 
-extern "system" fn native_invoke(_env: EnvUnowned, _class: JClass, handle: jlong) {
+extern "system" fn native_invoke(_env: EnvUnowned, class: JClass, handle: jlong) {
+    let _guard = java::callback_loader(&class);
     // Clone the Rc so the closure stays alive even if it calls `release()`
     // on its own NativeCallback during execution.
     let callback = unsafe { (&*(handle as *const Callback)).clone() };
     callback();
 }
 
-extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, class: JClass, handle: jlong) {
+    let _guard = java::callback_loader(&class);
     drop(unsafe { Box::from_raw(handle as *mut Callback) });
 }

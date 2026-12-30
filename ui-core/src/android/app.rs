@@ -107,7 +107,7 @@ impl AppState {
     ) -> Option<Auto<'local, JClassLoader<'local>>> {
         let mut slot = self.loader.borrow_mut();
         let weak = slot.as_ref()?;
-        match weak.upgrade_local(env).ok().flatten() {
+        match java::checked(env, "host loader", |env| weak.upgrade_local(env)) {
             Some(loader) => Some(loader.auto()),
             None => {
                 *slot = None;
@@ -379,7 +379,7 @@ unsafe fn register_app(vm: *mut jni::sys::JavaVM, state: Setup, view: Setup) -> 
 extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
     let &(setup_state, setup_view) = SETUP.get().expect("android_main! setup function");
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
-    let (activity, back, root, lifecycle, configuration) = java::with_env(|env| {
+    let (back, root, lifecycle, configuration) = java::with_env(|env| {
         app.record_host_loader(env, &activity);
         let loader = app.upgrade_loader(env);
         let _guard = java::push_loader(env, loader.as_deref());
@@ -400,9 +400,8 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
             ACTIVE_BACK.with(|active| active.replace(previous));
             (lifecycle, configuration)
         });
-        (activity, back, root, lifecycle, configuration)
+        (back, root, lifecycle, configuration)
     });
-    let _ = activity;
     Box::into_raw(Box::new(ActivityState {
         root,
         app,

@@ -36,6 +36,7 @@ Run the demo with `cargo kale run --target android -p flex-demo` from the reposi
 **Views.**
 - Each widget is a `NativeView<JavaObject, X>`. `X` is a typed newtype (`TextView`, `ImageView`, …) so each widget is a distinct type, as in the GTK backend.
 - Most framework props call Java methods by name and signature. All `io.cloudwalkerlabs.kale.*` support classes, `androidx.recyclerview.widget.RecyclerView` / `RecyclerView$Adapter`, and hot-path `android.view.View` / `ViewGroup` calls use typed bindings declared with `kale_jni::declare_java_access!` in `ui-core/src/android/bindings.rs`. Those bindings hold weak class references and cache member IDs per binding in a loader-scoped weak `LoaderRegistry` (no process-wide strong `Global<JClass>` cache), and native methods are registered per distinct class identity before use. Native `ALooper` ticks carry the host's weak `ClassLoader` context into effects.
+- Java callbacks that run app code or access support classes use the loader of the class that invoked the callback. File readers resolve their bindings through the document's own loader so they can read and close the document on a worker thread after the picker has gone away.
 - `JavaObject::call` and `try_call` take a mutable `jni::Env` so a local result is tied to its JNI frame. Use `call_object` when keeping an object result beyond that frame.
 - `JavaObject` clones share the same JNI global reference and compare equal, which is all the view registries need.
 

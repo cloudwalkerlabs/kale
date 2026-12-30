@@ -504,16 +504,18 @@ unsafe fn host_from_handle<'a>(handle: jlong) -> &'a dyn AdapterHost {
 
 extern "system" fn native_bind(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     row: jlong,
     frame: JObject,
     position: jint,
 ) -> jlong {
+    let _guard = java::callback_loader(&class);
     unsafe { host_from_handle(handle) }.bind(row, &frame, position as usize)
 }
 
-extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong, row: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, class: JClass, handle: jlong, row: jlong) {
+    let _guard = java::callback_loader(&class);
     unsafe { host_from_handle(handle) }.release(row);
 }
 
@@ -544,10 +546,11 @@ extern "system" fn native_scroll(
 
 extern "system" fn native_start_swipe(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     row: jlong,
 ) -> jstring {
+    let _guard = java::callback_loader(&class);
     let Some(title) = unsafe { host_from_handle(handle) }.start_swipe(row) else {
         return std::ptr::null_mut();
     };
@@ -559,9 +562,10 @@ extern "system" fn native_start_swipe(
 
 extern "system" fn native_finish_swipe(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     row: jlong,
 ) -> jboolean {
+    let _guard = java::callback_loader(&class);
     unsafe { host_from_handle(handle) }.finish_swipe(row)
 }

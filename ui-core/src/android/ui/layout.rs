@@ -117,22 +117,24 @@ unsafe fn layout_from_handle<'a>(handle: jlong) -> &'a dyn ViewGroupLayout {
 
 extern "system" fn native_measure(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     width_spec: jint,
     height_spec: jint,
 ) -> jlong {
+    let _guard = java::callback_loader(&class);
     let (width, height) = unsafe { layout_from_handle(handle) }.measure(width_spec, height_spec);
     ((width as jlong) << 32) | (height as u32 as jlong)
 }
 
 extern "system" fn native_layout(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     width: jint,
     height: jint,
 ) {
+    let _guard = java::callback_loader(&class);
     unsafe { layout_from_handle(handle) }.layout(width, height);
 }
 

@@ -76,9 +76,8 @@ impl Drop for LoaderScopeGuard {
 /// Installs `loader` as the active class loader for the current thread until
 /// the returned guard is dropped.
 ///
-/// The caller should keep a live local `JClassLoader` on its stack for the
-/// lifetime of the guard so upgrading the weak entry inside nested calls always
-/// succeeds.
+/// The caller must keep the loader or one of its classes live for the guard's
+/// lifetime.
 pub(crate) fn push_loader(env: &Env, loader: Option<&JClassLoader>) -> LoaderScopeGuard {
     let Some(loader) = loader.filter(|loader| !loader.is_null()) else {
         return LoaderScopeGuard { pushed: false };
@@ -88,22 +87,33 @@ pub(crate) fn push_loader(env: &Env, loader: Option<&JClassLoader>) -> LoaderSco
     LoaderScopeGuard { pushed: true }
 }
 
+/// Java can deliver a callback outside a tick, after another host has become
+/// the default. The incoming class stays live for the duration of the call.
+pub(crate) fn callback_loader(class: &JClass) -> LoaderScopeGuard {
+    with_env(|env| {
+        let loader = checked(env, "callback class loader", |env| {
+            class.get_class_loader(env)
+        })
+        .auto();
+        push_loader(env, Some(&loader))
+    })
+}
+
 /// Promotes the active loader for the current thread (falling back to the weak
 /// default loader) into a local reference for the current JNI frame.
 fn active_loader<'local>(env: &mut Env<'local>) -> Option<Auto<'local, JClassLoader<'local>>> {
     let scoped = LOADER_STACK.with(|stack| {
         let stack = stack.borrow();
-        stack
-            .iter()
-            .rev()
-            .find_map(|weak| weak.upgrade_local(env).ok().flatten().map(IntoAuto::auto))
+        stack.iter().rev().find_map(|weak| {
+            checked(env, "scoped loader", |env| weak.upgrade_local(env)).map(IntoAuto::auto)
+        })
     });
     if scoped.is_some() {
         return scoped;
     }
     let mut default = DEFAULT_LOADER.lock().unwrap();
     let weak = default.as_ref()?;
-    match weak.upgrade_local(env).ok().flatten() {
+    match checked(env, "default loader", |env| weak.upgrade_local(env)) {
         Some(loader) => Some(loader.auto()),
         None => {
             *default = None;
@@ -128,7 +138,17 @@ pub(crate) fn with_app_loader<'local, T>(
 
 /// Resolves and weakly caches a bootstrap/Android SDK binding `B`.
 pub(crate) fn system_binding<B: JavaBinding>(env: &mut Env) -> Result<Arc<B>> {
-    REGISTRY.get::<B>(env, &LoaderContext::None)
+    // An explicit null loader selects the bootstrap loader even when a host
+    // changes the calling thread's context loader.
+    REGISTRY.get::<B>(env, &LoaderContext::Loader(&JClassLoader::null()))
+}
+
+/// Use the receiver's defining loader for an object that can outlive its host
+/// or be used on a worker thread, such as a picked document.
+pub(crate) fn object_binding<B: JavaBinding>(env: &mut Env, object: &JavaObject) -> Result<Arc<B>> {
+    let class = env.get_object_class(object.as_obj())?.auto();
+    let loader = class.get_class_loader(env)?.auto();
+    REGISTRY.get::<B>(env, &LoaderContext::Loader(&loader))
 }
 
 /// Resolves and weakly caches an app or AndroidX binding `B` in the active
