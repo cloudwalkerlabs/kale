@@ -57,6 +57,7 @@ impl Platform for UIKit {
     }
 
     /// iOS has no system back button; swipe-back belongs to navigation
-    /// controllers, which this backend does not use yet.
+    /// controllers.
+    #[allow(deprecated)]
     fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {}
 }

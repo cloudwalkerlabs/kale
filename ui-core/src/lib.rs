@@ -46,6 +46,9 @@ pub mod appkit;
 #[cfg(all(feature = "android", target_os = "android"))]
 pub mod android;
 
+#[cfg(any(test, all(feature = "android", target_os = "android")))]
+pub(crate) mod android_back;
+
 #[cfg(all(feature = "gtk", any(target_os = "macos", target_os = "linux")))]
 pub mod gtk;
 #[cfg(all(feature = "uikit", target_os = "ios"))]

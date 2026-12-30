@@ -55,6 +55,7 @@ impl Platform for Android {
         panic!("use kale_ui_core::android_main! to start an Android app");
     }
 
+    #[allow(deprecated)]
     fn register_back_handler(on_back: impl FnMut() -> bool + 'static) {
         super::super::app::register_back_handler(on_back);
     }

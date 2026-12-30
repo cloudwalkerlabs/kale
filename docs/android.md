@@ -78,6 +78,13 @@ The script inspects the compiled `.class` files with `javap -p -s` and fails if 
 - A bind's tick can run the list's own update in the middle of a RecyclerView layout, and the RecyclerView rejects adapter changes then. The update checks `isComputingLayout()`. If one is running, it bumps a private signal so that it runs again on the next tick.
 - The RecyclerView never says when it drops a holder. The adapter's `RecycledViewPool` subclass notices when the pool is full and drops a holder, or when the pool is cleared; the adapter also releases holders that fail to recycle. Each released row's component is disposed. On the A32, about 17 rows stay alive for a list of 40+ items, however long you scroll.
 
+**Back handling.**
+- Register Android Back handlers through `kale::platform::android::register_back_handler` (activity-level, replacing the current `KaleActivity`'s handler) or `kale::platform::android::register_scoped_back_handler(ctx, ...)` (component-scoped, automatically removed on component cleanup).
+- Both wire into `KaleActivity`'s `OnBackPressedDispatcher`. Return `true` to consume Back or `false` to allow native dispatch to continue.
+- Priority order: modal scoped handlers (`NavigationDrawer`) → scoped handlers (`NavigationStack`, `register_scoped_back_handler`, LIFO) → activity-level handler (`register_back_handler`) → native Android dispatch.
+- Activity-level handlers live with the `KaleActivity` and are dropped on destruction/recreation; `setup` registers a fresh handler on the recreated activity.
+- `Platform::register_back_handler` is deprecated in `0.7.0` (delegating to `kale::platform::android::register_back_handler` on Android and remaining a no-op elsewhere) and planned for removal in `0.8.0`.
+
 **Window.**
 - The activity's content view is a `FrameLayout` with `fitsSystemWindows`. It keeps the tree clear of system bars under the edge-to-edge mode enforced from API 35.
 - Its default `MATCH_PARENT` layout params give the root Flex the full content area.
@@ -120,7 +127,7 @@ Measured against [architecture-principles.md](./architecture-principles.md):
 
 **Runtime**
 - [ ] Activity recreation: without `configChanges` a rotation rebuilds the tree and loses state. Decide whether state should survive (for example a retained scope) or document `configChanges` as required.
-- [ ] Back handling: `Platform::register_back_handler` is a no-op. Wire it to `OnBackPressedDispatcher` or `OnBackInvokedCallback`.
+- [x] Back handling: wired to `OnBackPressedDispatcher` via `kale::platform::android::register_back_handler` and `register_scoped_back_handler` (`Platform::register_back_handler` deprecated in 0.7.0, planned for removal in 0.8.0).
 - [ ] Embedding: a `KaleView`/host that can live inside an existing Activity, Fragment or Compose `AndroidView`, not just a dedicated activity.
 - [ ] Logging: route `tracing` to logcat. Only panics are logged today.
 

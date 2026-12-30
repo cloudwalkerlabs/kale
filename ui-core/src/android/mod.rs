@@ -20,7 +20,10 @@ pub use activity_result::{
     ActivityResult, ActivityResultLauncher, IntentSpec, IntoAndroidIntent, RESULT_CANCELED,
     RESULT_FIRST_USER, RESULT_OK, finish_with_result, launch_intent, use_activity_result,
 };
-pub use app::{MountedView, mount_view, on_load, on_load_with_state};
+pub use app::{
+    MountedView, mount_view, on_load, on_load_with_state, register_back_handler,
+    register_scoped_back_handler,
+};
 pub use java::JavaObject;
 pub use ui::*;
 

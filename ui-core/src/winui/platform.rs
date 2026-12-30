@@ -53,5 +53,6 @@ impl Platform for WinUI {
         super::run_app(setup);
     }
 
+    #[allow(deprecated)]
     fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {}
 }

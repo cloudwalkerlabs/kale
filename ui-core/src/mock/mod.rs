@@ -874,6 +874,7 @@ impl Platform for MockPlatform {
         let _harness = TestHarness::new(setup);
     }
 
+    #[allow(deprecated)]
     fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {}
 }
 
@@ -4996,6 +4997,36 @@ mod tests {
         // Pressing Back again now pops Reader back to Inbox.
         assert!(harness.press_back());
         assert!(harness.has_label("Inbox list"));
+    }
+
+    #[test]
+    fn deprecated_platform_register_back_handler_remains_compatible() {
+        #[allow(deprecated)]
+        <MockPlatform as Platform>::register_back_handler(|| true);
+
+        let nav_slot = Rc::new(RefCell::new(None));
+        let nav_setup = nav_slot.clone();
+        let harness = TestHarness::new(move |ctx| {
+            let nav = NavStack::new(ctx, 0usize);
+            *nav_setup.borrow_mut() = Some(nav.clone());
+            ctx.child(
+                NavigationStack::<MockPlatform, usize>::new(nav, |route| {
+                    let text = format!("Route {}", *route);
+                    Box::new(move |ctx: &mut SetupContext| {
+                        ctx.child(MockLabel::new(text));
+                    })
+                })
+                .route_options(|route| {
+                    crate::widgets::NavRouteOptions::new(format!("Screen {route}"))
+                }),
+            );
+        });
+        nav_slot.borrow().as_ref().unwrap().push(1);
+        harness.tick();
+        assert!(harness.has_label("Route 1"));
+        assert!(harness.press_back());
+        assert!(harness.has_label("Route 0"));
+        assert!(!harness.press_back());
     }
 
     #[test]

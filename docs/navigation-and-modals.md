@@ -4,7 +4,7 @@ Status: **Implemented** across AppKit, UIKit, Android Views, GTK 4, WinUI 3, and
 
 ## Problem
 
-Today `Window` (`ui-core/src/widgets/window.rs`) hosts a single root child. There is no shared API for moving between screens, hosting tabs, presenting sheets or alerts, or opening secondary desktop windows, and `Platform::register_back_handler` is a no-op on Android.
+Today `Window` (`ui-core/src/widgets/window.rs`) hosts a single root child. Native stack navigation, tabs, drawers, sheets, alerts, and Android Back handling (`kale::platform::android::register_back_handler` / `register_scoped_back_handler`) are implemented; the legacy `Platform::register_back_handler` hook is deprecated in `0.7.0` and scheduled for removal in `0.8.0`.
 
 Without these, an app can only be a single-screen view unless the author drops down to native controllers on every platform.
 
@@ -80,7 +80,7 @@ This table records what each backend **actually ships today** (no unbuilt claims
 
 ## Integration into this repo
 
-1. **Back handling first (Phase 3 prerequisite).** Wire `Platform::register_back_handler` in `ui-core/src/android/app.rs` and `android-lib/.../KaleActivity.java` to `OnBackInvokedDispatcher` (API 33+) with an `onBackPressed` fallback for older APIs. Maintain a stack of handlers in Rust so the topmost active modal or `NavigationStack` consumes back first.
+1. **Back handling first (Phase 3 prerequisite).** Wired in `ui-core/src/android/app.rs` and `android-lib/.../KaleActivity.java` via `OnBackPressedDispatcher`. Exposed to Android callers through `kale::platform::android::register_back_handler` and `register_scoped_back_handler`; `Platform::register_back_handler` is deprecated in `0.7.0` (planned removal in `0.8.0`). Maintains a priority stack in Rust so the topmost active modal (`NavigationDrawer`) or `NavigationStack` consumes Back first.
 2. **Shared host helper (like `ListRow`).** Add a `HostedView` (or reuse the private-registry pattern from `ListRow` in `ui-core/src/widgets/list.rs`) that sets up an arbitrary `BoxedComponent` under a parent `ComponentId`, captures its single root native view (wrapping in a column `Flex` if needed), and disposes its `ComponentScope` on drop. `NavigationStack`, `TabView`, and `Sheet` all need this exact primitive.
 3. **UIKit `UINavigationController` integration.** `ui-core/src/uikit/ui/window.rs` currently sets a plain `UIViewController` with `KaleRootView` as `window.rootViewController`. When a `NavigationStack` is at the root (or embedded), each route wraps its `HostedView` in a lightweight `UIViewController` whose `viewDidDisappear` / `UINavigationControllerDelegate` notifies Rust when an interactive swipe-back finishes.
 4. **Android Activity recreation.** Because `NavStack<R>` holds plain Rust route values (not views), retaining the `ReactiveScope` or replaying `NavStack` routes on recreate restores the entire screen stack cleanly.

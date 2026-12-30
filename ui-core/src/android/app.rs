@@ -8,6 +8,7 @@
 use super::bindings::{KaleActivity, KaleDialogs};
 use super::java::{self, JavaObject};
 use super::ui::{ACTIVITY, ContentFrame, TICK_WAKER, window::install_registry};
+use crate::android_back::BackDispatch;
 use crate::widgets::{AppLifecycle, COLOR_SCHEME, ColorScheme, HostLifecycle, MobileLifecycle};
 use jni::objects::{JClassLoader, JObject, JString};
 use jni::refs::{Auto, IntoAuto, Weak as JniWeak};
@@ -242,13 +243,9 @@ pub fn mount_view(
     }
 }
 
-type BackHandler = Box<dyn FnMut() -> bool>;
-
 struct ActivityBack {
     activity: JavaObject,
-    handler: RefCell<Option<BackHandler>>,
-    modal_scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
-    scoped: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
+    dispatch: BackDispatch,
 }
 
 static ACTIVITY_BACK: kale_core::ContextKey<Rc<ActivityBack>> = kale_core::ContextKey::new();
@@ -267,25 +264,60 @@ fn enable_back_handler(activity: &JavaObject) {
     });
 }
 
-pub(crate) fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
+/// Replaces the current Android `KaleActivity`'s activity-level Back handler.
+///
+/// Call on the UI thread during `setup` or while the activity is active.
+///
+/// - **Replacement:** Any previously registered activity-level handler is
+///   dropped and replaced by `handler`. A running handler may also replace
+///   itself by calling `register_back_handler`.
+/// - **Activity lifetime:** The handler is owned by the current `KaleActivity`
+///   and dropped when the activity is destroyed (including during
+///   configuration-change recreation). When the activity is recreated, your
+///   view `setup` runs again for the new activity and should register its
+///   handler again. If called when no `KaleActivity` is being set up or
+///   active, registration has no effect.
+/// - **Callback result:** Return `true` to consume the Back press, or `false`
+///   to let Android's `OnBackPressedDispatcher` continue native Back dispatch
+///   (such as finishing the activity).
+/// - **Ordering:** Component-scoped modal handlers (such as an open
+///   `NavigationDrawer`) and scoped handlers (such as `NavigationStack` or
+///   [`register_scoped_back_handler`]) run before this activity-level handler.
+///
+/// For handlers whose lifetime should match a mounted component (for example a
+/// pushed screen or conditional `Show` branch), prefer
+/// [`register_scoped_back_handler`].
+pub fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
     if let Some(back) = ACTIVE_BACK.with(|active| active.borrow().upgrade()) {
-        back.handler.replace(Some(Box::new(handler)));
+        back.dispatch.replace_handler(handler);
         enable_back_handler(&back.activity);
     }
 }
 
-pub(crate) fn register_scoped_back_handler(
-    ctx: &SetupContext,
-    handler: impl Fn() -> bool + 'static,
-) {
+/// Registers a component-scoped Android Back handler on the hosting
+/// `KaleActivity`.
+///
+/// The handler stays active until `ctx`'s component is disposed (automatically
+/// unregistered via [`SetupContext::on_cleanup`]) or the activity is
+/// destroyed.
+///
+/// - **Ordering:** Scoped handlers run in LIFO order (most recently mounted
+///   first), after modal handlers (such as an open `NavigationDrawer`) and
+///   before the activity-level handler from [`register_back_handler`].
+/// - **Callback result:** Return `true` to consume the Back press, or `false`
+///   to pass it to the next handler or Android's `OnBackPressedDispatcher`.
+/// - **Activity lifetime:** Unlike [`register_back_handler`], this reads the
+///   activity context from `ctx` directly, so it works from lazily mounted
+///   components (such as `Show` branches) as well as during initial `setup`.
+///   If `ctx` is not mounted under a `KaleActivity` (for example in an
+///   embedded `mount_view` host), registration has no effect.
+pub fn register_scoped_back_handler(ctx: &SetupContext, handler: impl Fn() -> bool + 'static) {
     if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
         let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
-        back.scoped.borrow_mut().push(handler.clone());
+        back.dispatch.push_scoped(handler.clone());
         enable_back_handler(&back.activity);
         ctx.on_cleanup(move || {
-            back.scoped
-                .borrow_mut()
-                .retain(|registered| !Rc::ptr_eq(registered, &handler));
+            back.dispatch.remove_scoped(&handler);
         });
     }
 }
@@ -299,12 +331,10 @@ pub(crate) fn register_modal_back_handler(
 ) {
     if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
         let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
-        back.modal_scoped.borrow_mut().push(handler.clone());
+        back.dispatch.push_modal_scoped(handler.clone());
         enable_back_handler(&back.activity);
         ctx.on_cleanup(move || {
-            back.modal_scoped
-                .borrow_mut()
-                .retain(|registered| !Rc::ptr_eq(registered, &handler));
+            back.dispatch.remove_modal_scoped(&handler);
         });
     }
 }
@@ -386,9 +416,7 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
         let activity = JavaObject::new(env, &activity);
         let back = Rc::new(ActivityBack {
             activity: activity.clone(),
-            handler: RefCell::new(None),
-            modal_scoped: RefCell::new(Vec::new()),
-            scoped: RefCell::new(Vec::new()),
+            dispatch: BackDispatch::new(),
         });
         let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
             let lifecycle = app.lifecycle.host(ctx);
@@ -567,25 +595,7 @@ extern "system" fn native_on_back(_env: EnvUnowned, _activity: JObject, handle: 
     let state = unsafe { &*(handle as *const ActivityState) };
     let app = state.app.clone();
     let back = state.back.clone();
-    app.with_loader(|| {
-        let modal_scoped = back.modal_scoped.borrow().clone();
-        if modal_scoped.iter().rev().any(|handler| handler()) {
-            return true;
-        }
-        let scoped = back.scoped.borrow().clone();
-        if scoped.iter().rev().any(|handler| handler()) {
-            return true;
-        }
-        let Some(mut handler) = back.handler.take() else {
-            return false;
-        };
-        let handled = handler();
-        // A running callback can replace itself. Keep that replacement.
-        if back.handler.borrow().is_none() {
-            back.handler.replace(Some(handler));
-        }
-        handled
-    })
+    app.with_loader(|| back.dispatch.dispatch())
 }
 
 extern "system" fn native_destroy(_env: EnvUnowned, _activity: JObject, handle: jlong) {
