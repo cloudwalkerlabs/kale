@@ -15,6 +15,30 @@ fn appkit_button() {
     let _ = Stack::new().child(view);
 }
 
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+#[test]
+fn customize_appkit_button() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSButton, NSEventModifierFlags};
+    use objc2_foundation::NSString;
+
+    const KEY: kale::Prop<(), Retained<NSButton>, bool> = kale::Prop::new(|button, enabled| {
+        button.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+        button.setKeyEquivalent(&NSString::from_str(if enabled { "a" } else { "" }));
+    });
+    const TAG: kale::Prop<(), Retained<NSButton>, isize> =
+        kale::Prop::new(|button, tag| button.setTag(tag));
+
+    // Building the customized button needs no AppKit main thread until setup.
+    let button = Button::new("Archive", || {})
+        .bind(KEY, true)
+        .on_setup(|ctx, button| {
+            TAG.bind(ctx, button.clone(), 42isize);
+            ctx.on_cleanup(|| {});
+        });
+    let _ = Stack::new().child(button);
+}
+
 #[cfg(target_os = "ios")]
 #[test]
 fn uikit_button() {
@@ -48,6 +72,43 @@ fn android_button() {
     })
     .bind(button::PROP_TITLE, "Android".to_owned());
     let _ = Stack::new().child(view);
+}
+
+#[cfg(target_os = "android")]
+#[test]
+fn customize_android_button() {
+    use jni::objects::JValue;
+    use kale::platform::android::{ButtonView, JavaObject};
+
+    const ALL_CAPS: kale::Prop<(), ButtonView, bool> = kale::Prop::new(|button, caps| {
+        button.call_void("setAllCaps", "(Z)V", &[JValue::Bool(caps)]);
+        button.call_void("requestLayout", "()V", &[]);
+    });
+
+    fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) -> Button {
+        button.on_setup(move |ctx, view| {
+            ALL_CAPS.bind(ctx, view.clone(), true);
+            let watcher = make_watcher();
+            let signature = "(Landroid/text/TextWatcher;)V";
+            view.call_void(
+                "addTextChangedListener",
+                signature,
+                &[JValue::Object(watcher.as_obj())],
+            );
+            let view = view.clone();
+            ctx.on_cleanup(move || {
+                view.call_void(
+                    "removeTextChangedListener",
+                    signature,
+                    &[JValue::Object(watcher.as_obj())],
+                );
+            });
+        })
+    }
+
+    // The app supplies the TextWatcher. Building the button needs no JNI environment.
+    let button = Button::new("Archive", || {}).bind(ALL_CAPS, true);
+    let _ = watch(button, || panic!("watcher created before setup"));
 }
 
 #[cfg(target_os = "linux")]

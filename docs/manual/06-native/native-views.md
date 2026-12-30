@@ -3,7 +3,7 @@
 Start with the view you need and who creates it.
 
 1. **Your app supplies a control.** Use the backend’s `native_view` factory to mount it inside a Kale UI `Flex` or `Stack`. For example, your app can supply an `MKMapView` ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
-2. **Kale creates the control.** Use the widget's typed bindings where available. On AppKit, `Button::bind` accepts a `Prop` targeting the button's `Retained<NSButton>`. You can bind an additional property while keeping the button's title, action, and layout modifier ([#170](https://github.com/cloudwalkerlabs/kale/issues/170)).
+2. **Kale creates the control.** [Customize a built-in button](#customizing-a-built-in-button) with a typed property or a component-scoped observer.
 3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, or Android view hierarchy.
 
 ---
@@ -80,6 +80,70 @@ The factory runs once per mount. Kale registers the view with the nearest contai
 The resulting `NativeView` keeps your concrete handle for `.bind(prop, signal)`. Define a `kale::Prop<(), Handle, Value>` with `Prop::new` for a custom setter. On AppKit and UIKit, call the backend's `invalidate_layout(view)` after changing a property's natural size so Flex and Stack measure it again.
 
 For custom integrations, `NativeView::from_parts` still accepts a base-view conversion, an update hook, a modifier, and a registry key.
+
+---
+
+## Customizing a Built-in Button
+
+Keep the title, action and layout in the shared screen. Pass the finished `Button` to a small platform function before mounting it. The [shared example](../../../kale/examples/button_customization/main.rs) uses `customize(button, shortcut)` on every target. Its fallback returns the button unchanged. The [AppKit module](../../../kale/examples/button_customization/appkit.rs) adds a reactive keyboard shortcut.
+
+```rust
+use kale::prelude::*;
+use objc2::rc::Retained;
+use objc2_app_kit::{NSButton, NSEventModifierFlags};
+use objc2_foundation::NSString;
+
+const KEY: kale::Prop<(), Retained<NSButton>, bool> = kale::Prop::new(|button, enabled| {
+    button.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+    button.setKeyEquivalent(&NSString::from_str(if enabled { "a" } else { "" }));
+});
+
+fn customize(button: Button, shortcut: StoredSignal<bool>) -> Button {
+    button.bind(KEY, shortcut)
+}
+```
+
+Run `cargo run -p kale --example button_customization` on macOS. Toggle the shortcut and press ⌘A to trigger the same action as clicking Archive. The count updates the title. Use `cargo run -p kale --example button_customization -- --check` to verify the live control, bindings and observer cleanup through a `Show` unmount and remount.
+
+### Property timing and layout
+
+Among built-in widgets, `Button` exposes these methods on the concrete backend type. The portable `Button` trait stays independent of native handles.
+
+| Backend | Target of `Prop` | `on_setup` | After a size change |
+|---|---|---|---|
+| AppKit | `Retained<NSButton>` | Yes | `appkit::invalidate_layout(button)` |
+| UIKit | `Retained<UIButton>` | — | `uikit::invalidate_layout(button)` |
+| Android | `android::ButtonView` | Yes | `button.call_void("requestLayout", "()V", &[])` |
+| GTK | `gtk4::Button` | — | `button.queue_resize()` |
+| WinUI | `Microsoft.UI.Xaml.Controls.Button` | — | `button.InvalidateMeasure()` |
+
+Kale creates the button and installs its click handler on the UI thread. It registers the control with the nearest container and binds accessibility and tooltip modifiers. For a text-only button, the initial title precedes caller bindings. Each `bind` setter receives a shared reference to the typed handle and the current signal value. It runs during setup in binding order and again when its dependencies change.
+
+Button setup then applies role styling, including the primary accent from the explicit color or enclosing theme, and sets up combined title and icon content when present. These steps can overwrite an earlier setter. Later title, icon, theme and enabled updates still run. Choose a property that Kale leaves to the app, such as the key equivalent, and keep the native click target intact. If a setter affects natural size, request layout in that setter so the parent can measure again.
+
+### Observers and cleanup
+
+On AppKit and Android, `button.on_setup(|ctx, view| ...)` runs once per mount on the UI thread after initial content, styling and bindings. Multiple callbacks run in registration order. The handle is borrowed for the callback and points to the same control as the property setters. Layout may still be pending. Because `ctx` is `&mut SetupContext`, you can also bind a `Prop` after initial styling (`prop.bind(ctx, view.clone(), signal)`). Register observer removal with `ctx.on_cleanup` and clone the handle if removal needs it. Cleanup can run after the parent has detached the control. Keep native access on the UI thread.
+
+The AppKit check observes `NSViewFrameDidChangeNotification` for just the mounted button and removes the observer token on disposal. On Android, a `ButtonView` wraps a JNI global reference. Clone it for cleanup and use the same listener object for registration and removal. This [Android caller](../../../kale/tests/native_view.rs) takes a factory for an app-supplied `android.text.TextWatcher`.
+
+```rust
+use jni::objects::JValue;
+use kale::platform::android::JavaObject;
+use kale::prelude::*;
+
+fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) -> Button {
+    button.on_setup(move |ctx, view| {
+        let watcher = make_watcher();
+        let signature = "(Landroid/text/TextWatcher;)V";
+        view.call_void("addTextChangedListener", signature, &[JValue::Object(watcher.as_obj())]);
+        let view = view.clone();
+        ctx.on_cleanup(move || {
+            view.call_void("removeTextChangedListener", signature, &[JValue::Object(watcher.as_obj())]);
+        });
+    })
+}
+```
 
 ---
 

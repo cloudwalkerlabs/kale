@@ -13,7 +13,10 @@ use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 const BUTTON_ICON_PT: f32 = 14.0;
 
+type Setup = Box<dyn FnOnce(&mut SetupContext, &Retained<NSButton>)>;
+
 pub struct Button {
+    setup: Vec<Setup>,
     view: NativeView<Retained<NSView>, Retained<NSButton>>,
     title: Box<dyn Signal<Value = String>>,
     icon: Option<Box<dyn Signal<Value = VectorAsset>>>,
@@ -22,12 +25,27 @@ pub struct Button {
 }
 
 impl Button {
+    /// Binds a property on the live button. The initial setter runs before
+    /// role and accent styling and before combined title and icon setup.
+    /// Later widget updates can overwrite properties they also manage.
     pub fn bind<FrameworkType: 'static, ValueType: 'static>(
         mut self,
         prop: Prop<FrameworkType, Retained<NSButton>, ValueType>,
         value: impl Signal<Value = ValueType> + 'static,
     ) -> Self {
         self.view = self.view.bind(prop, value);
+        self
+    }
+
+    /// Runs once per mount on the UI thread, after the initial bindings,
+    /// content and styling. Callbacks run in registration order on the same
+    /// button used by `bind`. Clone the handle if needed for reactive bindings
+    /// or [`SetupContext::on_cleanup`] listener removal.
+    pub fn on_setup(
+        mut self,
+        setup: impl FnOnce(&mut SetupContext, &Retained<NSButton>) + 'static,
+    ) -> Self {
+        self.setup.push(Box::new(setup));
         self
     }
 }
@@ -54,6 +72,7 @@ impl WithModifier for Button {
 impl Component for Button {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            setup,
             view,
             title,
             icon,
@@ -121,6 +140,9 @@ impl Component for Button {
                 button.setBezelColor(None);
             }
         }
+        for callback in setup {
+            callback(ctx, &button);
+        }
         invalidate_layout(&button);
     }
 }
@@ -153,6 +175,7 @@ pub fn on_action(ctx: &SetupContext, control: &NSControl, action: impl Fn() + 's
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
+            setup: Vec::new(),
             view: crate::appkit::native_view(move |ctx| {
                 let mtm = MainThreadMarker::new().expect("must be on main thread");
                 let button = unsafe {
