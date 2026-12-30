@@ -214,22 +214,20 @@ static PROP_SELECTABLE: Prop<Label, NativeLabel, bool> = Prop::new(|view, select
     view.call_void("setRevealOnFocusHint", "(Z)V", &[JValue::Bool(!selectable)]);
 });
 
-const STATUS_CLASS: &str = "io/cloudwalkerlabs/kale/KaleStatusLabel";
-const RICH_CLASS: &str = "io/cloudwalkerlabs/kale/KaleRichLabel";
-
-pub(crate) fn register_class(env: &mut jni::Env) {
-    use crate::android::java::{check, keep_app_class};
-
-    for name in [STATUS_CLASS, RICH_CLASS] {
-        let class = env.find_class(jni::strings::JNIString::new(name));
-        let class = check(env, class, name);
-        keep_app_class(env, name, &class);
-    }
-}
-
 impl RichLabel for Label {
     fn rich(text: impl Signal<Value = RichText> + 'static) -> Self {
-        base_label(RICH_CLASS).bind_setup(move |view, ctx| {
+        base_label_from(|ctx| {
+            let activity = super::activity(ctx);
+            crate::android::java::with_env_checked("KaleRichLabel.<init>", |env| {
+                use crate::android::bindings::KaleRichLabel;
+                use crate::android::java::app_binding;
+                use jni::refs::IntoAuto;
+                let binding = app_binding::<KaleRichLabel>(env)?;
+                let obj = binding.new(env, activity.as_obj())?.auto();
+                Ok(JavaObject::new(env, &obj))
+            })
+        })
+        .bind_setup(move |view, ctx| {
             let scheme = ctx.use_context(&widgets::COLOR_SCHEME);
             PROP_RICH_TEXT.bind_if_changed(ctx, view, move || {
                 (text.read(), scheme.as_ref().map(Signal::read))
@@ -240,7 +238,9 @@ impl RichLabel for Label {
 
 static PROP_RICH_TEXT: Prop<Label, NativeLabel, (RichText, Option<widgets::ColorScheme>)> =
     Prop::new(|view, (content, _)| {
-        use crate::android::java::{check, with_env};
+        use crate::android::bindings::KaleRichLabel;
+        use crate::android::java::{app_binding, with_env_checked};
+        use jni::refs::IntoAuto;
         let text = content.text();
         let mut encoded = Vec::with_capacity(content.runs().len() * 5);
         let mut last_end = 0;
@@ -264,36 +264,46 @@ static PROP_RICH_TEXT: Prop<Label, NativeLabel, (RichText, Option<widgets::Color
                     .map_or(0, |color| native_color(view, color) as i32),
             ]);
         }
-        with_env(|env| {
-            let string = env.new_string(text);
-            let string = check(env, string, "rich label text");
-            let runs = env.new_int_array(encoded.len());
-            let runs = check(env, runs, "rich label runs");
-            let result = runs.set_region(env, 0, &encoded);
-            check(env, result, "write rich label runs");
-            let result = env.call_method(
-                view.as_obj(),
-                jni::jni_str!("setRichText"),
-                jni::jni_sig!("(Ljava/lang/CharSequence;[I)V"),
-                &[JValue::Object(&string), JValue::Object(&runs)],
-            );
-            check(env, result, "set rich label text");
-            env.delete_local_ref(string);
-            env.delete_local_ref(runs);
+        with_env_checked("KaleRichLabel.setRichText", |env| {
+            let string = env.new_string(text)?.auto();
+            let runs = env.new_int_array(encoded.len())?.auto();
+            runs.set_region(env, 0, &encoded)?;
+            let binding = app_binding::<KaleRichLabel>(env)?;
+            binding
+                .bind(env, view.as_obj())?
+                .setRichText(env, &string, &runs)
         });
     });
 
 impl widgets::Label for Label {
     fn status(status: impl Signal<Value = crate::widgets::StatusText> + 'static) -> Self {
-        base_label(STATUS_CLASS).bind_setup(move |view, ctx| {
+        base_label_from(|ctx| {
+            let activity = super::activity(ctx);
+            crate::android::java::with_env_checked("KaleStatusLabel.<init>", |env| {
+                use crate::android::bindings::KaleStatusLabel;
+                use crate::android::java::app_binding;
+                use jni::refs::IntoAuto;
+                let binding = app_binding::<KaleStatusLabel>(env)?;
+                let obj = binding.new(env, activity.as_obj())?.auto();
+                Ok(JavaObject::new(env, &obj))
+            })
+        })
+        .bind_setup(move |view, ctx| {
             crate::widgets::accessibility::observe_status(ctx, status, move |text| {
-                view.set_text("setStatusText", &text);
+                crate::android::java::with_env_checked("KaleStatusLabel.setStatusText", |env| {
+                    use crate::android::bindings::KaleStatusLabel;
+                    use crate::android::java::app_binding;
+                    use jni::refs::IntoAuto;
+                    let binding = app_binding::<KaleStatusLabel>(env)?;
+                    let jstr = env.new_string(&text)?.auto();
+                    binding.bind(env, view.as_obj())?.setStatusText(env, &jstr)
+                });
             });
         })
     }
 
     fn new(text: impl Signal<Value = String> + 'static) -> Self {
-        base_label("android/widget/TextView").bind(PROP_TEXT, text)
+        base_label_from(|ctx| super::new_view(ctx, "android/widget/TextView")).bind(PROP_TEXT, text)
     }
 
     fn color(self, color: impl Signal<Value = Color> + 'static) -> Self {
@@ -343,9 +353,11 @@ impl widgets::Label for Label {
     }
 }
 
-fn base_label(class: &'static str) -> Label {
+fn base_label_from(
+    create: impl FnOnce(&mut kale_core::SetupContext) -> JavaObject + 'static,
+) -> Label {
     NativeView::from_parts(
-        move |ctx| NativeLabel::new(TextView(super::new_view(ctx, class))),
+        move |ctx| NativeLabel::new(TextView(create(ctx))),
         |n| n.view.into(),
         |_, _| {},
         Default::default(),

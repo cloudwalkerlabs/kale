@@ -1,11 +1,9 @@
-use crate::android::JavaObject;
-use crate::android::java;
+use crate::android::bindings::KaleDialogs;
+use crate::android::{JavaObject, java};
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativeView, ScrollDirection};
 use jni::objects::JValue;
 use kale_core::{Component, SetupContext};
-
-const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
 
 #[derive(Clone)]
 pub struct Viewport(JavaObject);
@@ -24,13 +22,14 @@ impl widgets::ScrollView for ScrollView {
                 let (view, width, height) = match direction {
                     ScrollDirection::Vertical => {
                         let activity = super::activity(ctx);
-                        let view = java::call_static_object(
-                            DIALOGS_CLASS,
-                            "createVerticalScrollView",
-                            "(Landroid/content/Context;)Landroid/view/View;",
-                            &[JValue::Object(activity.as_obj())],
-                        )
-                        .expect("createVerticalScrollView returned null");
+                        let view =
+                            java::with_env_checked("KaleDialogs.createVerticalScrollView", |env| {
+                                let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                                Ok(dialogs
+                                    .createVerticalScrollView(env, activity.as_obj())?
+                                    .and_then(|obj| JavaObject::from_local(env, obj))
+                                    .expect("createVerticalScrollView returned null"))
+                            });
                         (view, MATCH_PARENT, WRAP_CONTENT)
                     }
                     ScrollDirection::Horizontal => {

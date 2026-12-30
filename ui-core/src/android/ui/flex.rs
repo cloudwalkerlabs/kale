@@ -10,11 +10,13 @@ use super::layout::{
 };
 use super::{FlexLayout, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
+use crate::android::bindings::{View, ViewGroup};
+use crate::android::java::{self, with_env_checked};
 use crate::widgets::taffy::{FlexTaffyContainer, LayoutPassCache, LayoutPassScope};
 use crate::widgets::{
     CommonFlex, CommonModifiers, Modifier, NativeView, NativeViewRegistry, SizeSpec,
 };
-use jni::objects::JValue;
+use jni::refs::IntoAuto;
 use kale_core::{Component, ComponentId, FunctionTracker, SetupContext, Signal};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -246,36 +248,34 @@ impl NativeViewRegistry<JavaObject> for ViewRegistry {
 
         // Child order is drawing order and accessibility order: keep it in
         // component order by adding the view just before its next sibling.
-        let parent = view.call_object("getParent", "()Landroid/view/ViewParent;", &[]);
-        if parent.is_some_and(|parent| self.layout.is_same(parent.as_obj())) {
-            self.layout.call_void(
-                "removeView",
-                "(Landroid/view/View;)V",
-                &[JValue::Object(view.as_obj())],
-            );
-        }
-        let index = next.map_or(-1, |next| {
-            self.layout.call_int_with_args(
-                "indexOfChild",
-                "(Landroid/view/View;)I",
-                &[JValue::Object(next.as_obj())],
-            )
+        with_env_checked("Flex.update_view", |env| {
+            let view_b = java::system_binding::<View>(env)?;
+            let group_b = java::system_binding::<ViewGroup>(env)?;
+            let view_ref = view_b.bind(env, view.as_obj())?;
+            let group_ref = group_b.bind(env, self.layout.as_obj())?;
+            let parent = view_ref.getParent(env)?.map(IntoAuto::auto);
+            if let Some(parent) = parent.as_deref()
+                && env.is_same_object(self.layout.as_obj(), parent)?
+            {
+                group_ref.removeView(env, view.as_obj())?;
+            }
+            let index = match next {
+                Some(next) => group_ref.indexOfChild(env, next.as_obj())?,
+                None => -1,
+            };
+            group_ref.addViewAt(env, view.as_obj(), index)
         });
-        self.layout.call_void(
-            "addView",
-            "(Landroid/view/View;I)V",
-            &[JValue::Object(view.as_obj()), JValue::Int(index)],
-        );
         request_layout(&self.layout);
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: JavaObject) {
         self.state.tree.borrow_mut().remove_child(&view);
-        self.layout.call_void(
-            "removeView",
-            "(Landroid/view/View;)V",
-            &[JValue::Object(view.as_obj())],
-        );
+        with_env_checked("Flex.clear_view", |env| {
+            let group_b = java::system_binding::<ViewGroup>(env)?;
+            group_b
+                .bind(env, self.layout.as_obj())?
+                .removeView(env, view.as_obj())
+        });
     }
 }
 

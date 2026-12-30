@@ -1,23 +1,16 @@
-use crate::android::java::{check, keep_app_class, with_env};
-use crate::android::{JavaObject, callback::new_callback};
+use crate::android::JavaObject;
+use crate::android::bindings::KalePicker;
+use crate::android::callback::{new_callback, release_callback};
+use crate::android::java::{self, with_env_checked};
 use crate::widgets::{self, NativeView};
-use jni::Env;
-use jni::objects::{JObject, JValue};
+use jni::objects::JObject;
+use jni::refs::IntoAuto;
 use kale_core::Signal;
 
 #[derive(Clone)]
 pub struct PickerButton(JavaObject);
 
 pub type Picker = NativeView<JavaObject, PickerButton>;
-
-const CLASS: &str = "io/cloudwalkerlabs/kale/KalePicker";
-const SET_CALLBACK: &str = "(Lio/cloudwalkerlabs/kale/NativeCallback;)V";
-
-pub(crate) fn register_class(env: &mut Env) {
-    let class = env.find_class(jni::strings::JNIString::new(CLASS));
-    let class = check(env, class, CLASS);
-    keep_app_class(env, CLASS, &class);
-}
 
 impl widgets::Picker for Picker {
     fn new(
@@ -27,28 +20,39 @@ impl widgets::Picker for Picker {
     ) -> Self {
         NativeView::from_parts(
             move |ctx| {
-                let view = super::new_view(ctx, CLASS);
+                let activity = super::activity(ctx);
+                let view = with_env_checked("KalePicker.<init>", |env| {
+                    let binding = java::app_binding::<KalePicker>(env)?;
+                    let obj = binding.new(env, activity.as_obj())?.auto();
+                    Ok(JavaObject::new(env, &obj))
+                });
                 let callback = new_callback({
                     let view = view.clone();
                     move || {
-                        if let Ok(index) = usize::try_from(view.call_int("getSelectedIndex")) {
+                        let index = with_env_checked("KalePicker.getSelectedIndex", |env| {
+                            let binding = java::app_binding::<KalePicker>(env)?;
+                            binding.bind(env, view.as_obj())?.getSelectedIndex(env)
+                        });
+                        if let Ok(index) = usize::try_from(index) {
                             on_select(index);
                         }
                     }
                 });
-                view.call_void(
-                    "setCallback",
-                    SET_CALLBACK,
-                    &[JValue::Object(callback.as_obj())],
-                );
+                with_env_checked("KalePicker.setCallback", |env| {
+                    let binding = java::app_binding::<KalePicker>(env)?;
+                    binding
+                        .bind(env, view.as_obj())?
+                        .setCallback(env, callback.as_obj())
+                });
                 let cleanup = view.clone();
                 ctx.on_cleanup(move || {
-                    cleanup.call_void(
-                        "setCallback",
-                        SET_CALLBACK,
-                        &[JValue::Object(&JObject::null())],
-                    );
-                    callback.call_void("release", "()V", &[]);
+                    with_env_checked("KalePicker.setCallback", |env| {
+                        let binding = java::app_binding::<KalePicker>(env)?;
+                        binding
+                            .bind(env, cleanup.as_obj())?
+                            .setCallback(env, &JObject::null())
+                    });
+                    release_callback(&callback);
                 });
                 let current = view.clone();
                 ctx.create_effect(move |_, previous: Option<Vec<String>>| {
@@ -57,15 +61,15 @@ impl widgets::Picker for Picker {
                     if previous.as_ref() != Some(&options) {
                         apply_options(&current, &options);
                     }
-                    current.call_void(
-                        "setSelectedIndex",
-                        "(I)V",
-                        &[JValue::Int(
+                    with_env_checked("KalePicker.setSelectedIndex", |env| {
+                        let binding = java::app_binding::<KalePicker>(env)?;
+                        binding.bind(env, current.as_obj())?.setSelectedIndex(
+                            env,
                             index
                                 .and_then(|value| i32::try_from(value).ok())
                                 .unwrap_or(-1),
-                        )],
-                    );
+                        )
+                    });
                     options
                 });
                 PickerButton(view)
@@ -79,28 +83,19 @@ impl widgets::Picker for Picker {
 }
 
 fn apply_options(view: &JavaObject, options: &[String]) {
-    with_env(|env| {
-        let list = env.new_object_array(
-            i32::try_from(options.len()).expect("too many Picker options"),
-            jni::jni_str!("java/lang/String"),
-            JObject::null(),
-        );
-        let list = check(env, list, "picker option array");
+    with_env_checked("KalePicker.setOptions", |env| {
+        let list = env
+            .new_object_array(
+                i32::try_from(options.len()).expect("too many Picker options"),
+                jni::jni_str!("java/lang/String"),
+                JObject::null(),
+            )?
+            .auto();
         for (index, title) in options.iter().enumerate() {
-            let title = env.new_string(title);
-            let title = check(env, title, "picker option");
-            check(
-                env,
-                list.set_element(env, index, &title),
-                "set picker option",
-            );
-            env.delete_local_ref(title);
+            let title = env.new_string(title)?.auto();
+            list.set_element(env, index, &*title)?;
         }
-        view.call_void(
-            "setOptions",
-            "([Ljava/lang/String;)V",
-            &[JValue::Object(&list)],
-        );
-        env.delete_local_ref(list);
-    })
+        let binding = java::app_binding::<KalePicker>(env)?;
+        binding.bind(env, view.as_obj())?.setOptions(env, &list)
+    });
 }

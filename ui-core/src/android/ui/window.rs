@@ -1,5 +1,7 @@
 use super::{ContentFrame, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
+use crate::android::bindings::{KaleDialogs, KaleWindowLayout, View, ViewGroup};
+use crate::android::java::{self, checked, with_env_checked};
 use crate::widgets::{
     COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS, ColorScheme, CommonWindow, ContentBounds,
     EdgeInsets, InputEvent, InputHandler, Key, KeyModifiers, Modifier, NativeView,
@@ -7,6 +9,7 @@ use crate::widgets::{
     WINDOW_INSETS, WindowInsets,
 };
 use jni::objects::{JClass, JValue};
+use jni::refs::IntoAuto;
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{Env, EnvUnowned};
 use kale_core::{
@@ -14,12 +17,32 @@ use kale_core::{
 };
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// On Android the window is the hosting activity: its content view and title.
 /// The initial size is ignored.
 pub type Window = CommonWindow<JavaObject>;
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleWindowLayout";
-const DIALOGS_CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
+
+const NATIVES: &[(&str, &str, *mut c_void)] = &[
+    ("nativeInsets", "(JIIIIIIII)V", native_insets as *mut c_void),
+    ("nativeKey", "(JIIZZZZ)V", native_key as *mut c_void),
+    ("nativePointer", "(JIIFFI)V", native_pointer as *mut c_void),
+    ("nativeScroll", "(JFF)V", native_scroll as *mut c_void),
+    ("nativeBounds", "(JII)V", native_bounds as *mut c_void),
+];
+
+pub(super) fn window_layout_binding(env: &mut Env) -> jni::errors::Result<Arc<KaleWindowLayout>> {
+    java::app_binding_with_natives::<KaleWindowLayout>(env, NATIVES)
+}
+
+pub(super) fn new_window_layout(ctx: &SetupContext) -> JavaObject {
+    let activity = super::activity(ctx);
+    with_env_checked("KaleWindowLayout.<init>", |env| {
+        let binding = window_layout_binding(env)?;
+        let obj = binding.new(env, activity.as_obj())?.auto();
+        Ok(JavaObject::new(env, &obj))
+    })
+}
 
 pub(super) static COLOR_SCHEME_OVERRIDE: ContextKey<Option<ColorScheme>> = ContextKey::new();
 
@@ -100,7 +123,7 @@ extern "system" fn native_bounds(
 // can dispose the window and release its binding.
 extern "system" fn native_key(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     code: jint,
     character: jint,
@@ -109,6 +132,7 @@ extern "system" fn native_key(
     alt: jboolean,
     pressed: jboolean,
 ) {
+    let _guard = java::callback_loader(&class);
     let Some(handler) = (unsafe { &*(handle as *const WindowBinding) })
         .on_input
         .clone()
@@ -153,7 +177,7 @@ fn pointer_button(buttons: jint) -> Option<PointerButton> {
 
 extern "system" fn native_pointer(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     action: jint,
     id: jint,
@@ -161,6 +185,7 @@ extern "system" fn native_pointer(
     y: jfloat,
     buttons: jint,
 ) {
+    let _guard = java::callback_loader(&class);
     let (handler, pixels_per_dp) = {
         let binding = unsafe { &*(handle as *const WindowBinding) };
         let Some(handler) = binding.on_input.clone() else {
@@ -186,11 +211,12 @@ extern "system" fn native_pointer(
 
 extern "system" fn native_scroll(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     x: jfloat,
     y: jfloat,
 ) {
+    let _guard = java::callback_loader(&class);
     let handler = (unsafe { &*(handle as *const WindowBinding) })
         .on_input
         .clone();
@@ -202,17 +228,7 @@ extern "system" fn native_scroll(
 }
 
 pub(crate) fn register_natives(env: &mut Env) {
-    crate::android::app::register(
-        env,
-        CLASS,
-        &[
-            ("nativeInsets", "(JIIIIIIII)V", native_insets as *mut c_void),
-            ("nativeKey", "(JIIZZZZ)V", native_key as *mut c_void),
-            ("nativePointer", "(JIIFFI)V", native_pointer as *mut c_void),
-            ("nativeScroll", "(JFF)V", native_scroll as *mut c_void),
-            ("nativeBounds", "(JII)V", native_bounds as *mut c_void),
-        ],
-    );
+    let _ = checked(env, "KaleWindowLayout", window_layout_binding);
 }
 
 struct ContentRegistry(ContentFrame);
@@ -226,22 +242,33 @@ pub(crate) fn install_registry(ctx: &SetupContext, frame: ContentFrame) {
 
 impl NativeViewRegistry<JavaObject> for ContentRegistry {
     fn update_view(&self, _component_id: ComponentId, view: JavaObject, _modifier: Modifier) {
-        let parent = view.call_object("getParent", "()Landroid/view/ViewParent;", &[]);
-        if parent.is_none_or(|parent| !self.0.is_same(parent.as_obj())) {
-            self.0.call_void(
-                "addView",
-                "(Landroid/view/View;)V",
-                &[JValue::Object(view.as_obj())],
-            );
-        }
+        with_env_checked("ContentRegistry.update_view", |env| {
+            let view_b = java::system_binding::<View>(env)?;
+            let parent = view_b
+                .bind(env, view.as_obj())?
+                .getParent(env)?
+                .map(IntoAuto::auto);
+            let same_parent = match parent.as_deref() {
+                Some(parent) => env.is_same_object(self.0.as_obj(), parent)?,
+                None => false,
+            };
+            if !same_parent {
+                let group_b = java::system_binding::<ViewGroup>(env)?;
+                group_b
+                    .bind(env, self.0.as_obj())?
+                    .addView(env, view.as_obj())?;
+            }
+            Ok(())
+        });
     }
 
     fn clear_view(&self, _component_id: ComponentId, view: JavaObject) {
-        self.0.call_void(
-            "removeView",
-            "(Landroid/view/View;)V",
-            &[JValue::Object(view.as_obj())],
-        );
+        with_env_checked("ContentRegistry.clear_view", |env| {
+            let group_b = java::system_binding::<ViewGroup>(env)?;
+            group_b
+                .bind(env, self.0.as_obj())?
+                .removeView(env, view.as_obj())
+        });
     }
 }
 
@@ -277,31 +304,25 @@ impl Component for Window {
             ctx.create_effect(move |_, _| {
                 let overridden = scheme_override.read();
                 let _ = host_scheme.as_ref().map(Signal::read);
-                crate::android::java::call_static_void(
-                    DIALOGS_CLASS,
-                    "setWindowColorSchemeOverride",
-                    "(Landroid/app/Activity;I)V",
-                    &[
-                        JValue::Object(activity_for_effect.as_obj()),
-                        JValue::Int(override_mode_int(overridden)),
-                    ],
-                );
+                with_env_checked("KaleDialogs.setWindowColorSchemeOverride", |env| {
+                    let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                    dialogs.setWindowColorSchemeOverride(
+                        env,
+                        activity_for_effect.as_obj(),
+                        override_mode_int(overridden),
+                    )
+                });
             });
             let activity_for_cleanup = activity.clone();
             ctx.on_cleanup(move || {
-                crate::android::java::call_static_void(
-                    DIALOGS_CLASS,
-                    "setWindowColorSchemeOverride",
-                    "(Landroid/app/Activity;I)V",
-                    &[
-                        JValue::Object(activity_for_cleanup.as_obj()),
-                        JValue::Int(-1),
-                    ],
-                );
+                with_env_checked("KaleDialogs.setWindowColorSchemeOverride", |env| {
+                    let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                    dialogs.setWindowColorSchemeOverride(env, activity_for_cleanup.as_obj(), -1)
+                });
             });
         }
 
-        let frame = ContentFrame(super::new_view(ctx, CLASS));
+        let frame = ContentFrame(new_window_layout(ctx));
         connect_window(ctx, &frame, edge_to_edge, true, on_input);
         activity.call_void(
             "setContentView",
@@ -323,7 +344,7 @@ impl Component for Window {
 
 pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: BoxedComponent) {
     NativeView::from_parts(
-        |ctx| ContentFrame(super::new_view(ctx, CLASS)),
+        |ctx| ContentFrame(new_window_layout(ctx)),
         |frame| frame.0,
         |_, _| {},
         Modifier::default(),
@@ -360,17 +381,25 @@ fn connect_window(
         pixels_per_dp: super::flex::display_density(ctx),
     });
     let handle = &*binding as *const WindowBinding as jlong;
-    frame.call_void(
-        if window { "connect" } else { "connectPage" },
-        "(JZ)V",
-        &[JValue::Long(handle), JValue::Bool(edge_to_edge)],
-    );
-    if binding.on_input.is_some() {
-        frame.call_void("observeInput", "()V", &[]);
-    }
+    with_env_checked("KaleWindowLayout.connect", |env| {
+        let layout_b = window_layout_binding(env)?;
+        let receiver = layout_b.bind(env, frame.as_obj())?;
+        if window {
+            receiver.connect(env, handle, edge_to_edge)?;
+        } else {
+            receiver.connectPage(env, handle, edge_to_edge)?;
+        }
+        if binding.on_input.is_some() {
+            receiver.observeInput(env)?;
+        }
+        Ok(())
+    });
     let frame = frame.clone();
     ctx.on_cleanup(move || {
-        frame.call_void("disconnect", "()V", &[]);
+        with_env_checked("KaleWindowLayout.disconnect", |env| {
+            let layout_b = window_layout_binding(env)?;
+            layout_b.bind(env, frame.as_obj())?.disconnect(env)
+        });
         drop(binding);
     });
 }

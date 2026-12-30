@@ -1,14 +1,27 @@
-use super::{app, java};
+use super::bindings::KaleNotifications;
+use super::java;
 use crate::notifications::*;
 use futures::channel::oneshot;
-use jni::objects::{JClass, JString, JValue};
-use jni::strings::JNIString;
+use jni::objects::{JClass, JString};
+use jni::refs::IntoAuto;
 use jni::{Env, EnvUnowned};
 use kale_core::SetupContext;
 use std::cell::{OnceCell, RefCell};
 use std::ffi::c_void;
+use std::sync::Arc;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleNotifications";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[
+    ("nativeOpen", "(Ljava/lang/String;)V", open as *mut c_void),
+    (
+        "nativePermissionResult",
+        "()V",
+        permission_result as *mut c_void,
+    ),
+];
+
+fn try_binding(env: &mut Env) -> Option<Arc<KaleNotifications>> {
+    java::try_app_binding_with_natives::<KaleNotifications>(env, NATIVES)
+}
 
 thread_local! {
     // Launch intents can arrive before nativeCreate builds the app root.
@@ -19,22 +32,7 @@ thread_local! {
 
 pub fn register(env: &mut Env) {
     // Older Android support libraries can still run apps without notifications.
-    if env.find_class(JNIString::new(CLASS)).is_err() {
-        let _ = env.exception_clear();
-        return;
-    }
-    app::register(
-        env,
-        CLASS,
-        &[
-            ("nativeOpen", "(Ljava/lang/String;)V", open as *mut c_void),
-            (
-                "nativePermissionResult",
-                "()V",
-                permission_result as *mut c_void,
-            ),
-        ],
-    );
+    let _ = try_binding(env);
 }
 
 extern "system" fn open(_: EnvUnowned, _: JClass, id: JString) {
@@ -72,17 +70,18 @@ pub fn install(ctx: &SetupContext) {
 struct Android;
 
 fn status() -> Result<NotificationPermission, NotificationError> {
-    if java::app_class(CLASS).is_none() {
-        return Err(NotificationError::Unavailable);
-    }
-    java::with_env(
-        |env| match call(env, "permission", "()I", &[]).and_then(|value| value.i()) {
+    java::with_env(|env| {
+        let Some(binding) = try_binding(env) else {
+            return Err(NotificationError::Unavailable);
+        };
+        let result = binding.permission(env);
+        match java::clear_exception(env, result) {
             Ok(0) => Ok(NotificationPermission::NotDetermined),
             Ok(1) => Ok(NotificationPermission::Granted),
             Ok(2) => Ok(NotificationPermission::Denied),
             _ => Err(NotificationError::Unavailable),
-        },
-    )
+        }
+    })
 }
 
 impl Backend for Android {
@@ -107,10 +106,9 @@ impl Backend for Android {
             PROMPT.with(|slot| slot.replace(Some(sender)));
             let _guard = PromptGuard;
             let launched = java::with_env(|env| {
-                let result = java::static_method(env, CLASS, "request", "()Z", &[]);
-                java::clear_exception(env, result)
-                    .and_then(|value| value.z())
-                    .map_err(native)
+                let binding = try_binding(env).ok_or(NotificationError::Unavailable)?;
+                let result = binding.request(env);
+                java::clear_exception(env, result).map_err(native)
             });
             if !matches!(launched, Ok(true)) {
                 return launched.map(|_| current);
@@ -126,20 +124,12 @@ impl Backend for Android {
                 return Err(NotificationError::Denied);
             }
             java::with_env(|env| {
-                let id = env.new_string(id.to_string()).map_err(native)?;
-                let title = env.new_string(content.title).map_err(native)?;
-                let body = env.new_string(content.body).map_err(native)?;
-                call(
-                    env,
-                    "post",
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                    &[
-                        JValue::Object(&id),
-                        JValue::Object(&title),
-                        JValue::Object(&body),
-                    ],
-                )
-                .map_err(native)?;
+                let binding = try_binding(env).ok_or(NotificationError::Unavailable)?;
+                let id = env.new_string(id.to_string()).map_err(native)?.auto();
+                let title = env.new_string(content.title).map_err(native)?.auto();
+                let body = env.new_string(content.body).map_err(native)?.auto();
+                let result = binding.post(env, &id, &title, &body);
+                java::clear_exception(env, result).map_err(native)?;
                 Ok(())
             })
         })
@@ -149,28 +139,14 @@ impl Backend for Android {
         Box::pin(async move {
             status()?;
             java::with_env(|env| {
-                let id = env.new_string(id.to_string()).map_err(native)?;
-                call(
-                    env,
-                    "withdraw",
-                    "(Ljava/lang/String;)V",
-                    &[JValue::Object(&id)],
-                )
-                .map_err(native)?;
+                let binding = try_binding(env).ok_or(NotificationError::Unavailable)?;
+                let id = env.new_string(id.to_string()).map_err(native)?.auto();
+                let result = binding.withdraw(env, &id);
+                java::clear_exception(env, result).map_err(native)?;
                 Ok(())
             })
         })
     }
-}
-
-fn call<'local>(
-    env: &mut Env<'local>,
-    name: &str,
-    signature: &str,
-    args: &[JValue],
-) -> jni::errors::Result<jni::JValueOwned<'local>> {
-    let result = java::static_method(env, CLASS, name, signature, args);
-    java::clear_exception(env, result)
 }
 
 fn native(error: jni::errors::Error) -> NotificationError {

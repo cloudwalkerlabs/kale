@@ -1,15 +1,8 @@
+use crate::android::bindings::{KaleDrawerLayout, View};
 use crate::android::callback::new_callback;
 use crate::android::{JavaObject, java};
 use crate::widgets::{DrawerPlatform, NativeView, NavigationDrawer, mount_drawer_panes};
-use jni::Env;
-use jni::objects::JValue;
 use kale_core::{SetupContext, Signal};
-
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleDrawerLayout";
-
-pub(crate) fn register_class(env: &mut Env) {
-    crate::android::app::register(env, CLASS, &[]);
-}
 
 impl DrawerPlatform for super::platform::Android {
     fn mount_drawer(ctx: &mut SetupContext, drawer: NavigationDrawer<Self>) {
@@ -43,20 +36,21 @@ impl DrawerPlatform for super::platform::Android {
                     open_on_close.update_if_changes(false);
                 });
 
-                let layout = java::call_static_object(
-                    CLASS,
-                    "create",
-                    "(Landroid/app/Activity;Landroid/view/View;Landroid/view/View;FLio/cloudwalkerlabs/kale/NativeCallback;Lio/cloudwalkerlabs/kale/NativeCallback;)Lio/cloudwalkerlabs/kale/KaleDrawerLayout;",
-                    &[
-                        JValue::Object(activity.as_obj()),
-                        JValue::Object(content_view.as_obj()),
-                        JValue::Object(drawer_view.as_obj()),
-                        JValue::Float(drawer_width),
-                        JValue::Object(on_opened.as_obj()),
-                        JValue::Object(on_closed.as_obj()),
-                    ],
-                )
-                .expect("KaleDrawerLayout.create returned null");
+                let layout = java::with_env_checked("KaleDrawerLayout.create", |env| {
+                    let binding = java::app_binding::<KaleDrawerLayout>(env)?;
+                    Ok(binding
+                        .create(
+                            env,
+                            activity.as_obj(),
+                            content_view.as_obj(),
+                            drawer_view.as_obj(),
+                            drawer_width,
+                            on_opened.as_obj(),
+                            on_closed.as_obj(),
+                        )?
+                        .and_then(|obj| JavaObject::from_local(env, obj))
+                        .expect("KaleDrawerLayout.create returned null"))
+                });
 
                 // Register with modal Back priority so an open drawer on the
                 // visible screen closes before any NavigationStack pops,
@@ -67,19 +61,22 @@ impl DrawerPlatform for super::platform::Android {
                     let layout = layout.clone();
                     let open = open.clone();
                     crate::android::app::register_modal_back_handler(ctx, move || {
-                        let shown = layout.call_bool("isShown");
-                        if !shown {
-                            return false;
-                        }
-                        let is_open =
-                            open.read() || layout.call_bool("isOpen");
-                        if is_open {
-                            layout.call_void("setDrawerOpen", "(Z)V", &[JValue::Bool(false)]);
-                            open.update_if_changes(false);
-                            true
-                        } else {
-                            false
-                        }
+                        java::with_env_checked("KaleDrawerLayout.back", |env| {
+                            let view_b = java::system_binding::<View>(env)?;
+                            if !view_b.bind(env, layout.as_obj())?.isShown(env)? {
+                                return Ok(false);
+                            }
+                            let drawer_b = java::app_binding::<KaleDrawerLayout>(env)?;
+                            let drawer_ref = drawer_b.bind(env, layout.as_obj())?;
+                            let is_open = open.read() || drawer_ref.isOpen(env)?;
+                            if is_open {
+                                drawer_ref.setDrawerOpen(env, false)?;
+                                open.update_if_changes(false);
+                                Ok(true)
+                            } else {
+                                Ok(false)
+                            }
+                        })
                     });
                 }
 
@@ -88,18 +85,22 @@ impl DrawerPlatform for super::platform::Android {
                     let open = open.clone();
                     ctx.create_effect(move |_, _| {
                         let should_open = open.read();
-                        layout.call_void(
-                            "setDrawerOpen",
-                            "(Z)V",
-                            &[JValue::Bool(should_open)],
-                        );
+                        java::with_env_checked("KaleDrawerLayout.setDrawerOpen", |env| {
+                            let drawer_b = java::app_binding::<KaleDrawerLayout>(env)?;
+                            drawer_b
+                                .bind(env, layout.as_obj())?
+                                .setDrawerOpen(env, should_open)
+                        });
                     });
                 }
 
                 {
                     let layout = layout.clone();
                     ctx.on_cleanup(move || {
-                        layout.call_void("release", "()V", &[]);
+                        java::with_env_checked("KaleDrawerLayout.release", |env| {
+                            let drawer_b = java::app_binding::<KaleDrawerLayout>(env)?;
+                            drawer_b.bind(env, layout.as_obj())?.release(env)
+                        });
                         drop(drawer_host);
                         drop(content_host);
                     });

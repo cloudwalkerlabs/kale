@@ -1,15 +1,9 @@
-use crate::android::callback::new_callback;
+use crate::android::bindings::KaleTabView;
+use crate::android::callback::{new_callback, release_callback};
 use crate::android::{JavaObject, java};
 use crate::widgets::{NativeView, TabPlatform, TabView, bind_tabs};
-use jni::Env;
-use jni::objects::JValue;
+use jni::refs::IntoAuto;
 use kale_core::{SetupContext, Signal};
-
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleTabView";
-
-pub(crate) fn register_class(env: &mut Env) {
-    crate::android::app::register(env, CLASS, &[]);
-}
 
 impl TabPlatform for super::platform::Android {
     fn mount_tabs(ctx: &mut SetupContext, tabs: TabView<Self>) {
@@ -17,7 +11,12 @@ impl TabPlatform for super::platform::Android {
         let edge_to_edge = tabs.edge_to_edge;
         NativeView::from_parts(
             move |ctx| {
-                let native = super::new_view(ctx, CLASS);
+                let activity = super::activity(ctx);
+                let native = java::with_env_checked("KaleTabView.<init>", |env| {
+                    let binding = java::app_binding::<KaleTabView>(env)?;
+                    let obj = binding.new(env, activity.as_obj())?.auto();
+                    Ok(JavaObject::new(env, &obj))
+                });
                 let selected = tabs.selected.clone();
                 let mut index = 0;
                 bind_tabs(
@@ -31,38 +30,42 @@ impl TabPlatform for super::platform::Android {
                         let callback = new_callback(move || {
                             selected.update_if_changes(tab_index);
                         });
-                        java::with_env(|env| {
-                        let java_title = env.new_string(title);                        let java_title = java::check(env, java_title, "tab title");
-                        native.call_void(
-                            "addTab",
-                            "(Ljava/lang/String;Landroid/view/View;Lio/cloudwalkerlabs/kale/NativeCallback;)V",
-                            &[
-                                JValue::Object(&java_title),
-                                JValue::Object(page.as_obj()),
-                                JValue::Object(callback.as_obj()),
-                            ],
-                        );
-                        env.delete_local_ref(java_title);
-                        ctx.on_cleanup(move || callback.call_void("release", "()V", &[]));
-                        })
+                        java::with_env_checked("KaleTabView.addTab", |env| {
+                            let binding = java::app_binding::<KaleTabView>(env)?;
+                            let java_title = env.new_string(title)?.auto();
+                            binding.bind(env, native.as_obj())?.addTab(
+                                env,
+                                &java_title,
+                                page.as_obj(),
+                                callback.as_obj(),
+                            )
+                        });
+                        ctx.on_cleanup(move || release_callback(&callback));
                     },
                     {
                         let native = native.clone();
                         move |index| {
-                            native.call_void("selectTab", "(I)V", &[JValue::Int(index as i32)])
+                            java::with_env_checked("KaleTabView.selectTab", |env| {
+                                let binding = java::app_binding::<KaleTabView>(env)?;
+                                binding
+                                    .bind(env, native.as_obj())?
+                                    .selectTab(env, index as i32)
+                            });
                         }
                     },
                 );
-                if let Some(scheme_override) = ctx.use_context(&super::window::COLOR_SCHEME_OVERRIDE)
+                if let Some(scheme_override) =
+                    ctx.use_context(&super::window::COLOR_SCHEME_OVERRIDE)
                 {
                     let native_for_theme = native.clone();
                     ctx.create_effect(move |_, _| {
                         let mode = super::window::override_mode_int(scheme_override.read());
-                        native_for_theme.call_void(
-                            "applyColorSchemeOverride",
-                            "(I)V",
-                            &[JValue::Int(mode)],
-                        );
+                        java::with_env_checked("KaleTabView.applyColorSchemeOverride", |env| {
+                            let binding = java::app_binding::<KaleTabView>(env)?;
+                            binding
+                                .bind(env, native_for_theme.as_obj())?
+                                .applyColorSchemeOverride(env, mode)
+                        });
                     });
                 }
                 native

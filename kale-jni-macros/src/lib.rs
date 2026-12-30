@@ -3,7 +3,7 @@ use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Ident, TokenStream as Tokens};
 use quote::{format_ident, quote};
 use syn::{
-    Data, DeriveInput, Error, Fields, GenericParam, Result, Token, braced,
+    Data, DeriveInput, Error, Fields, GenericParam, Result, Token, braced, bracketed,
     ext::IdentExt,
     parenthesized,
     parse::{Parse, ParseStream},
@@ -13,6 +13,7 @@ use syn::{
 mod java {
     syn::custom_keyword!(class);
     syn::custom_keyword!(public);
+    syn::custom_keyword!(new);
 }
 
 struct Class {
@@ -24,13 +25,24 @@ struct Class {
 fn qualified_name(input: ParseStream) -> Result<(String, Ident)> {
     let mut last = input.call(Ident::parse_any)?;
     let mut name = last.unraw().to_string();
-    while input.peek(Token![.]) {
-        input.parse::<Token![.]>()?;
-        last = input.call(Ident::parse_any)?;
-        name.push('.');
-        name.push_str(&last.unraw().to_string());
+    let mut rust_default = last.clone();
+    while input.peek(Token![.]) || input.peek(Token![$]) {
+        if input.peek(Token![.]) {
+            input.parse::<Token![.]>()?;
+            last = input.call(Ident::parse_any)?;
+            name.push('.');
+            name.push_str(&last.unraw().to_string());
+            rust_default = last.clone();
+        } else {
+            input.parse::<Token![$]>()?;
+            last = input.call(Ident::parse_any)?;
+            let segment = last.unraw().to_string();
+            name.push('$');
+            name.push_str(&segment);
+            rust_default = format_ident!("{}{}", rust_default.unraw(), segment, span = last.span());
+        }
     }
-    Ok((name, last))
+    Ok((name, rust_default))
 }
 
 fn require_rust_ident(ident: Ident) -> Result<Ident> {
@@ -76,6 +88,7 @@ impl Parse for Class {
 }
 
 enum Kind {
+    Constructor(Vec<(Type, Ident)>),
     Method(Vec<(Type, Ident)>),
     Field { writable: bool },
 }
@@ -109,6 +122,39 @@ impl Parse for Member {
             } else {
                 break;
             }
+        }
+        if input.peek(java::new) && input.peek2(syn::token::Paren) {
+            let new_kw = input.parse::<java::new>()?;
+            if is_static || is_final {
+                return Err(Error::new(
+                    new_kw.span,
+                    "constructors cannot be `static` or `final`",
+                ));
+            }
+            let args;
+            parenthesized!(args in input);
+            let mut parameters = Vec::new();
+            while !args.is_empty() {
+                let ty: Type = args.parse()?;
+                let arg: Ident = args.parse()?;
+                if matches!(ty, Type::Void) {
+                    return Err(Error::new(arg.span(), "a parameter cannot be void"));
+                }
+                parameters.push((ty, arg));
+                if !args.is_empty() {
+                    args.parse::<Token![,]>()?;
+                }
+            }
+            let default_ident = Ident::new("new", new_kw.span);
+            let rust_name = alias(input, default_ident.clone(), true)?;
+            input.parse::<Token![;]>()?;
+            return Ok(Self {
+                name: default_ident,
+                rust_name,
+                is_static: true,
+                ty: Type::Void,
+                kind: Kind::Constructor(parameters),
+            });
         }
         let ty: Type = input.parse()?;
         let name = input.call(Ident::parse_any)?;
@@ -153,12 +199,13 @@ enum Type {
     Primitive(&'static str, Tokens),
     String,
     Object(String),
+    Array(Box<Type>),
 }
 
 impl Parse for Type {
     fn parse(input: ParseStream) -> Result<Self> {
         let (name, last) = qualified_name(input)?;
-        Ok(match name.as_str() {
+        let mut ty = match name.as_str() {
             "void" => Self::Void,
             "boolean" => Self::Primitive("Z", quote!(bool)),
             "byte" => Self::Primitive("B", quote!(i8)),
@@ -171,7 +218,19 @@ impl Parse for Type {
             "String" | "java.lang.String" => Self::String,
             _ if name.contains('.') => Self::Object(name),
             _ => return Err(Error::new(last.span(), "use a fully qualified Java type")),
-        })
+        };
+        while input.peek(syn::token::Bracket) {
+            if matches!(ty, Self::Void) {
+                return Err(Error::new(last.span(), "cannot form an array of void"));
+            }
+            let inner;
+            bracketed!(inner in input);
+            if !inner.is_empty() {
+                return Err(inner.error("array brackets must be empty"));
+            }
+            ty = Self::Array(Box::new(ty));
+        }
+        Ok(ty)
     }
 }
 
@@ -182,6 +241,7 @@ impl Type {
             Self::Primitive(code, _) => (*code).into(),
             Self::String => "Ljava/lang/String;".into(),
             Self::Object(name) => format!("L{};", name.replace('.', "/")),
+            Self::Array(inner) => format!("[{}", inner.descriptor()),
         }
     }
 
@@ -190,7 +250,7 @@ impl Type {
             Self::Void => unreachable!(),
             Self::Primitive(_, ty) => ty.clone(),
             Self::String => quote!(&jni::objects::JString<'_>),
-            Self::Object(_) => quote!(&jni::objects::JObject<'_>),
+            Self::Object(_) | Self::Array(_) => quote!(&jni::objects::JObject<'_>),
         }
     }
 
@@ -199,14 +259,14 @@ impl Type {
             Self::Void => quote!(()),
             Self::Primitive(_, ty) => ty.clone(),
             Self::String => quote!(jni::objects::JString<'static>),
-            Self::Object(_) => quote!(jni::objects::JObject<'static>),
+            Self::Object(_) | Self::Array(_) => quote!(jni::objects::JObject<'static>),
         }
     }
 
     fn field_type(&self) -> Tokens {
         match self {
             Self::String => quote!(&'a jni::objects::JString<'a>),
-            Self::Object(_) => quote!(&'a jni::objects::JObject<'a>),
+            Self::Object(_) | Self::Array(_) => quote!(&'a jni::objects::JObject<'a>),
             _ => self.parameter(),
         }
     }
@@ -225,7 +285,75 @@ impl Member {
         } else {
             quote!(&self.receiver)
         };
-        let (descriptor_type, signature, structs, accessors, exported) = match &self.kind {
+        let (descriptor_decl, accessors, exported) = match &self.kind {
+            Kind::Constructor(args) => {
+                let parameters: String = args.iter().map(|(ty, _)| ty.descriptor()).collect();
+                let signature = format!("({parameters})V");
+                let params = args.iter().map(|(ty, name)| {
+                    let ty = ty.parameter();
+                    quote!(#name: #ty)
+                });
+                let mut structs = Tokens::new();
+                let mut named = Tokens::new();
+                let mut exported = None;
+                let (input, values) = if args.is_empty() {
+                    (quote!(()), quote!(()))
+                } else {
+                    let mut method = rust_stem.to_string();
+                    if let Some(first) = method.get_mut(..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    let args_name = format_ident!("{class_stem}{method}Args");
+                    let named_method = format_ident!("{rust_stem}_named");
+                    let borrowed = args.iter().any(|(ty, _)| {
+                        matches!(ty, Type::String | Type::Object(_) | Type::Array(_))
+                    });
+                    let lifetime = borrowed.then(|| quote!(<'a>));
+                    let static_lifetime = borrowed.then(|| quote!(<'static>));
+                    let input_lifetime = borrowed.then(|| quote!(<'_>));
+                    let fields = args.iter().map(|(ty, name)| {
+                        let ty = ty.field_type();
+                        quote!(pub #name: #ty)
+                    });
+                    let names = args.iter().map(|(_, name)| name);
+                    structs = quote! {
+                        #[derive(Debug, Clone, Copy, runtime::JniArgs)]
+                        pub struct #args_name #lifetime {
+                            #(#fields,)*
+                        }
+                    };
+                    named = quote! {
+                        #[allow(non_snake_case)]
+                        pub fn #named_method<'local>(&self, env: &mut jni::Env<'local>, args: #args_name #input_lifetime)
+                            -> jni::errors::Result<jni::objects::JObject<'local>>
+                        {
+                            #descriptor.call(env, &self.binding, args)
+                        }
+                    };
+                    exported = Some(args_name.clone());
+                    (
+                        quote!(#args_name #static_lifetime),
+                        quote!(#args_name { #(#names,)* }),
+                    )
+                };
+                let accessors = quote! {
+                    #[allow(non_snake_case)]
+                    pub fn #rust_name<'local>(&self, __kale_jni_env: &mut jni::Env<'local>, #(#params),*)
+                        -> jni::errors::Result<jni::objects::JObject<'local>>
+                    {
+                        #descriptor.call(__kale_jni_env, &self.binding, #values)
+                    }
+                    #named
+                };
+                let declaration = quote! {
+                    #structs
+                    static #descriptor: runtime::JavaConstructorDescriptor<#input> =
+                        runtime::JavaConstructorDescriptor::new(
+                            #index, jni::jni_sig!(jni = jni, #signature)
+                        );
+                };
+                (declaration, accessors, exported)
+            }
             Kind::Method(args) => {
                 let descriptor_type = if self.is_static {
                     quote!(runtime::JavaStaticMethodDescriptor)
@@ -250,9 +378,9 @@ impl Member {
                     }
                     let args_name = format_ident!("{class_stem}{method}Args");
                     let named_method = format_ident!("{rust_stem}_named");
-                    let borrowed = args
-                        .iter()
-                        .any(|(ty, _)| matches!(ty, Type::String | Type::Object(_)));
+                    let borrowed = args.iter().any(|(ty, _)| {
+                        matches!(ty, Type::String | Type::Object(_) | Type::Array(_))
+                    });
                     let lifetime = borrowed.then(|| quote!(<'a>));
                     let static_lifetime = borrowed.then(|| quote!(<'static>));
                     let input_lifetime = borrowed.then(|| quote!(<'_>));
@@ -290,13 +418,14 @@ impl Member {
                     }
                     #named
                 };
-                (
-                    quote!(#descriptor_type<#input, #result>),
-                    signature,
-                    structs,
-                    accessors,
-                    exported,
-                )
+                let declaration = quote! {
+                    #structs
+                    static #descriptor: #descriptor_type<#input, #result> =
+                        <#descriptor_type<#input, #result>>::new(
+                            #index, jni::jni_str!(jni = jni, #name), jni::jni_sig!(jni = jni, #signature)
+                        );
+                };
+                (declaration, accessors, exported)
             }
             Kind::Field { writable } => {
                 let descriptor_type = if self.is_static {
@@ -322,22 +451,17 @@ impl Member {
                     }
                     #write
                 };
-                (
-                    quote!(#descriptor_type<#result>),
-                    self.ty.descriptor(),
-                    Tokens::new(),
-                    accessors,
-                    None,
-                )
+                let signature = self.ty.descriptor();
+                let declaration = quote! {
+                    static #descriptor: #descriptor_type<#result> =
+                        <#descriptor_type<#result>>::new(
+                            #index, jni::jni_str!(jni = jni, #name), jni::jni_sig!(jni = jni, #signature)
+                        );
+                };
+                (declaration, accessors, None)
             }
         };
-        let declaration = quote! {
-            #structs
-            static #descriptor: #descriptor_type = <#descriptor_type>::new(
-                #index, jni::jni_str!(jni = jni, #name), jni::jni_sig!(jni = jni, #signature)
-            );
-        };
-        (declaration, accessors, exported)
+        (descriptor_decl, accessors, exported)
     }
 }
 
@@ -388,11 +512,33 @@ impl Class {
                 }
 
                 impl #class {
+                    pub const CLASS_NAME: &'static jni::strings::JNIStr =
+                        jni::jni_str!(jni = jni, #name);
+
+                    pub fn from_class(env: &mut jni::Env<'_>, class: &jni::objects::JClass<'_>)
+                        -> jni::errors::Result<Self>
+                    {
+                        let binding = runtime::ClassBinding::from_class(env, class)?;
+                        Ok(Self { binding })
+                    }
+
                     pub fn load(env: &mut jni::Env<'_>, loader: &jni::refs::LoaderContext<'_, '_>)
                         -> jni::errors::Result<Self>
                     {
-                        let binding = runtime::ClassBinding::load(env, loader, jni::jni_str!(jni = jni, #name))?;
+                        let binding = runtime::ClassBinding::load(env, loader, Self::CLASS_NAME)?;
                         Ok(Self { binding })
+                    }
+
+                    pub fn class<'local>(&self, env: &mut jni::Env<'local>)
+                        -> jni::errors::Result<jni::refs::Auto<'local, jni::objects::JClass<'local>>>
+                    {
+                        self.binding.class(env)
+                    }
+
+                    pub fn is_instance_of(&self, env: &mut jni::Env<'_>, object: &jni::objects::JObject<'_>)
+                        -> jni::errors::Result<bool>
+                    {
+                        self.binding.is_instance_of(env, object)
                     }
 
                     pub fn bind<'a>(&'a self, env: &mut jni::Env<'_>, object: &'a jni::objects::JObject<'a>)
@@ -402,6 +548,22 @@ impl Class {
                     }
 
                     #(#statics)*
+                }
+
+                impl runtime::JavaBinding for #class {
+                    const CLASS_NAME: &'static jni::strings::JNIStr = Self::CLASS_NAME;
+
+                    fn from_class(env: &mut jni::Env<'_>, class: &jni::objects::JClass<'_>)
+                        -> jni::errors::Result<Self>
+                    {
+                        Self::from_class(env, class)
+                    }
+
+                    fn class<'local>(&self, env: &mut jni::Env<'local>)
+                        -> jni::errors::Result<jni::refs::Auto<'local, jni::objects::JClass<'local>>>
+                    {
+                        Self::class(self, env)
+                    }
                 }
 
                 #[derive(Clone, Copy)]
@@ -670,6 +832,42 @@ mod tests {
     }
 
     #[test]
+    fn parses_nested_classes_arrays_and_constructors() {
+        let class: Class = syn::parse2(quote! {
+            class androidx.recyclerview.widget.RecyclerView$Adapter {
+                public new();
+                public new(int capacity) as with_capacity;
+                public void apply(int[] values, int[][] matrix, String[] names, com.example.Outer$Inner[] items);
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            class.name,
+            "androidx.recyclerview.widget.RecyclerView$Adapter"
+        );
+        assert_eq!(class.rust_name, "RecyclerViewAdapter");
+        assert_eq!(class.members.len(), 3);
+
+        let (ctor0_decl, _, _) = class.members[0].generate(&class.rust_name, 0);
+        assert!(ctor0_decl.to_string().contains("\"()V\""));
+
+        let (ctor1_decl, ctor1_acc, ctor1_exp) = class.members[1].generate(&class.rust_name, 1);
+        assert!(ctor1_decl.to_string().contains("\"(I)V\""));
+        assert_eq!(
+            ctor1_exp.unwrap().to_string(),
+            "RecyclerViewAdapterWith_capacityArgs"
+        );
+        assert!(ctor1_acc.to_string().contains("with_capacity_named"));
+
+        let (arr_decl, _, _) = class.members[2].generate(&class.rust_name, 2);
+        assert!(
+            arr_decl
+                .to_string()
+                .contains("\"([I[[I[Ljava/lang/String;[Lcom/example/Outer$Inner;)V\"")
+        );
+    }
+
+    #[test]
     fn rejects_invalid_class_declarations_and_derive_generics() {
         for (input, message) in [
             (
@@ -701,6 +899,30 @@ mod tests {
                     }
                 ),
                 "duplicate `final` modifier",
+            ),
+            (
+                quote!(
+                    class com.example.Foo {
+                        public static new();
+                    }
+                ),
+                "constructors cannot be `static` or `final`",
+            ),
+            (
+                quote!(
+                    class com.example.Foo {
+                        public void[] bad();
+                    }
+                ),
+                "cannot form an array of void",
+            ),
+            (
+                quote!(
+                    class com.example.Foo {
+                        public int[3] bad();
+                    }
+                ),
+                "array brackets must be empty",
             ),
         ] {
             assert_eq!(

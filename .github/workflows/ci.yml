@@ -105,6 +105,17 @@ jobs:
           tool: cargo-ndk
       - name: Gradle plugin tests
         run: cargo-kale/templates/android/gradlew -p kale-gradle-plugin test
+      - name: Verify Android JNI bindings against bytecode
+        run: |
+          cargo-kale/templates/android/gradlew -p android-lib :bundleReleaseAar
+          ANDROID_JAR=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          RECYCLERVIEW_AAR=$(find "$HOME/.gradle/caches" -name "recyclerview-*.aar" | sort -V | tail -n 1)
+          python3 ui-core/tools/verify_android_bindings.py \
+            "$ANDROID_JAR" \
+            android-lib/build/outputs/aar/android-lib-release.aar \
+            "$RECYCLERVIEW_AAR"
+      - name: Test kale-jni against JVM with CheckJNI
+        run: cargo test -p kale-jni --test jvm -- --ignored
       - name: Build flex-demo APK
         run: cargo run -p cargo-kale -- kale build --target android -p flex-demo
       - name: Check Android native component packaging

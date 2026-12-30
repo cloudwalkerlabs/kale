@@ -94,9 +94,11 @@ pub use kale_jni_macros::{JniArgs, declare_java_access};
 
 mod args;
 mod descriptor;
+mod registry;
 
 pub use args::{JniArg, JniArgs, JniReturn};
 pub use descriptor::{
-    ClassBinding, JavaFieldDescriptor, JavaMethodDescriptor, JavaStaticFieldDescriptor,
-    JavaStaticMethodDescriptor, Receiver,
+    ClassBinding, JavaConstructorDescriptor, JavaFieldDescriptor, JavaMethodDescriptor,
+    JavaStaticFieldDescriptor, JavaStaticMethodDescriptor, Receiver,
 };
+pub use registry::{JavaBinding, LoaderRegistry};

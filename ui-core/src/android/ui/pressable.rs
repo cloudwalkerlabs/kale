@@ -1,10 +1,11 @@
 use crate::android::JavaObject;
-use crate::android::callback::new_callback;
-use crate::android::java::{check, keep_app_class};
+use crate::android::bindings::{KalePressable, View, ViewGroup};
+use crate::android::callback::{new_callback, release_callback};
+use crate::android::java::{self, with_env_checked};
 use crate::widgets::scroll_view::host_content;
 use crate::widgets::{self, NativePressable, NativeView};
-use jni::Env;
 use jni::objects::{JObject, JValue};
+use jni::refs::IntoAuto;
 use kale_core::{Component, SetupContext, Signal};
 
 #[derive(Clone)]
@@ -12,15 +13,8 @@ pub struct PressableView(JavaObject);
 
 pub type Pressable = NativePressable<JavaObject, PressableView>;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KalePressable";
 const CLICK: &str = "setOnClickListener";
 const CLICK_SIG: &str = "(Landroid/view/View$OnClickListener;)V";
-
-pub(crate) fn register_class(env: &mut Env) {
-    let class = env.find_class(jni::strings::JNIString::new(CLASS));
-    let class = check(env, class, CLASS);
-    keep_app_class(env, CLASS, &class);
-}
 
 impl widgets::Pressable for Pressable {
     fn new<C: Component + 'static>(
@@ -30,20 +24,26 @@ impl widgets::Pressable for Pressable {
         NativePressable::with_handler(on_press, |on_press| {
             NativeView::from_parts(
                 move |ctx| {
-                    let button = super::new_view(ctx, CLASS);
+                    let activity = super::activity(ctx);
+                    let button = with_env_checked("KalePressable.<init>", |env| {
+                        let binding = java::app_binding::<KalePressable>(env)?;
+                        let obj = binding.new(env, activity.as_obj())?.auto();
+                        Ok(JavaObject::new(env, &obj))
+                    });
                     let listener = new_callback(on_press);
                     button.call_void(CLICK, CLICK_SIG, &[JValue::Object(listener.as_obj())]);
                     let cleanup = button.clone();
                     ctx.on_cleanup(move || {
                         cleanup.call_void(CLICK, CLICK_SIG, &[JValue::Object(&JObject::null())]);
-                        listener.call_void("release", "()V", &[]);
+                        release_callback(&listener);
                     });
                     host_content::<super::platform::Android, C>(ctx, content, |child| {
-                        button.call_void(
-                            "addView",
-                            "(Landroid/view/View;)V",
-                            &[JValue::Object(child.as_obj())],
-                        );
+                        with_env_checked("ViewGroup.addView", |env| {
+                            let group_b = java::system_binding::<ViewGroup>(env)?;
+                            group_b
+                                .bind(env, button.as_obj())?
+                                .addView(env, child.as_obj())
+                        });
                     });
                     PressableView(button)
                 },
@@ -57,17 +57,23 @@ impl widgets::Pressable for Pressable {
 
     fn enabled(self, enabled: impl Signal<Value = bool> + 'static) -> Self {
         self.bind_enabled(enabled, |button, enabled| {
-            button
-                .0
-                .call_void("setEnabled", "(Z)V", &[JValue::Bool(enabled)]);
+            with_env_checked("View.setEnabled", |env| {
+                let view_b = java::system_binding::<View>(env)?;
+                view_b
+                    .bind(env, button.0.as_obj())?
+                    .setEnabled(env, enabled)
+            });
         })
     }
 
     fn selected(self, selected: impl Signal<Value = bool> + 'static) -> Self {
         self.bind_state("selected", selected, |button, selected| {
-            button
-                .0
-                .call_void("setSelected", "(Z)V", &[JValue::Bool(selected)]);
+            with_env_checked("View.setSelected", |env| {
+                let view_b = java::system_binding::<View>(env)?;
+                view_b
+                    .bind(env, button.0.as_obj())?
+                    .setSelected(env, selected)
+            });
         })
     }
 }

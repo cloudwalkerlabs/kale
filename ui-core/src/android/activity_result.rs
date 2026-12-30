@@ -2,21 +2,18 @@
 //! `ComponentActivity.getActivityResultRegistry()`, and for returning results
 //! when this app is itself launched for a result by another Android app.
 
+use super::bindings::KaleActivityResult;
 use super::callback::new_callback;
 use super::inter_app;
 use super::java::{self, JavaObject};
 use super::ui::ACTIVITY;
 use futures::channel::oneshot;
-use jni::Env;
 use jni::objects::{JObject, JString, JValue};
 use jni::refs::IntoAuto;
-use jni::strings::JNIString;
 use kale_core::{SetupContext, Signal};
 use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
-
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleActivityResult";
 
 /// Standard Android `Activity.RESULT_OK` (`-1`).
 pub const RESULT_OK: i32 = -1;
@@ -24,16 +21,6 @@ pub const RESULT_OK: i32 = -1;
 pub const RESULT_CANCELED: i32 = 0;
 /// Start of user-defined activity result codes (`Activity.RESULT_FIRST_USER`).
 pub const RESULT_FIRST_USER: i32 = 1;
-
-pub(crate) fn register_class(env: &mut Env) {
-    // Older Android support libraries can still host apps without KaleActivityResult.
-    match env.find_class(JNIString::new(CLASS)) {
-        Ok(class) => java::keep_app_class(env, CLASS, &class),
-        Err(_) => {
-            let _ = env.exception_clear();
-        }
-    }
-}
 
 /// Typed Rust builder for constructing an `android.content.Intent`.
 #[derive(Clone, Debug, Default)]
@@ -505,12 +492,13 @@ impl ActivityResultLauncher {
                 "An activity result request is already pending",
             ));
         }
-        if java::app_class(CLASS).is_none() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "ActivityResultLauncher requires an updated Kale Android library",
-            ));
-        }
+        let binding =
+            java::with_env(java::try_app_binding::<KaleActivityResult>).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "ActivityResultLauncher requires an updated Kale Android library",
+                )
+            })?;
         let activity = self
             .state
             .activity
@@ -528,7 +516,10 @@ impl ActivityResultLauncher {
         });
         self.state.pending.replace(Some(request.clone()));
 
-        let native_request = JavaObject::construct(CLASS, "()V", &[]);
+        let native_request = java::with_env_checked("KaleActivityResult.<init>", |env| {
+            let obj = binding.new(env)?.auto();
+            Ok(JavaObject::new(env, &obj))
+        });
         let weak_state = Rc::downgrade(&self.state);
         let weak_request = Rc::downgrade(&request);
         let callback = new_callback({
@@ -544,35 +535,13 @@ impl ActivityResultLauncher {
             }
         });
 
-        let error = java::with_env(|env| {
-            let error = native_request
-                .call(
-                    env,
-                    "launch",
-                    "(Landroid/app/Activity;Landroid/content/Intent;Lio/cloudwalkerlabs/kale/NativeCallback;)Ljava/lang/String;",
-                    &[
-                        JValue::Object(activity.as_obj()),
-                        JValue::Object(intent.as_obj()),
-                        JValue::Object(callback.as_obj()),
-                    ],
-                )
-                .l()
-                .expect("nullable launch error");
-            if error.is_null() {
-                None
-            } else {
-                let error = error.auto();
-                let error = java::check(
-                    env,
-                    env.as_cast::<JString>(&*error),
-                    "activity result launch error",
-                );
-                Some(java::check(
-                    env,
-                    error.try_to_string(env),
-                    "activity result launch error",
-                ))
-            }
+        let error = java::with_env_checked("KaleActivityResult.launch", |env| {
+            let receiver = binding.bind(env, native_request.as_obj())?;
+            let error =
+                receiver.launch(env, activity.as_obj(), intent.as_obj(), callback.as_obj())?;
+            error
+                .map(|error| error.auto().try_to_string(env))
+                .transpose()
         });
 
         if let Some(error) = error {
@@ -582,7 +551,12 @@ impl ActivityResultLauncher {
             return Err(io::Error::other(error));
         }
 
-        let dismiss: Dismiss = Box::new(move || native_request.call_void("abandon", "()V", &[]));
+        let dismiss: Dismiss = Box::new(move || {
+            java::with_env_checked("KaleActivityResult.abandon", |env| {
+                let binding = java::app_binding::<KaleActivityResult>(env)?;
+                binding.bind(env, native_request.as_obj())?.abandon(env)
+            });
+        });
         if !*self.state.alive.borrow() {
             dismiss();
             return Ok(());
@@ -605,13 +579,21 @@ impl ActivityResultLauncher {
 }
 
 fn read_result(request: &JavaObject) -> io::Result<ActivityResult> {
-    if let Some(error) = request.try_call_string("error").map_err(io::Error::other)? {
-        return Err(io::Error::other(error));
-    }
-    let result_code = java::with_env(|env| request.call(env, "resultCode", "()I", &[]).i())
-        .map_err(io::Error::other)?;
-    let data = request.call_object("data", "()Landroid/content/Intent;", &[]);
-    Ok(ActivityResult { result_code, data })
+    java::with_env(|env| -> jni::errors::Result<io::Result<ActivityResult>> {
+        let binding = java::app_binding::<KaleActivityResult>(env)?;
+        let receiver = binding.bind(env, request.as_obj())?;
+        if let Some(error) = receiver.error(env)? {
+            let error = error.auto();
+            let message = error.try_to_string(env)?;
+            return Ok(Err(io::Error::other(message)));
+        }
+        let result_code = receiver.resultCode(env)?;
+        let data = receiver
+            .data(env)?
+            .and_then(|obj| JavaObject::from_local(env, obj));
+        Ok(Ok(ActivityResult { result_code, data }))
+    })
+    .map_err(io::Error::other)?
 }
 
 /// Returns the `Intent` that started the current Android `Activity`, if any.
@@ -639,24 +621,19 @@ pub fn finish_with_result(
     let intent = data
         .map(IntoAndroidIntent::into_android_intent)
         .transpose()?;
-    java::with_env(|env| -> jni::errors::Result<()> {
+    java::with_env(|env| -> io::Result<()> {
+        let binding = inter_app::try_binding(env).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "finish_with_result requires an updated Kale Android library",
+            )
+        })?;
+        let null_intent = JObject::null();
         let intent_obj = match &intent {
             Some(obj) => obj.as_obj(),
-            None => &JObject::null(),
+            None => &null_intent,
         };
-        let res = java::static_method(
-            env,
-            inter_app::CLASS,
-            "finishWithResult",
-            "(Landroid/app/Activity;ILandroid/content/Intent;)V",
-            &[
-                JValue::Object(activity.as_obj()),
-                JValue::Int(result_code),
-                JValue::Object(intent_obj),
-            ],
-        );
-        java::clear_exception(env, res)?;
-        Ok(())
+        let res = binding.finishWithResult(env, activity.as_obj(), result_code, intent_obj);
+        java::clear_exception(env, res).map_err(io::Error::other)
     })
-    .map_err(io::Error::other)
 }

@@ -14,18 +14,19 @@
 use super::flex::Flex;
 use super::{RecyclerView, TICK_WAKER, VIEW_REGISTRY_KEY};
 use crate::android::JavaObject;
-use crate::android::app::{register, tick_now};
-use crate::android::bindings::androidx::recyclerview::widget::RecyclerViewAdapter;
-use crate::android::bindings::io::cloudwalkerlabs::kale::{KaleListAdapter, KaleListAdapterAPI};
-use crate::android::java::{app_class, check, with_env};
+use crate::android::app::tick_now;
+use crate::android::bindings::{
+    KaleListAdapter, RecyclerView as RecyclerViewBinding, RecyclerViewAdapter,
+};
+use crate::android::java::{self, check, checked, with_env, with_env_checked};
 use crate::widgets::list_state::{ListScroll, ScrollRequest};
 use crate::widgets::{
     self, ListComparator, ListData, ListItems, ListOrientation, ListRow, ListState, ListUpdate,
     Modifier, NativeView, RowFactory, WithModifier, diff, leading_item_changed, row_content,
     row_factory, sequential_updates,
 };
-use jni::objects::{JClass, JObject, JValue};
-use jni::refs::{IntoAuto, LoaderContext};
+use jni::objects::{JClass, JObject};
+use jni::refs::IntoAuto;
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::{Env, EnvUnowned};
 use kale_core::{
@@ -35,9 +36,40 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::Waker;
 
-const ADAPTER_CLASS: &str = "io/cloudwalkerlabs/kale/KaleListAdapter";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[
+    (
+        "nativeBind",
+        "(JJLandroid/view/View;I)J",
+        native_bind as *mut c_void,
+    ),
+    ("nativeScroll", "(JIIIFZZZ)V", native_scroll as *mut c_void),
+    ("nativeRelease", "(JJ)V", native_release as *mut c_void),
+    (
+        "nativeStartSwipe",
+        "(JJ)Ljava/lang/String;",
+        native_start_swipe as *mut c_void,
+    ),
+    (
+        "nativeFinishSwipe",
+        "(JJ)Z",
+        native_finish_swipe as *mut c_void,
+    ),
+];
+
+fn adapter_binding(env: &mut Env) -> jni::errors::Result<Arc<KaleListAdapter>> {
+    java::app_binding_with_natives::<KaleListAdapter>(env, NATIVES)
+}
+
+fn recycler_adapter_binding(env: &mut Env) -> jni::errors::Result<Arc<RecyclerViewAdapter>> {
+    java::app_binding::<RecyclerViewAdapter>(env)
+}
+
+fn recycler_view_binding(env: &mut Env) -> jni::errors::Result<Arc<RecyclerViewBinding>> {
+    java::app_binding::<RecyclerViewBinding>(env)
+}
 
 type SetupFn =
     Box<dyn FnOnce(ListOrientation, Modifier, Option<ListState>, bool, &mut SetupContext)>;
@@ -176,11 +208,12 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> AdapterHost for Adapter<I, Com
             row_content::<Flex>(self.factory.borrow_mut()(item))
         });
         if let Some(view) = new_row.view() {
-            self.adapter.call_void(
-                "attachRow",
-                "(Landroid/view/View;Landroid/view/View;)V",
-                &[JValue::Object(frame), JValue::Object(view.as_obj())],
-            );
+            with_env_checked("KaleListAdapter.attachRow", |env| {
+                let binding = adapter_binding(env)?;
+                binding
+                    .bind(env, self.adapter.as_obj())?
+                    .attachRow(env, frame, view.as_obj())
+            });
         }
         let key = self.next_row.get();
         self.next_row.set(key + 1);
@@ -237,16 +270,16 @@ impl<I: 'static, Comp> Adapter<I, Comp> {
             widgets::ScrollAlign::Center => 1,
             widgets::ScrollAlign::End => 2,
         };
-        self.adapter.call_void(
-            "scrollTo",
-            "(IIZF)V",
-            &[
-                JValue::Int(request.index as i32),
-                JValue::Int(align),
-                JValue::Bool(request.animated),
-                JValue::Float(request.offset),
-            ],
-        );
+        with_env_checked("KaleListAdapter.scrollTo", |env| {
+            let binding = adapter_binding(env)?;
+            binding.bind(env, self.adapter.as_obj())?.scrollTo(
+                env,
+                request.index as i32,
+                align,
+                request.animated,
+                request.offset,
+            )
+        });
     }
 }
 
@@ -256,11 +289,23 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
     /// layout: it rejects adapter changes then, and a bind ticks the scope
     /// in the middle of one.
     fn update(&self, next: ListItems<I>) -> bool {
-        if self.recycler.call_bool("isComputingLayout") {
+        let (computing_layout, at_start) =
+            with_env_checked("RecyclerView.isComputingLayout", |env| {
+                let rv_binding = recycler_view_binding(env)?;
+                if rv_binding
+                    .bind(env, self.recycler.as_obj())?
+                    .isComputingLayout(env)?
+                {
+                    return Ok((true, false));
+                }
+                let adapter_b = adapter_binding(env)?;
+                let at_start = adapter_b.bind(env, self.adapter.as_obj())?.isAtStart(env)?;
+                Ok((false, at_start))
+            });
+        if computing_layout {
             return false;
         }
 
-        let at_start = self.adapter.call_bool("isAtStart");
         let (updates, leading_changed) = {
             let mut items = self.items.borrow_mut();
             let previous = std::mem::replace(&mut *items, next);
@@ -276,30 +321,27 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
         };
 
         let count = self.items.borrow().len();
-        with_env(|env| {
-            let adapter = check(
-                env,
-                env.as_cast::<KaleListAdapter>(self.adapter.as_obj()),
-                "cast to KaleListAdapter",
-            );
-            let result = adapter.set_item_count(env, count as jint);
-            check(env, result, "KaleListAdapter.itemCount");
-            let recycler_adapter = AsRef::<RecyclerViewAdapter>::as_ref(&*adapter);
+        with_env_checked("notify RecyclerView adapter", |env| {
+            let adapter_b = adapter_binding(env)?;
+            let recycler_b = recycler_adapter_binding(env)?;
+            let adapter = adapter_b.bind(env, self.adapter.as_obj())?;
+            let recycler_adapter = recycler_b.bind(env, self.adapter.as_obj())?;
+            adapter.set_itemCount(env, count as jint)?;
             for update in updates {
-                let result = match update {
+                match update {
                     ListUpdate::Remove { index, count } => recycler_adapter
-                        .notify_item_range_removed(env, index as jint, count as jint),
+                        .notifyItemRangeRemoved(env, index as jint, count as jint)?,
                     ListUpdate::Insert { index, count } => recycler_adapter
-                        .notify_item_range_inserted(env, index as jint, count as jint),
+                        .notifyItemRangeInserted(env, index as jint, count as jint)?,
                     ListUpdate::Move { from, to } => {
-                        recycler_adapter.notify_item_moved(env, from as jint, to as jint)
+                        recycler_adapter.notifyItemMoved(env, from as jint, to as jint)?
                     }
                     ListUpdate::Change { index, count } => {
-                        adapter.notify_content_changed(env, index as jint, count as jint)
+                        adapter.notifyContentChanged(env, index as jint, count as jint)?
                     }
-                };
-                check(env, result, "notify RecyclerView adapter");
+                }
             }
+            Ok(())
         });
         if let Some(request) = self
             .scroll
@@ -315,7 +357,10 @@ impl<I: Clone + 'static, Comp: ListComparator<I>> Adapter<I, Comp> {
                 .as_ref()
                 .is_some_and(|scroll| scroll.has_pending_request()),
         ) {
-            self.adapter.call_void("pinToStart", "()V", &[]);
+            with_env_checked("KaleListAdapter.pinToStart", |env| {
+                let adapter_b = adapter_binding(env)?;
+                adapter_b.bind(env, self.adapter.as_obj())?.pinToStart(env)
+            });
         }
         true
     }
@@ -345,16 +390,18 @@ fn setup_list<I, L, Comp>(
     Comp: ListComparator<I> + 'static,
 {
     let horizontal = orientation == ListOrientation::Horizontal;
-    let adapter = JavaObject::construct(ADAPTER_CLASS, "(Z)V", &[JValue::Bool(horizontal)]);
-    let recycler = RecyclerView(
-        adapter
-            .call_object(
-                "createView",
-                "(Landroid/content/Context;)Landroidx/recyclerview/widget/RecyclerView;",
-                &[JValue::Object(super::activity(ctx).as_obj())],
-            )
-            .expect("createView returns a RecyclerView"),
-    );
+    let activity = super::activity(ctx);
+    let (adapter, recycler) = with_env_checked("KaleListAdapter.createView", |env| {
+        let binding = adapter_binding(env)?;
+        let adapter_local = binding.new(env, horizontal)?.auto();
+        let adapter = JavaObject::new(env, &adapter_local);
+        let rv_local = binding
+            .bind(env, adapter.as_obj())?
+            .createView(env, activity.as_obj())?
+            .expect("createView returns a RecyclerView")
+            .auto();
+        Ok((adapter, RecyclerView(JavaObject::new(env, &rv_local))))
+    });
     let waker = ctx
         .use_context(&TICK_WAKER)
         .expect("component must be set up under a KaleActivity")
@@ -378,37 +425,49 @@ fn setup_list<I, L, Comp>(
 
     // A thin pointer to the fat `Rc<dyn _>` fits the Java `long` field.
     let handle = Box::into_raw(Box::new(host.clone() as Rc<dyn AdapterHost>));
-    adapter.set_long_field("nativeHandle", handle as jlong);
-    if swipe && !horizontal {
-        adapter.call_void("setSwipeEnabled", "(Z)V", &[JValue::Bool(true)]);
-    }
+    with_env_checked("KaleListAdapter.setup", |env| {
+        let binding = adapter_binding(env)?;
+        let receiver = binding.bind(env, adapter.as_obj())?;
+        receiver.set_nativeHandle(env, handle as jlong)?;
+        if swipe && !horizontal {
+            receiver.setSwipeEnabled(env, true)?;
+        }
+        Ok(())
+    });
     ctx.on_cleanup({
         let adapter = adapter.clone();
         move || {
-            adapter.set_long_field("nativeHandle", 0);
-            if swipe && !horizontal {
-                adapter.call_void("setSwipeEnabled", "(Z)V", &[JValue::Bool(false)]);
-            }
+            with_env_checked("KaleListAdapter.cleanup", |env| {
+                let binding = adapter_binding(env)?;
+                let receiver = binding.bind(env, adapter.as_obj())?;
+                receiver.set_nativeHandle(env, 0)?;
+                if swipe && !horizontal {
+                    receiver.setSwipeEnabled(env, false)?;
+                }
+                Ok(())
+            });
             // Drops the rows, disposing their components.
             drop(unsafe { Box::from_raw(handle) });
         }
     });
 
     if let Some(scroll) = scroll {
-        with_env(|env| {
-            let result = env.set_field(
-                adapter.as_obj(),
-                jni::jni_str!("reportScroll"),
-                jni::jni_sig!("Z"),
-                JValue::Bool(true),
-            );
-            check(env, result, "reportScroll");
-            let adapter = adapter.clone();
-            ctx.create_effect(move |_, _: Option<()>| {
-                scroll.watch();
-                adapter.call_void("scheduleScrollReport", "()V", &[]);
+        with_env_checked("KaleListAdapter.reportScroll", |env| {
+            let binding = adapter_binding(env)?;
+            binding
+                .bind(env, adapter.as_obj())?
+                .set_reportScroll(env, true)
+        });
+        let adapter = adapter.clone();
+        ctx.create_effect(move |_, _: Option<()>| {
+            scroll.watch();
+            with_env_checked("KaleListAdapter.scheduleScrollReport", |env| {
+                let binding = adapter_binding(env)?;
+                binding
+                    .bind(env, adapter.as_obj())?
+                    .scheduleScrollReport(env)
             });
-        })
+        });
     }
 
     // Bumped when an update has to wait for the RecyclerView's layout to end,
@@ -432,36 +491,9 @@ fn setup_list<I, L, Comp>(
 }
 
 pub(crate) fn register_natives(env: &mut Env) {
-    register(
-        env,
-        ADAPTER_CLASS,
-        &[
-            (
-                "nativeBind",
-                "(JJLandroid/view/View;I)J",
-                native_bind as *mut c_void,
-            ),
-            ("nativeScroll", "(JIIIFZZZ)V", native_scroll as *mut c_void),
-            ("nativeRelease", "(JJ)V", native_release as *mut c_void),
-            (
-                "nativeStartSwipe",
-                "(JJ)Ljava/lang/String;",
-                native_start_swipe as *mut c_void,
-            ),
-            (
-                "nativeFinishSwipe",
-                "(JJ)Z",
-                native_finish_swipe as *mut c_void,
-            ),
-        ],
-    );
-    // Both adapter bindings must resolve with the app loader, including when
-    // the list updates from the native looper.
-    let class = app_class(ADAPTER_CLASS).expect("KaleListAdapter registered");
-    let loader = class.get_class_loader(env);
-    let loader = check(env, loader, "KaleListAdapter class loader").auto();
-    let result = KaleListAdapterAPI::get(env, &LoaderContext::Loader(&loader));
-    check(env, result, "initialize KaleListAdapter binding");
+    let _ = checked(env, "KaleListAdapter", adapter_binding);
+    let _ = checked(env, "RecyclerView$Adapter", recycler_adapter_binding);
+    let _ = checked(env, "RecyclerView", recycler_view_binding);
 }
 
 /// The `handle` must come from [`setup_list`] and not yet be cleaned up; the
@@ -472,16 +504,18 @@ unsafe fn host_from_handle<'a>(handle: jlong) -> &'a dyn AdapterHost {
 
 extern "system" fn native_bind(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     row: jlong,
     frame: JObject,
     position: jint,
 ) -> jlong {
+    let _guard = java::callback_loader(&class);
     unsafe { host_from_handle(handle) }.bind(row, &frame, position as usize)
 }
 
-extern "system" fn native_release(_env: EnvUnowned, _class: JClass, handle: jlong, row: jlong) {
+extern "system" fn native_release(_env: EnvUnowned, class: JClass, handle: jlong, row: jlong) {
+    let _guard = java::callback_loader(&class);
     unsafe { host_from_handle(handle) }.release(row);
 }
 
@@ -512,10 +546,11 @@ extern "system" fn native_scroll(
 
 extern "system" fn native_start_swipe(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     row: jlong,
 ) -> jstring {
+    let _guard = java::callback_loader(&class);
     let Some(title) = unsafe { host_from_handle(handle) }.start_swipe(row) else {
         return std::ptr::null_mut();
     };
@@ -527,9 +562,10 @@ extern "system" fn native_start_swipe(
 
 extern "system" fn native_finish_swipe(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     row: jlong,
 ) -> jboolean {
+    let _guard = java::callback_loader(&class);
     unsafe { host_from_handle(handle) }.finish_swipe(row)
 }

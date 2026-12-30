@@ -2,20 +2,34 @@
 //! `io.cloudwalkerlabs.kale.KaleCanvasView` (`android.graphics.Canvas`).
 
 use crate::android::JavaObject;
-use crate::android::java::{app_class, check, keep_app_class, with_env};
+use crate::android::bindings::{KaleCanvasView, View};
+use crate::android::java::{self, with_env, with_env_checked};
 use crate::widgets::{
     self, CanvasSize, Color, DrawContext, LineCap, LineJoin, Modifier, NativeView, Path,
     PathSegment, Point, Rect, StrokeStyle, WithModifier,
 };
-use jni::objects::{JClass, JObject, JValue};
-use jni::strings::JNIString;
+use jni::objects::{JClass, JObject};
+use jni::refs::IntoAuto;
 use jni::sys::{jfloat, jlong};
-use jni::{Env, EnvUnowned, NativeMethod};
+use jni::{Env, EnvUnowned};
 use kale_core::{Component, FunctionTracker, SetupContext};
 use std::ffi::c_void;
 use std::rc::Rc;
+use std::sync::Arc;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleCanvasView";
+const NATIVES: &[(&str, &str, *mut c_void)] = &[(
+    "nativeDraw",
+    "(JLandroid/graphics/Canvas;FF)V",
+    native_draw as *mut c_void,
+)];
+
+fn try_canvas_binding(env: &mut Env) -> Option<Arc<KaleCanvasView>> {
+    java::try_app_binding_with_natives::<KaleCanvasView>(env, NATIVES)
+}
+
+fn canvas_binding(env: &mut Env) -> jni::errors::Result<Arc<KaleCanvasView>> {
+    java::app_binding_with_natives::<KaleCanvasView>(env, NATIVES)
+}
 
 const OP_SAVE: i32 = 1;
 const OP_RESTORE: i32 = 2;
@@ -240,27 +254,18 @@ impl DrawContext for EncodedCanvas<'_> {
 /// app's Android AAR. Missing classes are ignored during `JNI_OnLoad` so apps
 /// pinned to an older AAR that never mount a [`Canvas`] continue to start up.
 pub(crate) fn try_register_natives(env: &mut Env) {
-    let Ok(found) = env.find_class(JNIString::new(CLASS)) else {
-        let _ = env.exception_clear();
-        return;
-    };
-    let name = JNIString::new("nativeDraw");
-    let sig = JNIString::new("(JLandroid/graphics/Canvas;FF)V");
-    let methods =
-        [unsafe { NativeMethod::from_raw_parts(&name, &sig, native_draw as *mut c_void) }];
-    let result = unsafe { env.register_native_methods(&found, &methods) };
-    check(env, result, CLASS);
-    keep_app_class(env, CLASS, &found);
+    let _ = try_canvas_binding(env);
 }
 
 extern "system" fn native_draw(
     _env: EnvUnowned,
-    _class: JClass,
+    class: JClass,
     handle: jlong,
     canvas: JObject,
     width_dp: jfloat,
     height_dp: jfloat,
 ) {
+    let _guard = java::callback_loader(&class);
     if handle == 0 {
         return;
     }
@@ -275,29 +280,16 @@ extern "system" fn native_draw(
         return;
     }
 
-    with_env(|env| {
-        let int_arr = env.new_int_array(encoded.ints.len());
-        let int_arr = check(env, int_arr, "canvas int array");
-        let int_res = int_arr.set_region(env, 0, &encoded.ints);
-        check(env, int_res, "set canvas int array");
-        let float_arr = env.new_float_array(encoded.floats.len());
-        let float_arr = check(env, float_arr, "canvas float array");
-        let float_res = float_arr.set_region(env, 0, &encoded.floats);
-        check(env, float_res, "set canvas float array");
+    with_env_checked("KaleCanvasView.replay", |env| {
+        let int_arr = env.new_int_array(encoded.ints.len())?.auto();
+        int_arr.set_region(env, 0, &encoded.ints)?;
+        let float_arr = env.new_float_array(encoded.floats.len())?.auto();
+        float_arr.set_region(env, 0, &encoded.floats)?;
 
-        let result = env.call_method(
-            state.view.as_obj(),
-            jni::jni_str!("replay"),
-            jni::jni_sig!("(Landroid/graphics/Canvas;[I[F)V"),
-            &[
-                JValue::Object(&canvas),
-                JValue::Object(&int_arr),
-                JValue::Object(&float_arr),
-            ],
-        );
-        check(env, result, "KaleCanvasView.replay");
-        env.delete_local_ref(int_arr);
-        env.delete_local_ref(float_arr);
+        let binding = canvas_binding(env)?;
+        binding
+            .bind(env, state.view.as_obj())?
+            .replay(env, &canvas, &int_arr, &float_arr)
     });
 }
 
@@ -321,14 +313,18 @@ impl widgets::Canvas for Canvas {
         Self(
             NativeView::from_parts(
                 |ctx| {
-                    if app_class(CLASS).is_none() {
+                    let activity = super::activity(ctx);
+                    let Some(binding) = with_env(try_canvas_binding) else {
                         panic!(
-                            "Canvas requires Java class `{CLASS}`, which was not found in the \
-                             Android AAR at startup; update `io.cloudwalkerlabs.kale:android-lib` \
-                             to a version that includes KaleCanvasView"
+                            "Canvas requires Java class `io.cloudwalkerlabs.kale.KaleCanvasView`, \
+                             which was not found in the Android AAR; update \
+                             `io.cloudwalkerlabs.kale:android-lib` to a version that includes KaleCanvasView"
                         );
-                    }
-                    super::CanvasView(super::new_view(ctx, CLASS))
+                    };
+                    with_env_checked("KaleCanvasView.<init>", |env| {
+                        let obj = binding.new(env, activity.as_obj())?.auto();
+                        Ok(super::CanvasView(JavaObject::new(env, &obj)))
+                    })
                 },
                 JavaObject::from,
                 |_, _| {},
@@ -338,7 +334,10 @@ impl widgets::Canvas for Canvas {
             .bind_setup(move |view, ctx| {
                 let invalidate_view = view.0.clone();
                 let tracker = ctx.create_fn_tracking(move || {
-                    invalidate_view.call_void("invalidate", "()V", &[]);
+                    with_env_checked("View.invalidate", |env| {
+                        let view_b = java::system_binding::<View>(env)?;
+                        view_b.bind(env, invalidate_view.as_obj())?.invalidate(env)
+                    });
                 });
                 let state = Box::new(AndroidCanvasState {
                     view: view.0.clone(),
@@ -346,10 +345,20 @@ impl widgets::Canvas for Canvas {
                     tracker,
                 });
                 let handle = Box::into_raw(state);
-                view.set_long_field("nativeHandle", handle as jlong);
+                with_env_checked("KaleCanvasView.nativeHandle", |env| {
+                    let binding = canvas_binding(env)?;
+                    binding
+                        .bind(env, view.as_obj())?
+                        .set_nativeHandle(env, handle as jlong)
+                });
                 let cleanup_view = view.0.clone();
                 ctx.on_cleanup(move || {
-                    cleanup_view.set_long_field("nativeHandle", 0);
+                    with_env_checked("KaleCanvasView.nativeHandle", |env| {
+                        let binding = canvas_binding(env)?;
+                        binding
+                            .bind(env, cleanup_view.as_obj())?
+                            .set_nativeHandle(env, 0)
+                    });
                     drop(unsafe { Box::from_raw(handle) });
                 });
             }),

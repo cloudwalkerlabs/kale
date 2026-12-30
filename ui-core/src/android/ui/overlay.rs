@@ -1,50 +1,41 @@
-use crate::android::callback::new_callback;
+use crate::android::bindings::{KaleDialogs, ToastHandle};
+use crate::android::callback::{self, new_callback, release_callback};
 use crate::android::{JavaObject, java};
 use crate::widgets::{
     Alert, AlertActionRole, AlertPlatform, ContextMenu, ContextMenuPlatform, HostedView,
     NativeView, Sheet, SheetPlatform, ToastHost, ToastPlatform, bind_sheet, row_content,
 };
 use jni::Env;
-use jni::objects::{JObject, JValue};
+use jni::objects::{JObject, JString};
+use jni::refs::IntoAuto;
 use kale_core::{SetupContext, Signal};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-const CLASS: &str = "io/cloudwalkerlabs/kale/KaleDialogs";
-
-pub(crate) fn register_class(env: &mut Env) {
-    crate::android::app::register(env, CLASS, &[]);
-}
-
-fn new_string_array<'a>(env: &mut Env<'a>, items: &[String]) -> jni::objects::JObjectArray<'a> {
-    let string_class = env.find_class(jni::jni_str!("java/lang/String"));
-    let string_class = java::check(env, string_class, "String");
-    let array = env.new_object_array(items.len() as i32, &string_class, JObject::null());
-    let array = java::check(env, array, "String[]");
+fn new_string_array<'a>(
+    env: &mut Env<'a>,
+    items: &[String],
+) -> jni::errors::Result<jni::objects::JObjectArray<'a>> {
+    let string_class = env.find_class(jni::jni_str!("java/lang/String"))?.auto();
+    let array = env.new_object_array(items.len() as i32, &*string_class, JObject::null())?;
     for (index, text) in items.iter().enumerate() {
-        let jstr = env.new_string(text);
-        let jstr = java::check(env, jstr, "alert/menu label");
-        let res = array.set_element(env, index, &jstr);
-        java::check(env, res, "set String[]");
-        env.delete_local_ref(jstr);
+        let jstr = env.new_string(text)?.auto();
+        array.set_element(env, index, &*jstr)?;
     }
-    env.delete_local_ref(string_class);
-    array
+    Ok(array)
 }
 
 fn new_callback_array<'a>(
     env: &mut Env<'a>,
     callbacks: &[JavaObject],
-) -> jni::objects::JObjectArray<'a> {
-    let cb_class =
-        java::app_class(crate::android::callback::CLASS).expect("NativeCallback class registered");
-    let array = env.new_object_array(callbacks.len() as i32, &**cb_class, JObject::null());
-    let array = java::check(env, array, "NativeCallback[]");
+) -> jni::errors::Result<jni::objects::JObjectArray<'a>> {
+    let cb_binding = callback::binding(env);
+    let cb_class = cb_binding.class(env)?;
+    let array = env.new_object_array(callbacks.len() as i32, &*cb_class, JObject::null())?;
     for (index, cb) in callbacks.iter().enumerate() {
-        let res = array.set_element(env, index, cb.as_obj());
-        java::check(env, res, "set NativeCallback[]");
+        array.set_element(env, index, cb.as_obj())?;
     }
-    array
+    Ok(array)
 }
 
 struct AndroidAlertHandle {
@@ -61,9 +52,9 @@ impl AndroidAlertHandle {
 
     fn release_callbacks(&self) {
         for cb in &self.callbacks {
-            cb.call_void("release", "()V", &[]);
+            release_callback(cb);
         }
-        self.on_dismiss.call_void("release", "()V", &[]);
+        release_callback(&self.on_dismiss);
     }
 }
 
@@ -122,44 +113,29 @@ impl AlertPlatform for super::platform::Android {
                     }
                 });
 
-                let dialog = {
-                    java::with_env(|env| {
-                    let j_title = env.new_string(title.read());
-                    let j_title = java::check(env, j_title, "alert title");
-                    let j_message = env.new_string(message.read());
-                    let j_message = java::check(env, j_message, "alert message");
-                    let j_labels = new_string_array(env, &labels);
-                    let j_roles = env.new_int_array(roles.len());
-                    let j_roles = java::check(env, j_roles, "alert roles");
-                    java::check(
-                        env,
-                        j_roles.set_region(env, 0, &roles),
-                        "set alert roles",
-                    );
-                    let j_callbacks = new_callback_array(env, &callbacks);
-                    let dialog = java::call_static_object(
-                        CLASS,
-                        "showAlert",
-                        "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[I[Lio/cloudwalkerlabs/kale/NativeCallback;Lio/cloudwalkerlabs/kale/NativeCallback;)Landroid/app/AlertDialog;",
-                        &[
-                            JValue::Object(activity.as_obj()),
-                            JValue::Object(&j_title),
-                            JValue::Object(&j_message),
-                            JValue::Object(&j_labels),
-                            JValue::Object(&j_roles),
-                            JValue::Object(&j_callbacks),
-                            JValue::Object(on_dismiss.as_obj()),
-                        ],
-                    )
-                    .expect("showAlert returned null");
-                    env.delete_local_ref(j_title);
-                    env.delete_local_ref(j_message);
-                    env.delete_local_ref(j_labels);
-                    env.delete_local_ref(j_roles);
-                    env.delete_local_ref(j_callbacks);
-                    dialog
-                    })
-                };
+                let dialog = java::with_env_checked("KaleDialogs.showAlert", |env| {
+                    let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                    let j_title = env.new_string(title.read())?.auto();
+                    let j_message = env.new_string(message.read())?.auto();
+                    let j_labels = new_string_array(env, &labels)?.auto();
+                    let j_roles = env.new_int_array(roles.len())?.auto();
+                    j_roles.set_region(env, 0, &roles)?;
+                    let j_callbacks = new_callback_array(env, &callbacks)?.auto();
+                    let dialog = dialogs
+                        .showAlert(
+                            env,
+                            activity.as_obj(),
+                            &j_title,
+                            &j_message,
+                            &j_labels,
+                            &j_roles,
+                            &j_callbacks,
+                            on_dismiss.as_obj(),
+                        )?
+                        .and_then(|obj| JavaObject::from_local(env, obj))
+                        .expect("showAlert returned null");
+                    Ok(dialog)
+                });
 
                 *active.borrow_mut() = Some(AndroidAlertHandle {
                     dialog,
@@ -196,20 +172,21 @@ impl SheetPlatform for super::platform::Android {
                         on_native_dismiss();
                     }
                 });
-                let dialog = java::call_static_object(
-                    CLASS,
-                    "showSheet",
-                    "(Landroid/app/Activity;Landroid/view/View;FZZLio/cloudwalkerlabs/kale/NativeCallback;)Landroid/app/Dialog;",
-                    &[
-                        JValue::Object(activity.as_obj()),
-                        JValue::Object(view.as_obj()),
-                        JValue::Float(peek_height_dp),
-                        JValue::Bool(start_expanded),
-                        JValue::Bool(draggable),
-                        JValue::Object(on_dismiss.as_obj()),
-                    ],
-                )
-                .expect("showSheet returned null");
+                let dialog = java::with_env_checked("KaleDialogs.showSheet", |env| {
+                    let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                    Ok(dialogs
+                        .showSheet(
+                            env,
+                            activity.as_obj(),
+                            view.as_obj(),
+                            peek_height_dp,
+                            start_expanded,
+                            draggable,
+                            on_dismiss.as_obj(),
+                        )?
+                        .and_then(|obj| JavaObject::from_local(env, obj))
+                        .expect("showSheet returned null"))
+                });
                 AndroidSheetHandle {
                     dialog,
                     on_dismiss,
@@ -219,7 +196,7 @@ impl SheetPlatform for super::platform::Android {
             |handle| {
                 handle.dismissed.set(true);
                 handle.dialog.call_void("dismiss", "()V", &[]);
-                handle.on_dismiss.call_void("release", "()V", &[]);
+                release_callback(&handle.on_dismiss);
             },
         );
     }
@@ -251,27 +228,15 @@ impl ContextMenuPlatform for super::platform::Android {
                         new_callback(move || on_press())
                     })
                     .collect();
-                {
-                    java::with_env(|env| {
-                    let j_labels = new_string_array(env, &labels);
-                    let j_callbacks = new_callback_array(env, &callbacks);
-                    java::call_static_void(
-                        CLASS,
-                        "attachContextMenu",
-                        "(Landroid/view/View;[Ljava/lang/String;[Lio/cloudwalkerlabs/kale/NativeCallback;)V",
-                        &[
-                            JValue::Object(view.as_obj()),
-                            JValue::Object(&j_labels),
-                            JValue::Object(&j_callbacks),
-                        ],
-                    );
-                    env.delete_local_ref(j_labels);
-                    env.delete_local_ref(j_callbacks);
-                    })
-                }
+                java::with_env_checked("KaleDialogs.attachContextMenu", |env| {
+                    let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                    let j_labels = new_string_array(env, &labels)?.auto();
+                    let j_callbacks = new_callback_array(env, &callbacks)?.auto();
+                    dialogs.attachContextMenu(env, view.as_obj(), &j_labels, &j_callbacks)
+                });
                 ctx.on_cleanup(move || {
                     for cb in callbacks {
-                        cb.call_void("release", "()V", &[]);
+                        release_callback(&cb);
                     }
                     drop(host);
                 });
@@ -286,6 +251,13 @@ impl ContextMenuPlatform for super::platform::Android {
     }
 }
 
+fn dismiss_toast(handle: &JavaObject) {
+    java::with_env_checked("ToastHandle.dismiss", |env| {
+        let binding = java::app_binding::<ToastHandle>(env)?;
+        binding.bind(env, handle.as_obj())?.dismiss(env)
+    });
+}
+
 impl ToastPlatform for super::platform::Android {
     fn mount_toast_host(ctx: &mut SetupContext, host: ToastHost<Self>) {
         let activity = super::activity(ctx);
@@ -297,20 +269,25 @@ impl ToastPlatform for super::platform::Android {
             let active = active.clone();
             move || {
                 if let Some(handle) = active.borrow_mut().take() {
-                    handle.call_void("dismiss", "()V", &[]);
+                    dismiss_toast(&handle);
                 }
             }
         });
 
         ctx.create_effect(move |_, _| {
             if let Some(prev) = active.borrow_mut().take() {
-                prev.call_void("dismiss", "()V", &[]);
+                dismiss_toast(&prev);
             }
             let Some(item) = current.read() else {
                 return;
             };
             let toast_id = item.id;
-            let duration_ms = item.toast.duration.as_duration().as_millis().min(i64::MAX as u128) as i64;
+            let duration_ms = item
+                .toast
+                .duration
+                .as_duration()
+                .as_millis()
+                .min(i64::MAX as u128) as i64;
             let on_action = item.toast.action.as_ref().map(|_| {
                 let controller_cb = controller.clone();
                 new_callback(move || {
@@ -324,40 +301,30 @@ impl ToastPlatform for super::platform::Android {
                 })
             };
 
-            let handle = java::with_env(|env| {
-                let j_msg = env.new_string(&item.toast.message);
-                let j_msg = java::check(env, j_msg, "toast message");
-                let j_action = item.toast.action.as_ref().map(|a| {
-                    let s = env.new_string(&a.label);
-                    java::check(env, s, "toast action label")
-                });
-                let null = JObject::null();
-                let action_obj: &JObject = match &j_action {
-                    Some(s) => s,
-                    None => &null,
-                };
-                let on_action_obj: &JObject = match &on_action {
-                    Some(cb) => cb.as_obj(),
-                    None => &null,
-                };
-                let res = java::call_static_object(
-                    CLASS,
-                    "showToast",
-                    "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;JLio/cloudwalkerlabs/speck/NativeCallback;Lio/cloudwalkerlabs/speck/NativeCallback;)Lio/cloudwalkerlabs/speck/SpeckDialogs$ToastHandle;",
-                    &[
-                        JValue::Object(activity.as_obj()),
-                        JValue::Object(&j_msg),
-                        JValue::Object(action_obj),
-                        JValue::Long(duration_ms),
-                        JValue::Object(on_action_obj),
-                        JValue::Object(on_dismiss.as_obj()),
-                    ],
-                );
-                env.delete_local_ref(j_msg);
-                if let Some(s) = j_action {
-                    env.delete_local_ref(s);
-                }
-                res
+            let handle = java::with_env_checked("KaleDialogs.showToast", |env| {
+                let dialogs = java::app_binding::<KaleDialogs>(env)?;
+                let j_msg = env.new_string(&item.toast.message)?.auto();
+                let j_action = item
+                    .toast
+                    .action
+                    .as_ref()
+                    .map(|a| env.new_string(&a.label).map(IntoAuto::auto))
+                    .transpose()?;
+                let null_str = JString::null();
+                let action_str = j_action.as_deref().unwrap_or(&null_str);
+                let null_obj = JObject::null();
+                let on_action_obj = on_action.as_ref().map_or(&null_obj, JavaObject::as_obj);
+                Ok(dialogs
+                    .showToast(
+                        env,
+                        activity.as_obj(),
+                        &j_msg,
+                        action_str,
+                        duration_ms,
+                        on_action_obj,
+                        on_dismiss.as_obj(),
+                    )?
+                    .and_then(|obj| JavaObject::from_local(env, obj)))
             });
             if let Some(handle) = handle {
                 *active.borrow_mut() = Some(handle);

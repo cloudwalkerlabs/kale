@@ -5,7 +5,7 @@ use jni::{
     ids::{JFieldID, JMethodID, JStaticFieldID, JStaticMethodID},
     objects::{JClass, JObject},
     refs::{Auto, IntoAuto, LoaderContext, Weak},
-    signature::{FieldSignature, JavaType, MethodSignature},
+    signature::{FieldSignature, JavaType, MethodSignature, Primitive},
     strings::JNIStr,
 };
 use std::{marker::PhantomData, sync::OnceLock};
@@ -24,14 +24,38 @@ pub struct Receiver<'a, const N: usize> {
 }
 
 impl<const N: usize> ClassBinding<N> {
+    /// Wrap an already resolved class in a weak reference with `N` cache slots.
+    pub fn from_class(env: &mut Env, class: &JClass) -> Result<Self> {
+        Ok(Self {
+            class: env.new_weak_ref(class)?,
+            slots: std::array::from_fn(|_| OnceLock::new()),
+        })
+    }
+
     /// Resolve a binary class name, such as `java.lang.Math`, in this loader.
     /// The binding has room for `N` distinct descriptors.
     pub fn load(env: &mut Env, loader: &LoaderContext, name: &JNIStr) -> Result<Self> {
         let class = loader.load_class(env, name, false)?.auto();
-        Ok(Self {
-            class: env.new_weak_ref(&*class)?,
-            slots: std::array::from_fn(|_| OnceLock::new()),
-        })
+        Self::from_class(env, &class)
+    }
+
+    /// Promote the weak class reference to a local reference for the current
+    /// JNI frame. Returns [`Error::ObjectFreed`] once the class has been
+    /// collected.
+    pub fn class<'local>(&self, env: &mut Env<'local>) -> Result<Auto<'local, JClass<'local>>> {
+        self.class
+            .upgrade_local(env)?
+            .map(IntoAuto::auto)
+            .ok_or(Error::ObjectFreed)
+    }
+
+    /// Check whether `object` is a non-null instance of this binding's class.
+    pub fn is_instance_of(&self, env: &mut Env, object: &JObject) -> Result<bool> {
+        if object.is_null() {
+            return Ok(false);
+        }
+        let class = self.class(env)?;
+        env.is_instance_of(object, &*class)
     }
 
     /// Check the receiver once and borrow it for subsequent instance calls.
@@ -39,7 +63,7 @@ impl<const N: usize> ClassBinding<N> {
         if object.is_null() {
             return Err(Error::NullPtr("Java receiver"));
         }
-        let class = self.promote(env)?;
+        let class = self.class(env)?;
         if !env.is_instance_of(object, &*class)? {
             return Err(Error::WrongObjectType);
         }
@@ -50,10 +74,7 @@ impl<const N: usize> ClassBinding<N> {
     }
 
     fn promote<'local>(&self, env: &mut Env<'local>) -> Result<Auto<'local, JClass<'local>>> {
-        self.class
-            .upgrade_local(env)?
-            .map(IntoAuto::auto)
-            .ok_or(Error::ObjectFreed)
+        self.class(env)
     }
 }
 
@@ -118,6 +139,10 @@ impl Resolved {
     }
 }
 
+fn type_matches(signature: JavaType, provided: JavaType) -> bool {
+    signature == provided || (signature == JavaType::Array && provided == JavaType::Object)
+}
+
 fn next_descriptor(rest: &str) -> Option<(Option<&str>, &str)> {
     match *rest.as_bytes().first()? {
         b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => Some((None, &rest[1..])),
@@ -128,7 +153,8 @@ fn next_descriptor(rest: &str) -> Option<(Option<&str>, &str)> {
         b'[' => {
             let dims = rest.bytes().take_while(|&b| b == b'[').count();
             let (_, tail) = next_descriptor(&rest[dims..])?;
-            Some((None, tail))
+            let array_desc = &rest[..rest.len() - tail.len()];
+            Some((Some(array_desc), tail))
         }
         _ => None,
     }
@@ -143,7 +169,7 @@ fn object_parameter_names<'a>(
     for (index, &ty) in types.iter().enumerate() {
         let (object_name, tail) = next_descriptor(rest).ok_or(Error::WrongObjectType)?;
         rest = tail;
-        if ty == JavaType::Object {
+        if matches!(ty, JavaType::Object | JavaType::Array) {
             let name = object_name.ok_or(Error::WrongObjectType)?;
             // Every non-null JNI object reference is an instance of java.lang.Object.
             if name != "java/lang/Object" {
@@ -154,7 +180,7 @@ fn object_parameter_names<'a>(
     Ok(names)
 }
 
-// Resolve reference parameters once through
+// Resolve reference and array parameters once through
 // the declaring class's loader, including the bootstrap loader (null).
 fn parameters(
     env: &mut Env,
@@ -162,7 +188,10 @@ fn parameters(
     signature: &JNIStr,
     types: &[JavaType],
 ) -> Result<Parameters> {
-    if !types.contains(&JavaType::Object) {
+    if !types
+        .iter()
+        .any(|ty| matches!(ty, JavaType::Object | JavaType::Array))
+    {
         return Ok(Box::default());
     }
     let sig = signature.to_str();
@@ -217,12 +246,14 @@ macro_rules! method {
                 let $class = binding.promote(env)?;
                 let signature = &self.signature;
                 let values = A::into_values(args);
-                if signature.ret() != R::TYPE
+                if !type_matches(signature.ret(), R::TYPE)
+                    || signature.args().len() != values.len()
                     || !signature
                         .args()
                         .iter()
                         .copied()
-                        .eq(values.iter().map(JValue::java_type))
+                        .zip(values.iter().map(JValue::java_type))
+                        .all(|(expected, actual)| type_matches(expected, actual))
                 {
                     return Err(Error::WrongObjectType);
                 }
@@ -259,6 +290,70 @@ method!(
     StaticMethod, get_static_method_id, call_static_method_unchecked
 );
 
+/// A static constructor description with a unique zero-based slot in its
+/// binding.
+pub struct JavaConstructorDescriptor<A> {
+    member: Member,
+    signature: MethodSignature<'static, 'static>,
+    args: PhantomData<fn(A)>,
+}
+
+impl<A> JavaConstructorDescriptor<A> {
+    pub const fn new(slot: usize, signature: MethodSignature<'static, 'static>) -> Self {
+        Self {
+            member: Member {
+                slot,
+                name: jni::jni_str!("<init>"),
+            },
+            signature,
+            args: PhantomData,
+        }
+    }
+
+    pub fn call<'local, const N: usize, const M: usize>(
+        &'static self,
+        env: &mut Env<'local>,
+        binding: &ClassBinding<N>,
+        args: A::Input<'_>,
+    ) -> Result<JObject<'local>>
+    where
+        A: JniArgs<M>,
+    {
+        let class = binding.promote(env)?;
+        let signature = &self.signature;
+        let values = A::into_values(args);
+        if signature.ret() != JavaType::Primitive(Primitive::Void)
+            || signature.args().len() != values.len()
+            || !signature
+                .args()
+                .iter()
+                .copied()
+                .zip(values.iter().map(JValue::java_type))
+                .all(|(expected, actual)| type_matches(expected, actual))
+        {
+            return Err(Error::WrongObjectType);
+        }
+        let resolved = self.member.resolve(binding, || {
+            let id = env.get_method_id(&*class, self.member.name, signature)?;
+            let parameters = parameters(env, &class, signature.sig(), signature.args())?;
+            Ok(Resolved {
+                descriptor: &self.member,
+                id: Id::Method(id),
+                parameters,
+            })
+        })?;
+        let Id::Method(id) = resolved.id else {
+            return Err(Error::WrongObjectType);
+        };
+        resolved.check(env, &values)?;
+        let packed = values.map(|value| value.as_jni());
+        // The constructor ID was resolved for this live class and signature.
+        // The argument count, primitive types and all reference/array classes
+        // were checked before dispatch.
+        unsafe { env.new_object_unchecked(&*class, id, &packed) }
+    }
+}
+
 macro_rules! field {
     ($descriptor:ident, $receiver:ident: $receiver_type:ty, $binding:expr, $class:ident, $target:expr, $id:ident, $lookup:ident, $get:ident, $set:ident) => {
         /// A field description with a unique zero-based slot in its binding.
@@ -287,12 +382,13 @@ macro_rules! field {
                 binding: &'a ClassBinding<N>,
                 class: &JClass,
             ) -> Result<&'a Resolved> {
-                if self.signature.ty() != T::TYPE {
+                if !type_matches(self.signature.ty(), T::TYPE) {
                     return Err(Error::WrongObjectType);
                 }
                 self.member.resolve(binding, || {
                     let id = env.$lookup(class, self.member.name, &self.signature)?;
-                    let parameters = parameters(env, class, self.signature.sig(), &[T::TYPE])?;
+                    let parameters =
+                        parameters(env, class, self.signature.sig(), &[self.signature.ty()])?;
                     Ok(Resolved {
                         descriptor: &self.member,
                         id: Id::$id(id),
@@ -367,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_object_parameter_names_and_skips_arrays_and_java_object() {
+    fn parses_object_and_array_parameter_names_and_skips_java_object() {
         let names = object_parameter_names(
             "(I[Ljava/lang/String;Ljava/lang/Object;[[ILjava/lang/Integer;)Ljava/lang/Double;",
             &[
@@ -379,10 +475,20 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(names, vec![(4, "java/lang/Integer")]);
+        assert_eq!(
+            names,
+            vec![
+                (1, "[Ljava/lang/String;"),
+                (3, "[[I"),
+                (4, "java/lang/Integer"),
+            ]
+        );
 
         let field = object_parameter_names("Ljava/lang/String;", &[JavaType::Object]).unwrap();
         assert_eq!(field, vec![(0, "java/lang/String")]);
+
+        let array_field = object_parameter_names("[I", &[JavaType::Array]).unwrap();
+        assert_eq!(array_field, vec![(0, "[I")]);
 
         let object_field =
             object_parameter_names("Ljava/lang/Object;", &[JavaType::Object]).unwrap();
