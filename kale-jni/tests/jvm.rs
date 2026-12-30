@@ -5,7 +5,7 @@ use jni::{
     Env, EnvUnowned, InitArgsBuilder, JavaVM, NativeMethod,
     errors::{Error, Result},
     jni_sig, jni_str,
-    objects::{JClass, JClassLoader, JObject},
+    objects::{JClass, JClassLoader, JObject, JThread},
     refs::LoaderContext,
     strings::JNIString,
     sys::jint,
@@ -19,7 +19,7 @@ use std::{
     fs,
     process::Command,
     sync::{
-        Arc, OnceLock,
+        Arc, Barrier, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -157,6 +157,78 @@ fn register_reentrant_natives(env: &mut Env, class: &JClass) -> Result<()> {
     let methods =
         [unsafe { NativeMethod::from_raw_parts(&name, &sig, native_trigger as *mut c_void) }];
     unsafe { env.register_native_methods(class, &methods) }
+}
+
+fn check_loader_context(env: &mut Env) -> Result<()> {
+    let registry = LoaderRegistry::new();
+    let thread = JThread::current_thread(env)?;
+    let original = thread.get_context_class_loader(env)?;
+    let loader = env.new_object(jni_str!("Fixture"), jni_sig!("()V"), &[])?;
+    let loader = env.cast_local::<JClassLoader>(loader)?;
+    let binding = registry.get::<ClassName>(env, &LoaderContext::Loader(&loader))?;
+    let object = binding.new(env)?;
+    let context = LoaderContext::FromObject(&object);
+    let first = registry.get::<ClassName>(env, &context)?;
+    let default = registry.get::<ClassName>(env, &LoaderContext::None)?;
+    assert!(Arc::ptr_eq(&first, &default));
+    thread.set_context_class_loader(env, &loader)?;
+    let second = registry.get::<ClassName>(env, &context);
+    let changed = registry.get::<ClassName>(env, &LoaderContext::None);
+    thread.set_context_class_loader(env, &original)?;
+    assert!(!first.is_instance_of(env, &object)?);
+    assert!(second?.is_instance_of(env, &object)?);
+    assert!(Arc::ptr_eq(&changed?, &binding));
+    Ok(())
+}
+
+fn check_registration_retry(env: &mut Env) -> Result<()> {
+    let registry = LoaderRegistry::new();
+    let loader = env.new_object(jni_str!("Fixture"), jni_sig!("()V"), &[])?;
+    let loader = env.cast_local::<JClassLoader>(loader)?;
+    let context = LoaderContext::Loader(&loader);
+    let failed = registry.get_with_natives::<ClassName>(env, &context, |env, _| {
+        let nested = registry.get_with_natives::<ClassName>(env, &context, |_, _| unreachable!());
+        assert!(matches!(nested, Err(Error::IllegalMonitorState)));
+        Err(Error::WrongObjectType)
+    });
+    assert!(matches!(failed, Err(Error::WrongObjectType)));
+    let binding =
+        registry.get_with_natives::<ClassName>(env, &context, register_class_name_natives)?;
+    assert_eq!(binding.nativeDouble(env, 9)?, 18);
+    Ok(())
+}
+
+fn check_concurrent_registration(vm: &JavaVM) -> Result<()> {
+    let registry = LoaderRegistry::new();
+    let loader = vm.with_local_frame(16, |env| {
+        let loader = env.new_object(jni_str!("Fixture"), jni_sig!("()V"), &[])?;
+        env.new_global_ref(&env.cast_local::<JClassLoader>(loader)?)
+    })?;
+    let start = Barrier::new(4);
+    let calls = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                vm.attach_current_thread_for_scope(|env| -> Result<()> {
+                    start.wait();
+                    let binding = registry.get_with_natives::<ClassName>(
+                        env,
+                        &LoaderContext::Loader(&loader),
+                        |env, class| {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            register_class_name_natives(env, class)
+                        },
+                    )?;
+                    assert_eq!(binding.nativeDouble(env, 21)?, 42);
+                    Ok(())
+                })
+                .unwrap();
+            });
+        }
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 fn exercise(env: &mut Env, fixture: &Fixture, round: usize) -> Result<Arc<ClassName>> {
@@ -388,6 +460,9 @@ fn weak_bindings() -> Result<()> {
         .build()
         .unwrap();
     let vm = JavaVM::new(args).unwrap();
+    check_concurrent_registration(&vm)?;
+    vm.with_local_frame(32, check_loader_context)?;
+    vm.with_local_frame(32, check_registration_retry)?;
     let fixture = vm.with_local_frame(16, |env| Fixture::load(env, &LoaderContext::None))?;
     for round in 0..2 {
         let binding = vm.with_local_frame(128, |env| exercise(env, &fixture, round))?;

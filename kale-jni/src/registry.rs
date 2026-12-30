@@ -1,13 +1,14 @@
 use jni::{
     Env,
-    errors::Result,
+    errors::{Error, Result},
     objects::{JClass, JClassLoader},
     refs::{Auto, IntoAuto, LoaderContext, Reference, Weak},
     strings::JNIStr,
 };
 use std::{
     any::{Any, TypeId},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
+    thread::{self, ThreadId},
 };
 
 /// A typed binding produced by [`crate::declare_java_access!`] that can be
@@ -46,6 +47,57 @@ struct LoaderBucket {
     entries: Vec<BindingEntry>,
 }
 
+// A class can be reached through several delegating loaders. Share registration
+// state across those buckets, and keep it alive while a callback is in progress.
+struct Registration {
+    class: Weak<JClass<'static>>,
+    state: Mutex<RegistrationState>,
+    finished: Condvar,
+}
+
+#[derive(Clone, Copy)]
+enum RegistrationState {
+    Pending,
+    Running(ThreadId),
+    Complete,
+}
+
+impl Registration {
+    fn run(&self, register: impl FnOnce() -> Result<()>) -> Result<()> {
+        let current = thread::current().id();
+        let mut state = self.state.lock().unwrap();
+        loop {
+            match *state {
+                RegistrationState::Complete => return Ok(()),
+                RegistrationState::Running(owner) if owner == current => {
+                    return Err(Error::IllegalMonitorState);
+                }
+                RegistrationState::Running(_) => {
+                    state = self.finished.wait(state).unwrap();
+                }
+                RegistrationState::Pending => break,
+            }
+        }
+        *state = RegistrationState::Running(current);
+        drop(state);
+
+        // A failed or unwinding callback must let another caller retry.
+        let mut guard = RegistrationGuard(self, RegistrationState::Pending);
+        register()?;
+        guard.1 = RegistrationState::Complete;
+        Ok(())
+    }
+}
+
+struct RegistrationGuard<'a>(&'a Registration, RegistrationState);
+
+impl Drop for RegistrationGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.state.lock().unwrap() = self.1;
+        self.0.finished.notify_all();
+    }
+}
+
 /// Loader-scoped cache of weak [`JavaBinding`]s.
 ///
 /// The registry holds only weak references to class loaders and loaded classes,
@@ -54,6 +106,7 @@ struct LoaderBucket {
 /// once for each distinct loaded class identity before the binding is used.
 pub struct LoaderRegistry {
     buckets: Mutex<Vec<LoaderBucket>>,
+    registrations: Mutex<Vec<Arc<Registration>>>,
 }
 
 impl Default for LoaderRegistry {
@@ -66,6 +119,7 @@ impl LoaderRegistry {
     pub const fn new() -> Self {
         Self {
             buckets: Mutex::new(Vec::new()),
+            registrations: Mutex::new(Vec::new()),
         }
     }
 
@@ -84,6 +138,9 @@ impl LoaderRegistry {
 
     /// Resolve and weakly cache `B` under `loader`, running `register_natives`
     /// once for each distinct live `JClass` identity before returning.
+    /// Concurrent callers wait for registration. A failed registration can be
+    /// retried. Reentering registration of the same class on the registering
+    /// thread returns [`Error::IllegalMonitorState`].
     pub fn get_with_natives<B: JavaBinding>(
         &self,
         env: &mut Env<'_>,
@@ -110,8 +167,8 @@ impl LoaderRegistry {
     /// Remove any entries whose weak class or class-loader references have been
     /// collected.
     pub fn prune(&self, env: &mut Env<'_>) -> Result<()> {
-        let mut buckets = self.buckets.lock().unwrap();
-        prune_buckets(env, &mut buckets)
+        prune_buckets(env, &mut self.buckets.lock().unwrap())?;
+        prune_registrations(env, &mut self.registrations.lock().unwrap())
     }
 
     fn get_inner<B: JavaBinding>(
@@ -120,38 +177,18 @@ impl LoaderRegistry {
         loader: &LoaderContext<'_, '_>,
         register_natives: Option<impl FnOnce(&mut Env<'_>, &JClass<'_>) -> Result<()>>,
     ) -> Result<Arc<B>> {
-        let owned_loader = match loader {
-            LoaderContext::FromObject(object) if !object.is_null() => {
-                let class = env.get_object_class(object)?.auto();
-                let class_loader = class.get_class_loader(env)?.auto();
-                (!class_loader.is_null()).then_some(class_loader)
-            }
-            _ => None,
+        // Only an explicit loader identifies a stable lookup context. Both
+        // None and FromObject consult the thread context loader first.
+        let LoaderContext::Loader(explicit) = loader else {
+            let class = loader.load_class(env, B::CLASS_NAME, false)?.auto();
+            return self.register_class(env, &class, register_natives);
         };
-        let target_loader: Option<&JClassLoader<'_>> = match loader {
-            LoaderContext::Loader(class_loader) if !class_loader.is_null() => Some(*class_loader),
-            LoaderContext::FromObject(_) => owned_loader.as_deref(),
-            _ => None,
-        };
-        let needs_natives = register_natives.is_some();
-
-        // Fast path: check for a live cached binding under this loader without
-        // invoking any Java code while holding the mutex.
-        if let Some(cached) = self.find_cached::<B>(env, target_loader, needs_natives)? {
+        let target = (!explicit.is_null()).then_some(*explicit);
+        if let Some(cached) = self.find_cached::<B>(env, target, register_natives.is_some())? {
             return Ok(cached);
         }
-
-        // Slow path: load the class outside the lock so Java class loading or
-        // initialization can safely reenter Rust.
         let class = loader.load_class(env, B::CLASS_NAME, false)?.auto();
-        let resolved_loader = if target_loader.is_none() {
-            let class_loader = class.get_class_loader(env)?.auto();
-            (!class_loader.is_null()).then_some(class_loader)
-        } else {
-            None
-        };
-        let bucket_loader = target_loader.or(resolved_loader.as_deref());
-        self.publish_class(env, bucket_loader, &class, register_natives)
+        self.publish_class(env, target, &class, register_natives)
     }
 
     fn find_cached<B: JavaBinding>(
@@ -160,36 +197,42 @@ impl LoaderRegistry {
         target_loader: Option<&JClassLoader<'_>>,
         needs_natives: bool,
     ) -> Result<Option<Arc<B>>> {
-        let mut buckets = self.buckets.lock().unwrap();
-        prune_buckets(env, &mut buckets)?;
+        let buckets = self.buckets.lock().unwrap();
         let Some(bucket_idx) = find_bucket(env, &buckets, target_loader)? else {
             return Ok(None);
         };
-        let bucket = &mut buckets[bucket_idx];
-        let mut found = None;
-        let mut dead_indices = Vec::new();
-        for (idx, entry) in bucket.entries.iter().enumerate() {
-            if entry.type_id != TypeId::of::<B>() {
-                continue;
-            }
-            let alive = entry
-                .class
-                .upgrade_local(env)?
-                .map(IntoAuto::auto)
-                .is_some();
-            if !alive {
-                dead_indices.push(idx);
-                continue;
-            }
-            if !needs_natives || entry.natives_registered {
-                found = entry.binding.clone().downcast::<B>().ok();
-                break;
+        for entry in &buckets[bucket_idx].entries {
+            if entry.type_id == TypeId::of::<B>()
+                && (!needs_natives || entry.natives_registered)
+                && entry
+                    .class
+                    .upgrade_local(env)?
+                    .map(IntoAuto::auto)
+                    .is_some()
+            {
+                return Ok(entry.binding.clone().downcast::<B>().ok());
             }
         }
-        for idx in dead_indices.into_iter().rev() {
-            bucket.entries.swap_remove(idx);
+        Ok(None)
+    }
+
+    fn registration(&self, env: &mut Env, class: &JClass) -> Result<Arc<Registration>> {
+        let mut registrations = self.registrations.lock().unwrap();
+        prune_registrations(env, &mut registrations)?;
+        for registration in registrations.iter() {
+            if let Some(existing) = registration.class.upgrade_local(env)?.map(IntoAuto::auto)
+                && env.is_same_object(&*existing, class)?
+            {
+                return Ok(registration.clone());
+            }
         }
-        Ok(found)
+        let registration = Arc::new(Registration {
+            class: env.new_weak_ref(class)?,
+            state: Mutex::new(RegistrationState::Pending),
+            finished: Condvar::new(),
+        });
+        registrations.push(registration.clone());
+        Ok(registration)
     }
 
     fn publish_class<B: JavaBinding>(
@@ -199,27 +242,11 @@ impl LoaderRegistry {
         class: &JClass<'_>,
         register_natives: Option<impl FnOnce(&mut Env<'_>, &JClass<'_>) -> Result<()>>,
     ) -> Result<Arc<B>> {
-        let needs_natives = register_natives.is_some();
-
-        // Check if this exact class identity already has natives registered
-        // (for instance through a parent class loader or a concurrent load).
-        let already_registered = if needs_natives {
-            let mut buckets = self.buckets.lock().unwrap();
-            prune_buckets(env, &mut buckets)?;
-            has_registered_identity::<B>(env, &buckets, class)?
-        } else {
-            false
-        };
-
-        // Register native methods outside the lock before exposing the binding.
-        let did_register = if let Some(register) = register_natives {
-            if !already_registered {
-                register(env, class)?;
-            }
-            true
-        } else {
-            false
-        };
+        let natives_registered = register_natives.is_some();
+        if let Some(register) = register_natives {
+            self.registration(env, class)?
+                .run(|| register(env, class))?;
+        }
 
         let binding = Arc::new(B::from_class(env, class)?);
         let weak_class = env.new_weak_ref(class)?;
@@ -248,9 +275,7 @@ impl LoaderRegistry {
             if let Some(existing) = entry.class.upgrade_local(env)?.map(IntoAuto::auto)
                 && env.is_same_object(&*existing, class)?
             {
-                if did_register {
-                    entry.natives_registered = true;
-                }
+                entry.natives_registered |= natives_registered;
                 if let Ok(existing_binding) = entry.binding.clone().downcast::<B>() {
                     return Ok(existing_binding);
                 }
@@ -264,7 +289,7 @@ impl LoaderRegistry {
             type_id: TypeId::of::<B>(),
             binding: binding.clone(),
             class: weak_class,
-            natives_registered: did_register,
+            natives_registered,
         });
         Ok(binding)
     }
@@ -320,21 +345,19 @@ fn find_bucket(
     Ok(None)
 }
 
-fn has_registered_identity<B: JavaBinding>(
-    env: &mut Env<'_>,
-    buckets: &[LoaderBucket],
-    class: &JClass<'_>,
-) -> Result<bool> {
-    for bucket in buckets {
-        for entry in &bucket.entries {
-            if entry.type_id == TypeId::of::<B>()
-                && entry.natives_registered
-                && let Some(existing) = entry.class.upgrade_local(env)?.map(IntoAuto::auto)
-                && env.is_same_object(&*existing, class)?
-            {
-                return Ok(true);
-            }
+fn prune_registrations(env: &mut Env, registrations: &mut Vec<Arc<Registration>>) -> Result<()> {
+    let mut i = 0;
+    while i < registrations.len() {
+        if registrations[i]
+            .class
+            .upgrade_local(env)?
+            .map(IntoAuto::auto)
+            .is_some()
+        {
+            i += 1;
+        } else {
+            registrations.swap_remove(i);
         }
     }
-    Ok(false)
+    Ok(())
 }
