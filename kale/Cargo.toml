@@ -48,10 +48,10 @@ kale-ui-core = { workspace = true, features = ["winui"] }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSButton", "NSControl", "NSEvent", "NSView"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSView"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSThread"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry", "NSNotification", "NSString", "NSThread", "block2"] }
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIButton", "UIControl", "UIView"] }

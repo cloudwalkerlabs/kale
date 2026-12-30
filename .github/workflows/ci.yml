@@ -77,6 +77,8 @@ jobs:
         run: cargo check --locked --target aarch64-apple-ios -p kale --test native_view
       - name: check AppKit native view layout and cleanup
         run: cargo run --locked -p kale --example native_view -- --check
+      - name: check AppKit button customization and observer cleanup
+        run: cargo run --locked -p kale --example button_customization -- --check
 
   # The Gradle side of Android: the plugin's unit tests, then a real APK build
   # of the demo through `cargo kale`, which exercises the generated project,

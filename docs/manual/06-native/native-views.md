@@ -123,7 +123,7 @@ Button setup then applies role styling, including the primary accent from the ex
 
 ### Observers and cleanup
 
-On AppKit and Android, `button.on_setup(|ctx, view| ...)` runs once per mount on the UI thread after initial content, styling and bindings. Multiple callbacks run in registration order. The handle is borrowed for the callback and points to the same control as the property setters. Layout may still be pending. Register removal with `ctx.on_cleanup` and clone the handle if removal needs it. Cleanup can run after the parent has detached the control. Keep native access on the UI thread.
+On AppKit and Android, `button.on_setup(|ctx, view| ...)` runs once per mount on the UI thread after initial content, styling and bindings. Multiple callbacks run in registration order. The handle is borrowed for the callback and points to the same control as the property setters. Layout may still be pending. Because `ctx` is `&mut SetupContext`, you can also bind a `Prop` after initial styling (`prop.bind(ctx, view.clone(), signal)`). Register observer removal with `ctx.on_cleanup` and clone the handle if removal needs it. Cleanup can run after the parent has detached the control. Keep native access on the UI thread.
 
 The AppKit check observes `NSViewFrameDidChangeNotification` for just the mounted button and removes the observer token on disposal. On Android, a `ButtonView` wraps a JNI global reference. Clone it for cleanup and use the same listener object for registration and removal. This [Android caller](../../../kale/tests/native_view.rs) takes a factory for an app-supplied `android.text.TextWatcher`.
 

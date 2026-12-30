@@ -13,7 +13,7 @@ use kale_core::{Component, SetupContext, Signal};
 
 const BUTTON_ICON_DP: f32 = 18.0;
 
-type Setup = Box<dyn FnOnce(&SetupContext, &ButtonView)>;
+type Setup = Box<dyn FnOnce(&mut SetupContext, &ButtonView)>;
 
 pub struct Button {
     setup: Vec<Setup>,
@@ -39,9 +39,12 @@ impl Button {
 
     /// Runs once per mount on the UI thread, after the initial bindings,
     /// content and styling. Callbacks run in registration order on the same
-    /// button used by `bind`. Clone the handle for cleanup if needed and
-    /// use [`SetupContext::on_cleanup`] to remove any listeners you install.
-    pub fn on_setup(mut self, setup: impl FnOnce(&SetupContext, &ButtonView) + 'static) -> Self {
+    /// button used by `bind`. Clone the handle if needed for reactive bindings
+    /// or [`SetupContext::on_cleanup`] listener removal.
+    pub fn on_setup(
+        mut self,
+        setup: impl FnOnce(&mut SetupContext, &ButtonView) + 'static,
+    ) -> Self {
         self.setup.push(Box::new(setup));
         self
     }
@@ -345,8 +348,11 @@ impl Component for Button {
                 request_layout(&button_for_content.0);
             });
         }
-        for callback in setup {
-            callback(ctx, &button);
+        if !setup.is_empty() {
+            for callback in setup {
+                callback(ctx, &button);
+            }
+            request_layout(&button.0);
         }
     }
 }

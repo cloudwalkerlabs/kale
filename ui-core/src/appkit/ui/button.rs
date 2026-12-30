@@ -13,7 +13,7 @@ use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 const BUTTON_ICON_PT: f32 = 14.0;
 
-type Setup = Box<dyn FnOnce(&SetupContext, &Retained<NSButton>)>;
+type Setup = Box<dyn FnOnce(&mut SetupContext, &Retained<NSButton>)>;
 
 pub struct Button {
     setup: Vec<Setup>,
@@ -39,11 +39,11 @@ impl Button {
 
     /// Runs once per mount on the UI thread, after the initial bindings,
     /// content and styling. Callbacks run in registration order on the same
-    /// button used by `bind`. Clone the handle for cleanup if needed and
-    /// use [`SetupContext::on_cleanup`] to remove any listeners you install.
+    /// button used by `bind`. Clone the handle if needed for reactive bindings
+    /// or [`SetupContext::on_cleanup`] listener removal.
     pub fn on_setup(
         mut self,
-        setup: impl FnOnce(&SetupContext, &Retained<NSButton>) + 'static,
+        setup: impl FnOnce(&mut SetupContext, &Retained<NSButton>) + 'static,
     ) -> Self {
         self.setup.push(Box::new(setup));
         self

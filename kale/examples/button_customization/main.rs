@@ -35,12 +35,27 @@ fn screen(ctx: &mut SetupContext) {
     let count = ctx.create_signal(0);
     let shortcut = ctx.create_signal(false);
     let archive = archive_button(count, shortcut.clone());
-    let content = Flex::new(FlexProps::default().into_signal()).with_child(|_| archive);
+    let content = Flex::new(
+        FlexProps {
+            align_items: AlignItems::Center,
+            gap: FlexUnit::Absolute(12),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+    .with_child(|_| archive);
     #[cfg(all(target_os = "macos", not(feature = "gtk")))]
     let content = content.with_child(move |_| {
-        Button::new("Toggle ⌘A shortcut", move || {
-            shortcut.update(!shortcut.read())
-        })
+        let label = shortcut.clone().map_value(|enabled| {
+            if enabled {
+                "Disable ⌘A shortcut"
+            } else {
+                "Enable ⌘A shortcut"
+            }
+            .to_owned()
+        });
+        Button::new(label, move || shortcut.update(!shortcut.read()))
     });
+    let content = content.modifier(Modifier::new().paddings(EdgeInsets::all(16)));
     ctx.child(Window::new("Archive", content, 400.0, 100.0));
 }
