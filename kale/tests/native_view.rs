@@ -50,6 +50,42 @@ fn android_button() {
     let _ = Stack::new().child(view);
 }
 
+#[cfg(target_os = "android")]
+#[test]
+fn customize_android_button() {
+    use jni::objects::JValue;
+    use kale::platform::android::{ButtonView, JavaObject};
+
+    const ALL_CAPS: kale::Prop<(), ButtonView, bool> = kale::Prop::new(|button, caps| {
+        button.call_void("setAllCaps", "(Z)V", &[JValue::Bool(caps)]);
+        button.call_void("requestLayout", "()V", &[]);
+    });
+
+    fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) -> Button {
+        button.on_setup(move |ctx, view| {
+            let watcher = make_watcher();
+            let signature = "(Landroid/text/TextWatcher;)V";
+            view.call_void(
+                "addTextChangedListener",
+                signature,
+                &[JValue::Object(watcher.as_obj())],
+            );
+            let view = view.clone();
+            ctx.on_cleanup(move || {
+                view.call_void(
+                    "removeTextChangedListener",
+                    signature,
+                    &[JValue::Object(watcher.as_obj())],
+                );
+            });
+        })
+    }
+
+    // The app supplies the TextWatcher. Building the button needs no JNI environment.
+    let button = Button::new("Archive", || {}).bind(ALL_CAPS, true);
+    let _ = watch(button, || panic!("watcher created before setup"));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn gtk_button() {

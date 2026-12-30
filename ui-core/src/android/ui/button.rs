@@ -13,7 +13,10 @@ use kale_core::{Component, SetupContext, Signal};
 
 const BUTTON_ICON_DP: f32 = 18.0;
 
+type Setup = Box<dyn FnOnce(&SetupContext, &ButtonView)>;
+
 pub struct Button {
+    setup: Vec<Setup>,
     view: NativeView<JavaObject, ButtonView>,
     title: Box<dyn Signal<Value = String>>,
     icon: Option<Box<dyn Signal<Value = VectorAsset>>>,
@@ -22,12 +25,24 @@ pub struct Button {
 }
 
 impl Button {
+    /// Binds a property on the live button. The initial setter runs before
+    /// role and accent styling and before combined title and icon setup.
+    /// Later widget updates can overwrite properties they also manage.
     pub fn bind<FrameworkType: 'static, ValueType: 'static>(
         mut self,
         prop: Prop<FrameworkType, ButtonView, ValueType>,
         value: impl Signal<Value = ValueType> + 'static,
     ) -> Self {
         self.view = self.view.bind(prop, value);
+        self
+    }
+
+    /// Runs once per mount on the UI thread, after the initial bindings,
+    /// content and styling. Callbacks run in registration order on the same
+    /// button used by `bind`. Clone the handle for cleanup if needed and
+    /// use [`SetupContext::on_cleanup`] to remove any listeners you install.
+    pub fn on_setup(mut self, setup: impl FnOnce(&SetupContext, &ButtonView) + 'static) -> Self {
+        self.setup.push(Box::new(setup));
         self
     }
 }
@@ -200,6 +215,7 @@ impl WithModifier for Button {
 impl Component for Button {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            setup,
             view,
             title,
             icon,
@@ -329,12 +345,16 @@ impl Component for Button {
                 request_layout(&button_for_content.0);
             });
         }
+        for callback in setup {
+            callback(ctx, &button);
+        }
     }
 }
 
 impl widgets::Button for Button {
     fn new(title: impl Signal<Value = String> + 'static, on_click: impl Fn() + 'static) -> Self {
         Self {
+            setup: Vec::new(),
             view: crate::android::native_view(move |ctx| {
                 let button = ButtonView(super::new_view(ctx, "android/widget/Button"));
                 let listener = new_callback(on_click);
