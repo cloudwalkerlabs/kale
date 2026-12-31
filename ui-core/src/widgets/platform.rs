@@ -149,6 +149,28 @@ pub trait Platform: 'static {
     /// Replaces the Android activity's back handler. Register during setup or
     /// while the activity is active on the UI thread. Return `true` to consume
     /// back or `false` to let the native dispatcher continue. Other backends
-    /// currently ignore this hook.
+    /// ignore this hook.
+    ///
+    /// # Migration
+    ///
+    /// Call Android's registration API directly under `#[cfg(target_os = "android")]`:
+    ///
+    /// ```ignore
+    /// #[cfg(target_os = "android")]
+    /// kale::platform::android::register_back_handler(move || {
+    ///     // Return `true` to consume Back, or `false` to let Android handle it.
+    ///     false
+    /// });
+    /// ```
+    ///
+    /// For handlers tied to a component's lifetime, use
+    /// `kale::platform::android::register_scoped_back_handler(ctx, ...)`.
+    ///
+    /// This shared trait method and its empty non-Android implementations are
+    /// deprecated in `0.7.0` and planned for removal in `0.8.0`.
+    #[deprecated(
+        since = "0.7.0",
+        note = "Android-only hook; use `kale::platform::android::register_back_handler` (or `register_scoped_back_handler`) under `#[cfg(target_os = \"android\")]`. Planned for removal in 0.8.0."
+    )]
     fn register_back_handler(on_back: impl FnMut() -> bool + 'static);
 }

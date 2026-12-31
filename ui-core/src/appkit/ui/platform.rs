@@ -56,5 +56,6 @@ impl Platform for AppKit {
     }
 
     /// macOS has no system back gesture, so there is nothing to register.
+    #[allow(deprecated)]
     fn register_back_handler(_on_back: impl FnMut() -> bool + 'static) {}
 }

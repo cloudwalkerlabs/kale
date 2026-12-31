@@ -111,6 +111,25 @@ fn customize_android_button() {
     let _ = watch(button, || panic!("watcher created before setup"));
 }
 
+#[cfg(target_os = "android")]
+#[test]
+fn android_back_handler_api() {
+    use kale::platform::android::{register_back_handler, register_scoped_back_handler};
+
+    // Compile-time facade check without starting an Android activity.
+    let _activity_level = || register_back_handler(|| false);
+    let _scoped = |ctx: &SetupContext| register_scoped_back_handler(ctx, || false);
+}
+
+#[test]
+fn deprecated_platform_back_handler_compat() {
+    // Compatibility path remains callable on every target until removal in 0.8.0.
+    let _compat = || {
+        #[allow(deprecated)]
+        <kale::DefaultPlatform as kale::widgets::Platform>::register_back_handler(|| false);
+    };
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn gtk_button() {
