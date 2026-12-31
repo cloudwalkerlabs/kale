@@ -143,7 +143,6 @@ pub fn list_pane(
         Some(factory) => factory(&state_for_header),
         None => Box::new(folder_switcher(state_for_header.clone())),
     };
-    let host_badge = host::host_label();
 
     column(0)
         .surface_style(
@@ -180,11 +179,17 @@ pub fn list_pane(
                                 )
                             }
                         })
-                        .with_child(move |_| {
-                            Label::new(host_badge)
-                                .font_size(11.0)
-                                .font_weight(FontWeight::Semibold.into_signal())
-                                .color(Color::SecondaryLabel.into_signal())
+                        .with_child(|_| {
+                            |ctx: &mut SetupContext| {
+                                if let Some(label) = ctx.use_context(&host::HOST_LABEL) {
+                                    ctx.child(
+                                        Label::new(label.read())
+                                            .font_size(11.0)
+                                            .font_weight(FontWeight::Semibold.into_signal())
+                                            .color(Color::SecondaryLabel.into_signal()),
+                                    );
+                                }
+                            }
                         })
                 })
                 .with_child(move |_| {

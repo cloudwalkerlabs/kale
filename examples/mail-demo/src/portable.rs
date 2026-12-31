@@ -58,31 +58,7 @@ fn wide_portable(state: MailState) -> Flex {
 }
 
 fn compact_portable(ctx: &mut SetupContext, state: MailState) {
-    let nav = NavStack::new(ctx, Route::Messages);
-    if state.reader_open.read() && state.selected_message().is_some() {
-        nav.push(Route::Reader);
-    }
-
-    // Keep NavStack synchronized with `state.reader_open` while preserving
-    // `state.selected_id` when the user navigates back.
-    let routes = nav.routes();
-    let nav_for_state = nav.clone();
-    let state_for_effect = state.clone();
-    ctx.create_effect(move |_, prev_open: Option<bool>| {
-        let want_open = state_for_effect.reader_open.read();
-        let stack_open = routes.read().len() > 1;
-        if prev_open == Some(true) && !want_open && stack_open {
-            nav_for_state.pop();
-        } else if want_open && !stack_open {
-            nav_for_state.push(Route::Reader);
-        } else if prev_open == Some(true) && !stack_open && want_open {
-            // Native Back popped the route; mirror into shared state without
-            // clearing `selected_id`.
-            state_for_effect.close_reader();
-        }
-        want_open && routes.read().len() > 1
-    });
-
+    let nav = compact_stack(ctx, &state);
     let state_for_routes = state.clone();
     let state_for_bar = state;
     ctx.child(
@@ -106,4 +82,59 @@ fn compact_portable(ctx: &mut SetupContext, state: MailState) {
             }
         }),
     );
+}
+
+fn compact_stack(ctx: &SetupContext, state: &MailState) -> NavStack<Route> {
+    let nav = NavStack::new(ctx, Route::Messages);
+    let stack = nav.clone();
+    let reader_open = state.reader_open.clone();
+    ctx.create_effect(move |_, was_open: Option<bool>| {
+        let want_open = reader_open.read();
+        let stack_open = stack.can_pop().read();
+        if want_open && !stack_open {
+            if was_open == Some(true) {
+                // Native Back popped the reader. Keep the selected message.
+                reader_open.update(false);
+                return false;
+            }
+            stack.push(Route::Reader);
+        } else if !want_open && stack_open {
+            stack.pop();
+        }
+        want_open
+    });
+    nav
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kale::core::ReactiveScope;
+    use std::task::{Context, Waker};
+
+    #[test]
+    fn native_back_keeps_selection_and_allows_reopening_the_same_message() {
+        let scope = ReactiveScope::new();
+        let ctx = SetupContext::new_root(&scope);
+        let state = MailState::new(&ctx);
+        let nav = compact_stack(&ctx, &state);
+        let tick = || scope.tick(&mut Context::from_waker(Waker::noop()));
+
+        state.open(2);
+        tick();
+        assert!(nav.can_pop().read());
+        nav.pop();
+        tick();
+        tick();
+        assert!(!nav.can_pop().read());
+        assert!(!state.reader_open.read());
+        assert_eq!(state.selected_id.read(), Some(2));
+
+        state.open(2);
+        tick();
+        assert!(nav.can_pop().read());
+        state.close_reader();
+        tick();
+        assert!(!nav.can_pop().read());
+    }
 }

@@ -35,11 +35,13 @@ fn setup_view(ctx: &mut SetupContext) {
         .use_context(&MAIL_STATE)
         .expect("mail state initialized")
         .read();
-    let title = format!("Kale Mail — {}", host::host_label());
+    let (label, screen) = host::select(ctx);
+    ctx.set_static_context(&host::HOST_LABEL, label);
+    let title = format!("Kale Mail — {label}");
     ctx.child(Window::new(
         title,
         ThemeProvider::new(Theme::default().into_signal(), move |ctx| {
-            host::root_screen(ctx, state);
+            screen(ctx, state);
         }),
         960.0,
         620.0,

@@ -13,30 +13,21 @@ pub mod android;
 #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
 pub mod appkit;
 
-pub fn host_label() -> &'static str {
-    #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
-    if !crate::use_portable_host() {
-        return "AppKit Split";
-    }
-    #[cfg(all(target_os = "android", not(feature = "portable")))]
-    if !crate::use_portable_host() {
-        return "Android Native";
-    }
-    "Portable"
-}
+pub static HOST_LABEL: kale::core::ContextKey<&'static str> = kale::core::ContextKey::new();
 
-pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
+pub type Screen = fn(&mut SetupContext, MailState);
+
+/// Choose the host once per window so Android launch extras stay activity-local.
+pub fn select(_ctx: &SetupContext) -> (&'static str, Screen) {
     #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
     if !crate::use_portable_host() {
-        appkit::root_screen(ctx, state);
-        return;
+        return ("AppKit Split", appkit::root_screen);
     }
     #[cfg(all(target_os = "android", not(feature = "portable")))]
-    if !crate::use_portable_host() {
-        android::root_screen(ctx, state);
-        return;
+    if !crate::use_portable_host() && !android::intent_requests_portable(_ctx) {
+        return ("Android Native", android::root_screen);
     }
-    portable::portable_screen(ctx, state);
+    ("Portable", portable::portable_screen)
 }
 
 pub fn customize_archive_button(button: Button, state: &MailState) -> Button {

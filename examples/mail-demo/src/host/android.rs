@@ -9,7 +9,6 @@ use kale::platform::android::{
 use kale::prelude::*;
 use kale::widgets::HostedView;
 
-use crate::portable;
 use crate::state::MailState;
 use crate::views::{column, fill, list_pane, reader_pane, row};
 
@@ -31,12 +30,6 @@ struct ReaderScreen {
 /// Passing `--ez portable true` in the launch intent switches to the portable
 /// host so reviewers can compare both variants in the same APK.
 pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
-    if intent_requests_portable(ctx) {
-        crate::force_portable_mode();
-        portable::portable_screen(ctx, state);
-        return;
-    }
-
     // Use #167 for Android Back behavior: consume Back while the reader is
     // open (preserving `state.selected_id`), and fall through to Android's
     // native dispatcher when already on the inbox list.
@@ -175,7 +168,7 @@ fn mount_reader_screen(
                     .selected_message()
                     .map(|m| m.subject.to_string())
                     .unwrap_or_else(|| "Message".to_string());
-                set_toolbar_title(&toolbar, &title);
+                toolbar.set_text("setTitle", &title);
             });
         }
 
@@ -187,7 +180,7 @@ fn mount_reader_screen(
                     row(8)
                         .modifier(Modifier::new().paddings(EdgeInsets::symmetric(12, 6)))
                         .with_child(move |_| {
-                            Button::new("← Back to Inbox", move || {
+                            Button::new("← Back", move || {
                                 state_for_back.close_reader();
                             })
                         })
@@ -251,22 +244,7 @@ fn set_visibility(view: &JavaObject, visibility: i32) {
     view.call_void("setVisibility", "(I)V", &[JValue::Int(visibility)]);
 }
 
-fn set_toolbar_title(toolbar: &JavaObject, title: &str) {
-    let _ = JavaVM::singleton()
-        .expect("JavaVM initialised")
-        .with_top_local_frame(|env| {
-            let jtitle = env.new_string(title)?;
-            toolbar.call(
-                env,
-                "setTitle",
-                "(Ljava/lang/CharSequence;)V",
-                &[JValue::Object(&jtitle)],
-            );
-            Ok::<_, jni::errors::Error>(())
-        });
-}
-
-fn intent_requests_portable(ctx: &SetupContext) -> bool {
+pub(super) fn intent_requests_portable(ctx: &SetupContext) -> bool {
     let Some(intent) = launch_intent(ctx) else {
         return false;
     };

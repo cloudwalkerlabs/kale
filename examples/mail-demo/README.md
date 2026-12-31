@@ -9,7 +9,7 @@ This workspace example answers the question posed in [#169](https://github.com/c
 - **`src/state.rs`** — Durable mail state (`MailState`: messages, active folder, selected message ID, reader open flag, archive counter, status text, and `ListState`) owned above the UI. Zero platform imports.
 - **`src/views.rs`** — Shared message list (`list_pane` / `message_list`), message reader (`reader_pane`), and Archive action (`archive_button`), built exclusively with `kale::prelude::*`.
 - **`src/portable.rs`** — Portable host built with `kale::prelude::*` (`CONTENT_BOUNDS` switching between side-by-side `Flex` panes on wide viewports and `NavigationStack` on compact viewports). Runs on all five targets (AppKit, UIKit, Android, GTK 4, WinUI 3).
-- **`src/host/mod.rs`** — The single target-selection boundary (`host_label`, `root_screen`, `customize_archive_button`, `reader_toolbar_extra`).
+- **`src/host/mod.rs`** — The target-selection boundary. `select` chooses a screen and its label for each window. `customize_archive_button` and `reader_toolbar_extra` adapt the controls.
 - **`src/host/appkit.rs`** — AppKit adaptation:
   - Hosts `views::list_pane` and `views::reader_pane` inside a native macOS `NSSplitView` using [`native_view`](../../docs/manual/06-native/native-views.md) (#166) and `HostedView`.
   - Replaces the sidebar folder switcher with a native `NSSegmentedControl` wired via `appkit::button::on_action` and a reactive `kale::Prop` (#166).
@@ -68,7 +68,7 @@ cargo run -p mail-demo
 
 ## Cost of Each Adaptation (Before & After)
 
-The implementation is split into three sequential commits so each step can be inspected directly:
+The first three commits show the original adaptation steps. Later fixes handle portable Back navigation and choose the Android host per activity.
 
 | Step | Commit | Shared core touched (`state.rs`, `views.rs`, `portable.rs`) | Host boundary & manifest diff | Platform module added |
 | --- | --- | --- | --- | --- |

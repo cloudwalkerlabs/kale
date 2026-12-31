@@ -275,6 +275,7 @@ pub fn check() {
     let captured_setup = captured.clone();
 
     let mounted = mount_view(&parent, move |ctx| {
+        ctx.set_static_context(&super::HOST_LABEL, "AppKit Split");
         let visible = ctx.create_signal(true);
         let state = MailState::new(ctx);
         *captured_setup.borrow_mut() = Some((ctx.scope(), visible.clone(), state.clone()));
