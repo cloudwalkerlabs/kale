@@ -8,6 +8,8 @@ use kale::prelude::*;
 use crate::portable;
 use crate::state::MailState;
 
+#[cfg(all(target_os = "android", not(feature = "portable")))]
+pub mod android;
 #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
 pub mod appkit;
 
@@ -16,6 +18,10 @@ pub fn host_label() -> &'static str {
     if !crate::use_portable_host() {
         return "AppKit Split";
     }
+    #[cfg(all(target_os = "android", not(feature = "portable")))]
+    if !crate::use_portable_host() {
+        return "Android Native";
+    }
     "Portable"
 }
 
@@ -23,6 +29,11 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
     #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
     if !crate::use_portable_host() {
         appkit::root_screen(ctx, state);
+        return;
+    }
+    #[cfg(all(target_os = "android", not(feature = "portable")))]
+    if !crate::use_portable_host() {
+        android::root_screen(ctx, state);
         return;
     }
     portable::portable_screen(ctx, state);

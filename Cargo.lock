@@ -1145,6 +1145,7 @@ name = "mail-demo"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "jni",
  "kale",
  "objc2",
  "objc2-app-kit",
