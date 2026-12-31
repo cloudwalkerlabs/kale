@@ -367,6 +367,10 @@ impl<P> SystemTray<P> {
     /// Attaches a declarative native menu built with [`MenuBuilder`] (reusing
     /// the same items, checkboxes, radio groups, submenus, separators, `.when`,
     /// and `.dynamic` sections as [`MenuBar`](super::MenuBar)).
+    ///
+    /// Tray menus keep `StandardMenuItem::Quit` on all desktops and
+    /// `StandardMenuItem::About` on AppKit. Other standard items are
+    /// filtered out. Use `MenuBuilder::item` for app-defined commands.
     pub fn menu(mut self, build: impl FnOnce(&mut MenuBuilder)) -> Self {
         let mut builder = MenuBuilder::new();
         build(&mut builder);
@@ -377,8 +381,10 @@ impl<P> SystemTray<P> {
     /// Explicitly overrides whether primary (left) click opens the attached
     /// menu.
     ///
-    /// By default, left-click opens the menu when no `on_click` or
-    /// `on_double_click` handler is set, and fires `on_click` otherwise.
+    /// By default, registering either `on_click` or `on_double_click` disables
+    /// automatic menu opening. This includes `on_double_click` on GTK.
+    /// GTK advertises this preference through `ItemIsMenu`. The panel
+    /// decides how to handle activation.
     pub fn menu_on_left_click(mut self, enabled: bool) -> Self {
         self.spec.menu_on_left_click = Some(enabled);
         self
@@ -397,7 +403,8 @@ impl<P> SystemTray<P> {
         self
     }
 
-    /// Handles double primary click (`TrayEvent::DoubleClick`).
+    /// Handles double primary click (`TrayEvent::DoubleClick`) on AppKit
+    /// and WinUI. GTK has no double-click event for tray items.
     pub fn on_double_click(mut self, handler: impl Fn() + 'static) -> Self {
         self.spec.handlers.on_double_click = Some(Rc::new(handler));
         self
@@ -416,7 +423,7 @@ impl<P> SystemTray<P> {
     }
 
     /// Handles scroll wheel / trackpad scroll over the tray icon
-    /// (`TrayEvent::Scroll`).
+    /// (`TrayEvent::Scroll`) on AppKit and GTK. WinUI has no tray scroll event.
     pub fn on_scroll(mut self, handler: impl Fn(i32, TrayScrollOrientation) + 'static) -> Self {
         self.spec.handlers.on_scroll = Some(Rc::new(handler));
         self

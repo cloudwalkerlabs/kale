@@ -30,7 +30,7 @@ Your route stack is a plain Rust `enum` inside `NavStack<R>`. Platform back navi
 
 1. Define a route enum.
 2. Create a `NavStack::new(ctx, Route::Home)`.
-3. Render `NavigationStack::new(nav, |route| ...)` with an optional `.title(|route| ...)`.
+3. Render `NavigationStack::new(nav, |route| ...)`. Use `.route_options(...)` to show a navigation bar across platforms, even when the title is static.
 
 ```rust
 use std::rc::Rc;
@@ -88,9 +88,9 @@ fn app_navigation(ctx: &mut SetupContext) {
                 }
             }
         })
-        .title(|route| match route {
-            Route::Home => "Home".to_string(),
-            Route::Detail(id) => format!("Item #{id}"),
+        .route_options(|route| match route {
+            Route::Home => NavRouteOptions::new("Home"),
+            Route::Detail(id) => NavRouteOptions::new(format!("Item #{id}")),
         }),
     );
 }
@@ -106,7 +106,9 @@ fn app_navigation(ctx: &mut SetupContext) {
 
 ### Native Navigation Bar & Toolbar Actions
 
-For screens that need a reactive title or native leading/trailing toolbar commands, configure `.route_options(...)` with `NavRouteOptions` and `NavBarAction`:
+UIKit displays `.title(...)` in its navigation bar. Android, AppKit, GTK and WinUI create a bar only when you provide `.route_options(...)`. If you set both, the route options supply the title.
+
+For a reactive title or native leading/trailing toolbar commands, use `NavRouteOptions` and `NavBarAction`:
 
 ```rust
 NavigationStack::new(nav.clone(), |route| /* ... */)

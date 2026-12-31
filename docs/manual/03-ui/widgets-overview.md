@@ -20,7 +20,7 @@ Window::new("My App", root_view, 480.0, 360.0)
 ```
 
 - `title` is a `Signal<Value = String>` (it can update dynamically, e.g., to show an unsaved indicator).
-- `width` and `height` set the initial window size on desktop; on mobile they are ignored in favor of the screen size.
+- `width` and `height` request the initial desktop window size. Android uses the activity's bounds and iOS fills the scene. For responsive layouts, read `CONTENT_BOUNDS` inside the window so the layout follows split-screen and rotation.
 
 ### Desktop windows
 

@@ -11,7 +11,7 @@ use std::rc::Rc;
 static NOTIFICATIONS: ContextKey<Notifications> = ContextKey::new();
 
 /// Returns the service installed by the native app runner. Embedded views
-/// without an app runner have no notification service.
+/// without an app runner and `TestHarness` return `None`.
 pub fn use_notifications(ctx: &SetupContext) -> Option<Notifications> {
     let service = ctx.use_context(&NOTIFICATIONS)?.read();
     service.0.backend.start();
@@ -195,6 +195,8 @@ impl Notifications {
     }
 
     /// Call from a user action with a live host. Binding never requests permission.
+    /// WinUI reads the current setting. GTK returns [`NotificationPermission::Unknown`].
+    /// Neither backend prompts.
     pub async fn request_permission(&self) -> Result<NotificationPermission, NotificationError> {
         self.0.backend.permission(true).await
     }
@@ -222,6 +224,8 @@ impl Notifications {
     /// `last_submitted` from app storage and save each successful `Some(revision)`
     /// reported by `on_result`. `None` withdraws without resetting the revision.
     /// Disposing the component stops tracking and leaves the notification alone.
+    /// Only a revision newer than the last successful submission triggers a
+    /// post. Changing the text alone never updates a bound notification.
     pub fn bind(
         &self,
         ctx: &SetupContext,
