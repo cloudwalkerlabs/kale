@@ -23,6 +23,8 @@ use std::sync::Arc;
 /// The initial size is ignored.
 pub type Window = CommonWindow<JavaObject>;
 
+impl crate::widgets::HostedWindow for Window {}
+
 const NATIVES: &[(&str, &str, *mut c_void)] = &[
     ("nativeInsets", "(JIIIIIIII)V", native_insets as *mut c_void),
     ("nativeKey", "(JIIZZZZ)V", native_key as *mut c_void),

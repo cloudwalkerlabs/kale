@@ -114,6 +114,8 @@ impl SceneWindow {
 }
 
 pub type Window = CommonWindow<Retained<UIView>>;
+
+impl crate::widgets::HostedWindow for Window {}
 static KEYBOARD_FRAME: ContextKey<Option<CGRect>> = ContextKey::new();
 
 #[derive(Default)]
@@ -515,16 +517,11 @@ impl Component for Window {
         let Self {
             title,
             child,
-            initial_size,
             on_input,
             edge_to_edge,
             color_scheme_override,
             ..
         } = *self;
-        tracing::debug!(
-            ?initial_size,
-            "a UIWindow always fills its scene; size ignored"
-        );
 
         let mtm = MainThreadMarker::new().expect("must be on main thread");
         let toast = crate::widgets::provide_toast(ctx);

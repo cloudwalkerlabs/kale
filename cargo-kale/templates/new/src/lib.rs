@@ -5,7 +5,12 @@ include!(concat!(env!("OUT_DIR"), "/resources.rs"));
 kale::app!(app);
 
 fn app(ctx: &mut SetupContext) {
-    ctx.child(Window::new("{{app_name}}", counter, 400.0, 300.0));
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let window = Window::hosted("{{app_name}}", counter);
+    kale::cfg_desktop! {
+        let window = Window::new("{{app_name}}", counter, 400.0, 300.0);
+    }
+    ctx.child(window);
 }
 
 fn counter(ctx: &mut SetupContext) {

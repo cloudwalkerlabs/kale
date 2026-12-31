@@ -9,7 +9,7 @@ Read `ctx.use_context(&WINDOW_INSETS)` within a `Window` subtree. The signal
 reports whole Android dp or UIKit points. A desktop window reports zero.
 
 The default mobile window places its content within the safe area. Use
-`Window::new(...).edge_to_edge(true)` to draw behind system bars and apply
+`Window::hosted(...).edge_to_edge(true)` to draw behind system bars and apply
 safe-area padding where the content needs it. For a bottom control in an
 edge-to-edge window, use the larger of `safe_area.bottom` and `ime.bottom`
 because both are measured from the same edge. The widgets demo opts into

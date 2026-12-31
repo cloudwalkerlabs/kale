@@ -106,24 +106,20 @@ fn app(ctx: &mut SetupContext) {
         move || open_sig.read(),
         move || {
             let state = state_for_window.clone();
-            let close_state = state.clone();
-            Box::new(
-                Window::new(
-                    "Kale System Tray Demo",
-                    move |ctx: &mut SetupContext| main_content(ctx, state),
-                    640.0,
-                    480.0,
-                )
-                .on_close_request(move || {
-                    if kale::IS_DESKTOP {
+            let content = move |ctx: &mut SetupContext| main_content(ctx, state);
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let window = Window::hosted("Kale System Tray Demo", content);
+            kale::cfg_desktop! {
+                use kale::desktop::DesktopWindow;
+                let close_state = state_for_window.clone();
+                let window = Window::new("Kale System Tray Demo", content, 640.0, 480.0)
+                    .with_close_request(move || {
                         close_state.window_open.update_if_changes(false);
                         close_state.log("Window closed to tray (app remains resident)");
                         false
-                    } else {
-                        true
-                    }
-                }),
-            )
+                    });
+            }
+            Box::new(window)
         },
         || Box::new(()),
     ));

@@ -1,0 +1,19 @@
+[package]
+name = "window-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "window_demo_app"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+gtk = ["kale/gtk"]
+
+[dependencies]
+kale = { path = "../../kale" }
+
+[package.metadata.kale]
+name = "Window Demo"
+identifier = "io.cloudwalkerlabs.kale.windowdemo"

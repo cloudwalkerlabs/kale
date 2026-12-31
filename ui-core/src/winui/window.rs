@@ -46,6 +46,14 @@ mod input;
 
 pub type Window = CommonWindow<super::NativeViewHandle>;
 
+impl crate::widgets::DesktopWindow for Window {}
+
+impl crate::widgets::WindowIconSupport for Window {
+    fn supports_window_icon() -> bool {
+        true
+    }
+}
+
 pub(super) static LIFECYCLE: ContextKey<Rc<Lifecycle>> = ContextKey::new();
 pub(super) static ROOT_ELEMENT: ContextKey<FrameworkElement> = ContextKey::new();
 pub(super) static TOAST_OVERLAY: ContextKey<Border> = ContextKey::new();

@@ -13,6 +13,15 @@ use std::rc::Rc;
 
 pub type Window = CommonWindow<gtk4::Widget>;
 
+impl crate::widgets::DesktopWindow for Window {}
+
+#[cfg(target_os = "linux")]
+impl crate::widgets::WindowIconSupport for Window {
+    fn supports_window_icon() -> bool {
+        gtk4::gdk::Display::default().is_some_and(|display| display.is::<gdk4_x11::X11Display>())
+    }
+}
+
 pub static PROP_TITLE: Prop<Window, gtk4::ApplicationWindow, String> =
     Prop::new(|w, title| w.set_title(Some(&title)));
 
