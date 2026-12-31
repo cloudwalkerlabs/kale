@@ -235,3 +235,60 @@ fn test_harness_exposes_external_apps_service() {
         vec![ActivationEvent::OpenUrl("kale-demo://open/42".into())]
     );
 }
+
+#[test]
+fn normalize_share_subject_trims_and_rejects_blank() {
+    assert_eq!(
+        normalize_share_subject("  Quarterly Update  ".into()),
+        Ok("Quarterly Update".to_string())
+    );
+    assert!(matches!(
+        normalize_share_subject(String::new()),
+        Err(InterAppError::Native(_))
+    ));
+    assert!(matches!(
+        normalize_share_subject(" \t\n ".into()),
+        Err(InterAppError::Native(_))
+    ));
+}
+
+#[test]
+fn targeted_uikit_subject_and_completion_classification() {
+    const MAIL: &str = "com.apple.UIKit.activity.Mail";
+    const MESSAGE: &str = "com.apple.UIKit.activity.Message";
+    const THIRD_PARTY: &str = "com.example.ThirdParty.ShareExtension";
+
+    // Subject is supplied only to the targeted Mail activity.
+    assert_eq!(subject_for_activity(MAIL, Some(MAIL), "Subject"), "Subject");
+    assert_eq!(subject_for_activity(MAIL, Some(MESSAGE), "Subject"), "");
+    assert_eq!(subject_for_activity(MAIL, Some(THIRD_PARTY), "Subject"), "");
+    assert_eq!(subject_for_activity(MAIL, None, "Subject"), "");
+
+    // Completion outcomes for supported Mail, cancellation, unsupported targets, and errors.
+    assert_eq!(
+        classify_targeted_activity_completion(MAIL, Some(MAIL), true, None),
+        Ok(ShareOutcome::Completed)
+    );
+    assert_eq!(
+        classify_targeted_activity_completion(MAIL, Some(MAIL), false, None),
+        Ok(ShareOutcome::Cancelled)
+    );
+    // When Mail is unavailable in the share sheet and the user dismisses it.
+    assert_eq!(
+        classify_targeted_activity_completion(MAIL, None, false, None),
+        Ok(ShareOutcome::Cancelled)
+    );
+    // Completing an unexcluded third-party activity cannot guarantee Mail subject delivery.
+    assert_eq!(
+        classify_targeted_activity_completion(MAIL, Some(THIRD_PARTY), true, None),
+        Err(InterAppError::Unsupported)
+    );
+    assert_eq!(
+        classify_targeted_activity_completion(MAIL, None, true, None),
+        Err(InterAppError::Unsupported)
+    );
+    assert_eq!(
+        classify_targeted_activity_completion(MAIL, Some(MAIL), false, Some("failed".into())),
+        Err(InterAppError::Native("failed".into()))
+    );
+}

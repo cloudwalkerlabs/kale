@@ -2,6 +2,10 @@ mod appearance;
 mod inter_app;
 mod ui;
 
+#[cfg(feature = "test-utils")]
+#[doc(hidden)]
+pub use inter_app::__test_support as __share_test_support;
+pub use inter_app::{SubjectShareActivity, can_share_with_subject, share_with_subject};
 pub use ui::window::{MountedView, mount_view};
 pub use ui::*;
 

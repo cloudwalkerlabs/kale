@@ -1,6 +1,6 @@
 # Inter-App Interaction Demo
 
-Demonstrates Kale's inter-app capabilities (`use_external_apps`), live reactive configuration signals, and the Android `ActivityResult` escape hatch (`kale::platform::android::use_activity_result`).
+Demonstrates Kale's inter-app capabilities (`use_external_apps`), live reactive configuration signals, Apple native subject-aware mail sharing (`kale::platform::{appkit,uikit}::share_with_subject`), and the Android `ActivityResult` escape hatch (`kale::platform::android::use_activity_result`).
 
 ## Run
 

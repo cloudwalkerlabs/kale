@@ -8,6 +8,8 @@ enum ActionRequest {
     Idle,
     OpenUrl(u64, String),
     Share(u64, ShareContent),
+    #[cfg(any(all(target_os = "macos", not(feature = "gtk")), target_os = "ios"))]
+    ShareAppleMail(u64, String, ShareContent),
 }
 
 #[derive(Clone)]
@@ -43,6 +45,48 @@ fn setup_state(ctx: &mut SetupContext) {
                     Ok(ShareOutcome::Dispatched) => format!("[#{id}] Share sheet presented by OS."),
                     Err(error) => format!("[#{id}] share error: {error}"),
                 },
+                #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+                ActionRequest::ShareAppleMail(id, subject, content) => {
+                    match kale::platform::appkit::share_with_subject(
+                        kale::platform::appkit::SubjectShareActivity::ComposeEmail,
+                        subject,
+                        content,
+                    )
+                    .await
+                    {
+                        Ok(ShareOutcome::Completed) => {
+                            format!("[#{id}] Apple Mail draft completed.")
+                        }
+                        Ok(ShareOutcome::Cancelled) => {
+                            format!("[#{id}] Apple Mail draft cancelled.")
+                        }
+                        Ok(ShareOutcome::Dispatched) => {
+                            format!("[#{id}] Apple Mail draft dispatched.")
+                        }
+                        Err(error) => format!("[#{id}] Apple Mail share error: {error}"),
+                    }
+                }
+                #[cfg(target_os = "ios")]
+                ActionRequest::ShareAppleMail(id, subject, content) => {
+                    match kale::platform::uikit::share_with_subject(
+                        kale::platform::uikit::SubjectShareActivity::Mail,
+                        subject,
+                        content,
+                    )
+                    .await
+                    {
+                        Ok(ShareOutcome::Completed) => {
+                            format!("[#{id}] Apple Mail draft completed.")
+                        }
+                        Ok(ShareOutcome::Cancelled) => {
+                            format!("[#{id}] Apple Mail draft cancelled.")
+                        }
+                        Ok(ShareOutcome::Dispatched) => {
+                            format!("[#{id}] Apple Mail draft dispatched.")
+                        }
+                        Err(error) => format!("[#{id}] Apple Mail share error: {error}"),
+                    }
+                }
             }
         }
     });
@@ -105,6 +149,22 @@ fn contents(ctx: &mut SetupContext) {
         }
     };
 
+    #[cfg(any(all(target_os = "macos", not(feature = "gtk")), target_os = "ios"))]
+    let trigger_apple_mail = {
+        let seq = state.action_seq.clone();
+        let req = state.request.clone();
+        move || {
+            let next = seq.read() + 1;
+            seq.update(next);
+            req.update(ActionRequest::ShareAppleMail(
+                next,
+                "Kale UI Draft".to_string(),
+                ShareContent::text("Check out Kale UI — fine-grained reactive native UI in Rust")
+                    .with_url("https://github.com/cloudwalkerlabs/kale"),
+            ));
+        }
+    };
+
     let status_sig = state.action_status.clone();
     let activations_sig = state.activations.clone();
 
@@ -138,7 +198,11 @@ fn contents(ctx: &mut SetupContext) {
         let open_mail = trigger_open.clone();
         let open_bad = trigger_open.clone();
         let share_now = trigger_share.clone();
-        Flex::new(
+        #[cfg_attr(
+            not(any(all(target_os = "macos", not(feature = "gtk")), target_os = "ios")),
+            allow(unused_mut)
+        )]
+        let mut row = Flex::new(
             FlexProps {
                 direction: FlexDirection::Row,
                 wrap: FlexWrap::Wrap,
@@ -166,7 +230,17 @@ fn contents(ctx: &mut SetupContext) {
             Button::new("Test Invalid URL", move || {
                 open_bad("not a valid url");
             })
-        })
+        });
+        #[cfg(any(all(target_os = "macos", not(feature = "gtk")), target_os = "ios"))]
+        {
+            let share_mail = trigger_apple_mail.clone();
+            row = row.with_child(move |_| {
+                Button::new("Share Mail Draft…", move || {
+                    share_mail();
+                })
+            });
+        }
+        row
     })
     .with_child(move |_| {
         Label::new(move || match status_sig.read() {
