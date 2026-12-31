@@ -48,7 +48,7 @@ jobs:
       - name: check kale-ui-core appkit
         run: cargo check --target aarch64-apple-darwin -p kale-ui-core --features appkit
       - name: check kale-ui-core uikit
-        run: cargo check --target aarch64-apple-ios -p kale-ui-core --features uikit
+        run: cargo check --locked --target aarch64-apple-ios -p kale-ui-core --features uikit,test-utils --tests
       - name: check kale-ui-core android
         run: cargo check --target aarch64-linux-android -p kale-ui-core --features android
       - name: check demos android

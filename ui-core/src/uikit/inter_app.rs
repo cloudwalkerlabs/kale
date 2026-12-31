@@ -18,7 +18,8 @@ use objc2_ui_kit::{
     UIActivityTypePostToFacebook, UIActivityTypePostToFlickr, UIActivityTypePostToTencentWeibo,
     UIActivityTypePostToTwitter, UIActivityTypePostToVimeo, UIActivityTypePostToWeibo,
     UIActivityTypePrint, UIActivityTypeSaveToCameraRoll, UIActivityTypeSharePlay,
-    UIActivityViewController, UIApplication, UIOpenURLContext, UIViewController, UIWindowScene,
+    UIActivityViewController, UIApplication, UIOpenURLContext, UISceneActivationState,
+    UIViewController, UIWindowScene,
 };
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -170,7 +171,7 @@ impl KaleActivityItemSource {
     }
 }
 
-fn build_subject_activity_items(
+pub fn build_subject_activity_items(
     activity: SubjectShareActivity,
     subject: &str,
     content: &ShareContent,
@@ -331,26 +332,37 @@ pub(crate) fn handle_user_activity(activity: &NSUserActivity) {
 
 fn topmost_presenter(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
     let app = UIApplication::sharedApplication(mtm);
-    let mut root: Option<Retained<UIViewController>> = None;
     for scene in app.connectedScenes().iter() {
-        if let Ok(window_scene) = scene.downcast::<UIWindowScene>() {
-            let windows = window_scene.windows();
-            if let Some(window) = windows
-                .iter()
-                .find(|w| w.isKeyWindow())
-                .or_else(|| windows.iter().next())
-                && let Some(vc) = window.rootViewController()
-            {
-                root = Some(vc);
-                break;
-            }
+        if scene.activationState() != UISceneActivationState::ForegroundActive {
+            continue;
+        }
+        let Ok(window_scene) = scene.downcast::<UIWindowScene>() else {
+            continue;
+        };
+        let windows = window_scene.windows();
+        let visible = || windows.iter().filter(|window| !window.isHidden());
+        let Some(mut current) = visible()
+            .find(|window| window.isKeyWindow())
+            .or_else(|| visible().next())
+            .and_then(|window| window.rootViewController())
+        else {
+            continue;
+        };
+        while let Some(presented) = current.presentedViewController() {
+            current = presented;
+        }
+        // UIKit can ignore a presentation from a detached or dismissing
+        // controller, leaving the completion handler waiting indefinitely.
+        if !current.isBeingDismissed()
+            && current
+                .viewIfLoaded()
+                .and_then(|view| view.window())
+                .is_some()
+        {
+            return Some(current);
         }
     }
-    let mut current = root?;
-    while let Some(presented) = current.presentedViewController() {
-        current = presented;
-    }
-    Some(current)
+    None
 }
 
 struct UIKitBackend;

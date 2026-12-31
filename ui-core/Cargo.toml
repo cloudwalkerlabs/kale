@@ -288,6 +288,11 @@ harness = false
 required-features = ["appkit", "test-utils"]
 
 [[test]]
+name = "apple_share_uikit"
+harness = false
+required-features = ["uikit", "test-utils"]
+
+[[test]]
 name = "navigation_stack_gtk"
 harness = false
 required-features = ["gtk"]

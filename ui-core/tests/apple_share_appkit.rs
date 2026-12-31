@@ -6,7 +6,7 @@ fn main() {
     use kale_ui_core::appkit::{SubjectShareActivity, can_share_with_subject, share_with_subject};
     use kale_ui_core::inter_app::{InterAppError, ShareContent, ShareOutcome};
     use objc2::AnyThread;
-    use objc2::rc::Retained;
+    use objc2::rc::{Retained, Weak};
     use objc2_app_kit::{
         NSApplication, NSImage, NSSharingContentScope, NSSharingService, NSSharingServiceDelegate,
         NSSharingServiceNameComposeEmail, NSSharingServiceNameUseAsDesktopPicture,
@@ -120,12 +120,13 @@ fn main() {
         on_perform: impl Fn(&NSSharingService) + 'static,
     ) -> Retained<NSSharingService> {
         let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(16.0, 16.0));
-        let slot: Rc<RefCell<Option<Retained<NSSharingService>>>> = Rc::new(RefCell::new(None));
+        let slot = Rc::new(RefCell::new(None::<Weak<NSSharingService>>));
         let slot_for_block = slot.clone();
         let handler = RcBlock::new(move || {
             let service = slot_for_block
                 .borrow()
-                .clone()
+                .as_ref()
+                .and_then(Weak::load)
                 .expect("service installed before perform");
             on_perform(&service);
         });
@@ -137,13 +138,12 @@ fn main() {
             &handler,
         );
         let _ = mtm;
-        slot.replace(Some(service.clone()));
+        slot.replace(Some(Weak::from_retained(&service)));
         service
     }
 
-    // 4. Completion: subject is installed before performWithItems, AppKit invokes
-    //    `sharingService:didShareItems:` on our delegate -> ShareOutcome::Completed,
-    //    and delegate is detached on return.
+    // 4. Simulate the success callback inside the custom handler, just like
+    //    cancellation and failure below. The test has no running AppKit event loop.
     {
         let observed_subject: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let observed_subject_cb = observed_subject.clone();
@@ -159,6 +159,7 @@ fn main() {
                     NonNull::from(&mut scope),
                 )
             };
+            unsafe { delegate.sharingService_didShareItems(svc, &empty) };
         });
         let outcome = block_on(support::perform_with_service(
             Some(service.clone()),
