@@ -52,7 +52,7 @@ jobs:
       - name: check kale-ui-core android
         run: cargo check --target aarch64-linux-android -p kale-ui-core --features android
       - name: check demos android
-        run: cargo check --target aarch64-linux-android -p flex-demo -p list-demo -p text-demo -p widgets-demo
+        run: cargo check --target aarch64-linux-android -p flex-demo -p list-demo -p mail-demo -p text-demo -p widgets-demo
       - name: check Android native view caller
         run: cargo check --locked --target aarch64-linux-android -p kale --test native_view
 
@@ -70,15 +70,17 @@ jobs:
       # persists on disk, and rust-cache otherwise caches ~/.cargo/bin and hangs
       # in its post step (prompting for credentials/permissions).
       - name: check demos macos
-        run: cargo check --target aarch64-apple-darwin -p flex-demo -p list-demo -p text-demo -p widgets-demo
+        run: cargo check --target aarch64-apple-darwin -p flex-demo -p list-demo -p mail-demo -p text-demo -p widgets-demo
       - name: check demos ios
-        run: cargo check --target aarch64-apple-ios -p list-demo -p text-demo -p widgets-demo
+        run: cargo check --target aarch64-apple-ios -p list-demo -p mail-demo -p text-demo -p widgets-demo
       - name: check UIKit native view caller
         run: cargo check --locked --target aarch64-apple-ios -p kale --test native_view
       - name: check AppKit native view layout and cleanup
         run: cargo run --locked -p kale --example native_view -- --check
       - name: check AppKit button customization and observer cleanup
         run: cargo run --locked -p kale --example button_customization -- --check
+      - name: check AppKit mail-demo adaptation and cleanup
+        run: cargo run --locked -p mail-demo -- --check
 
   # The Gradle side of Android: the plugin's unit tests, then a real APK build
   # of the demo through `cargo kale`, which exercises the generated project,
@@ -134,4 +136,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo check -p kale-ui-core --features winui
-      - run: cargo check -p flex-demo -p widgets-demo -p text-demo -p list-demo
+      - run: cargo check -p flex-demo -p widgets-demo -p text-demo -p list-demo -p mail-demo
