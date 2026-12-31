@@ -344,7 +344,7 @@ fn make_back_button(on_back: impl Fn() + 'static, mtm: MainThreadMarker) -> Reta
 impl NavigationPlatform for super::platform::AppKit {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
-        let has_options = navigation.has_route_options();
+        let shows_bar = navigation.shows_navigation_bar();
         let state = navigation.state.clone();
         NativeView::from_parts(
             move |ctx| {
@@ -360,7 +360,7 @@ impl NavigationPlatform for super::platform::AppKit {
                         let container = container.clone();
                         let state = state.clone();
                         move |route_ctx, _route, depth, options, view| {
-                            let page_view: Retained<NSView> = if has_options {
+                            let page_view: Retained<NSView> = if shows_bar {
                                 let bar_box = NSBox::new(mtm);
                                 bar_box.setBoxType(NSBoxType::Custom);
                                 bar_box.setBorderWidth(0.0);

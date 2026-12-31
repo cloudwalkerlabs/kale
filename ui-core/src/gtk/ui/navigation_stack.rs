@@ -66,7 +66,7 @@ fn make_bar_button(route_ctx: &SetupContext, action: NavBarAction) -> gtk4::Butt
 impl NavigationPlatform for super::platform::Gtk {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
-        let has_options = navigation.has_route_options();
+        let shows_bar = navigation.shows_navigation_bar();
         let state = navigation.state.clone();
         NativeView::from_parts(
             move |ctx| {
@@ -82,7 +82,7 @@ impl NavigationPlatform for super::platform::Gtk {
                         let stack = stack.clone();
                         let state = state.clone();
                         move |route_ctx, _route, depth, options, view| {
-                            let page_widget: gtk4::Widget = if has_options {
+                            let page_widget: gtk4::Widget = if shows_bar {
                                 let page_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
                                 let header = gtk4::HeaderBar::new();
                                 header.set_show_title_buttons(false);

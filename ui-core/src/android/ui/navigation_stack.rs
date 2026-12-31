@@ -582,7 +582,7 @@ impl NavigationPlatform for super::platform::Android {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
         let edge_to_edge = navigation.edge_to_edge;
-        let has_options = navigation.has_route_options();
+        let shows_bar = navigation.shows_navigation_bar();
         NativeView::from_parts(
             move |ctx| {
                 let frame = super::new_view(ctx, "android/widget/FrameLayout");
@@ -600,7 +600,7 @@ impl NavigationPlatform for super::platform::Android {
                         let frame = frame.clone();
                         let state = state.clone();
                         move |route_ctx, _route, depth, options, view| {
-                            let page_view = if has_options {
+                            let page_view = if shows_bar {
                                 let activity = route_ctx
                                     .use_context(&ACTIVITY)
                                     .expect("Android ACTIVITY context")

@@ -30,7 +30,7 @@ Your route stack is a plain Rust `enum` inside `NavStack<R>`. Platform back navi
 
 1. Define a route enum.
 2. Create a `NavStack::new(ctx, Route::Home)`.
-3. Render `NavigationStack::new(nav, |route| ...)`. Use `.route_options(...)` to show a navigation bar across platforms, even when the title is static.
+3. Render `NavigationStack::new(nav, |route| ...)` with `.title(|route| ...)` for static titles across all platforms, or `.route_options(|route| ...)` for reactive titles and toolbar actions.
 
 ```rust
 use std::rc::Rc;
@@ -88,9 +88,9 @@ fn app_navigation(ctx: &mut SetupContext) {
                 }
             }
         })
-        .route_options(|route| match route {
-            Route::Home => NavRouteOptions::new("Home"),
-            Route::Detail(id) => NavRouteOptions::new(format!("Item #{id}")),
+        .title(|route| match route {
+            Route::Home => "Home".into(),
+            Route::Detail(id) => format!("Item #{id}"),
         }),
     );
 }
@@ -106,7 +106,10 @@ fn app_navigation(ctx: &mut SetupContext) {
 
 ### Native Navigation Bar & Toolbar Actions
 
-UIKit displays `.title(...)` in its navigation bar. Android, AppKit, GTK and WinUI create a bar only when you provide `.route_options(...)`. If you set both, the route options supply the title.
+Calling `.title(|route| ...)` displays a static route title and a pushed-route Back button in the native navigation bar across all five backends (UIKit, Android, AppKit, GTK 4, and WinUI 3) as well as `MockPlatform`. Even an explicit empty title (`.title(|_| String::new())`) mounts the bar so pushed routes still expose a Back button.
+
+- **Barless default & content-height impact:** Leaving both `.title(...)` and `.route_options(...)` unset keeps `NavigationStack` barless on Android, AppKit, GTK 4, WinUI 3, and `MockPlatform` (UIKit keeps its default `UINavigationController` bar). Supplying `.title(...)` mounts the native bar on those hosts and reduces each screen's available content height by the bar's height (56dp on Android, 44pt on AppKit, `HeaderBar` height on GTK 4, 48 DIP on WinUI 3). Apps that draw their own headers and want full-height barless content on those hosts should omit `.title(...)` and `.route_options(...)`.
+- **Precedence:** If you call both `.title(...)` and `.route_options(...)` (in either order), `.route_options(...)` takes precedence.
 
 For a reactive title or native leading/trailing toolbar commands, use `NavRouteOptions` and `NavBarAction`:
 
