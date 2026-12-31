@@ -6,7 +6,9 @@ use crate::inter_app::{
     InterAppError, ShareContent, ShareOutcome, Task as InterAppTask,
 };
 use crate::widgets::box_with_bounds::publication::PendingBounds;
+mod notifications;
 mod permissions;
+use crate::notifications::{NotificationId, Notifications, OpenEvents, OpenSender};
 use crate::widgets::stack::StackPadding;
 use crate::widgets::{
     APP_LIFECYCLE, Accessibility, Alert, AlertAction, AlertPlatform, Alignment, AppLifecycle,
@@ -32,6 +34,7 @@ use kale_core::{
     BoxedComponent, Component, ComponentId, ContextKey, FunctionTracker, ReactiveScope,
     ReadStoredSignal, SetupContext, Signal, StoredSignal,
 };
+pub use notifications::{MockNotifications, NotificationOperation};
 pub use permissions::MockPermissions;
 use std::cell::RefCell;
 use std::error::Error;
@@ -2638,10 +2641,28 @@ pub struct TestHarness {
     quit_baseline: std::cell::Cell<usize>,
     inter_app: MockInterApp,
     activation_sender: ActivationSender,
+    notification_sender: Option<OpenSender>,
 }
 
 impl TestHarness {
+    /// Mount a component tree without an app notification service.
     pub fn new(setup: impl FnOnce(&mut SetupContext)) -> Self {
+        Self::mount(None, setup)
+    }
+
+    /// Install the app notification service before setup. Keep a clone of
+    /// `notifications` to inspect operations and change results during the test.
+    pub fn with_notifications(
+        notifications: MockNotifications,
+        setup: impl FnOnce(&mut SetupContext),
+    ) -> Self {
+        Self::mount(Some(notifications), setup)
+    }
+
+    fn mount(
+        notifications: Option<MockNotifications>,
+        setup: impl FnOnce(&mut SetupContext),
+    ) -> Self {
         let scope = ReactiveScope::new();
         let root_view = MockView::new(MockKind::Root);
         let root_ctx = SetupContext::new_root(&scope);
@@ -2661,6 +2682,12 @@ impl TestHarness {
         let activation_events = ActivationEvents::new();
         let activation_sender = activation_events.sender.clone();
         ExternalApps::install(&root_ctx, inter_app.clone(), activation_events);
+        let notification_sender = notifications.map(|backend| {
+            let events = OpenEvents::new();
+            let sender = events.sender.clone();
+            Notifications::install(&root_ctx, backend, events);
+            sender
+        });
         root_ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
         root_ctx.set_static_context(&APP_MENU_BAR_STACK, app_menu_bars.clone());
         root_ctx.set_static_context(&APP_TRAY_ITEMS, app_trays.clone());
@@ -2696,6 +2723,7 @@ impl TestHarness {
             quit_baseline,
             inter_app,
             activation_sender,
+            notification_sender,
         };
         harness.tick();
         harness
@@ -2728,6 +2756,22 @@ impl TestHarness {
         self.activation_sender.send(event);
         self.tick();
         self.tick();
+    }
+
+    /// Queue a tap and tick the scope. The app retains the tap until an
+    /// `on_open` handler registers. Returns false if the service is absent
+    /// or the queue has closed.
+    pub fn trigger_notification_tap(&self, id: NotificationId) -> bool {
+        if !self
+            .notification_sender
+            .as_ref()
+            .is_some_and(|sender| sender.send(id))
+        {
+            return false;
+        }
+        self.tick();
+        self.tick();
+        true
     }
 
     pub fn permissions(&self) -> MockPermissions {

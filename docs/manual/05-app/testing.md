@@ -104,6 +104,27 @@ mod tests {
 - `harness.set_layout_direction(LayoutDirection::Rtl)`
 - `harness.set_lifecycle(AppLifecycle::Background)`
 
+### Local notifications
+
+`TestHarness::new` leaves `use_notifications(ctx)` empty, as in an embedded host without an app runner. To test an app that binds notifications, install a mock before setup and keep a clone for the test.
+
+```rust
+use kale::notifications::{NotificationError, NotificationId};
+use kale::testing::{MockNotifications, TestHarness};
+
+let mock = MockNotifications::default();
+let harness = TestHarness::with_notifications(mock.clone(), setup_mailbox);
+let inbox = NotificationId::new(1);
+mock.set_post_result(Err(NotificationError::Unavailable));
+// After changing the mailbox signal, tick the effect and its async worker.
+harness.tick();
+harness.tick();
+let attempts = mock.operations();
+harness.trigger_notification_tap(inbox);
+```
+
+Permission checks and requests default to `Granted`. Posts and withdrawals succeed by default. Use `set_permission`, `set_post_result` and `set_withdraw_result` to configure those outcomes independently. The operation history includes failed attempts in order. Taps enter the app queue and wait for an `on_open` handler.
+
 ### Manual Ticks & Teardown
 - `harness.tick()` — Advance the reactive tick loop manually (e.g., after mutating a signal directly in a test).
 - `harness.dispose()` — Dispose the root scope and verify all `on_cleanup` hooks run cleanly.
