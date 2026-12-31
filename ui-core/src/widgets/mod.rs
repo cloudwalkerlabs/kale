@@ -5,7 +5,7 @@ pub(crate) mod box_with_bounds;
 mod button;
 mod canvas;
 mod color;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+#[cfg(any(feature = "appkit", feature = "uikit", feature = "android"))]
 pub(crate) use color::prefers_black_foreground;
 mod common_modifiers;
 mod context_menu;

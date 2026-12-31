@@ -4828,7 +4828,7 @@ mod tests {
     fn navigation_stack_static_title_mounts_bar_and_back_on_push_and_pop() {
         use crate::widgets::NavStack;
 
-        let nav_handle: Rc<RefCell<Option<NavStack<&'static str>>>> = Rc::new(RefCell::new(None));
+        let nav_handle = Rc::new(RefCell::new(None));
         let nav_setup = nav_handle.clone();
 
         let harness = TestHarness::new(move |ctx| {
@@ -4842,6 +4842,7 @@ mod tests {
             );
         });
 
+        let nav = nav_handle.take().unwrap();
         let find_nav = || {
             let mut found = None;
             harness.root().visit_visible(&mut |v| {
@@ -4870,7 +4871,7 @@ mod tests {
         assert!(find_button("Back").is_none());
 
         // Pushing a route updates the mounted title label and shows Back.
-        nav_handle.borrow().as_ref().unwrap().push("Message");
+        nav.push("Message");
         harness.tick();
         assert_eq!(find_nav().borrow().text, "Message");
         assert!(harness.has_label("Message"));
@@ -4887,11 +4888,11 @@ mod tests {
         assert!(find_button("Back").is_none());
 
         // Programmatic pop also restores root title and hides Back.
-        nav_handle.borrow().as_ref().unwrap().push("Message");
+        nav.push("Message");
         harness.tick();
         assert!(harness.has_label("Message"));
         assert!(find_button("Back").is_some());
-        assert!(nav_handle.borrow().as_ref().unwrap().pop().is_some());
+        assert!(nav.pop().is_some());
         harness.tick();
         assert_eq!(find_nav().borrow().text, "Inbox");
         assert!(harness.has_label("Inbox"));
@@ -4902,7 +4903,7 @@ mod tests {
     fn navigation_stack_without_title_or_options_remains_barless() {
         use crate::widgets::NavStack;
 
-        let nav_handle: Rc<RefCell<Option<NavStack<&'static str>>>> = Rc::new(RefCell::new(None));
+        let nav_handle = Rc::new(RefCell::new(None));
         let nav_setup = nav_handle.clone();
 
         let harness = TestHarness::new(move |ctx| {
@@ -4914,35 +4915,25 @@ mod tests {
             ));
         });
 
-        let visible_labels = || {
-            let mut labels = Vec::new();
-            harness.root().visit_visible(&mut |v| {
-                let node = v.borrow();
-                if node.kind == MockKind::Label {
-                    labels.push(node.text.clone());
-                }
-            });
-            labels
-        };
-
-        assert_eq!(visible_labels(), vec!["Body: Inbox".to_string()]);
+        let nav = nav_handle.take().unwrap();
+        assert_eq!(harness.find_label_text(), ["Body: Inbox"]);
         assert!(!harness.tap_button("Back"));
 
-        nav_handle.borrow().as_ref().unwrap().push("Message");
+        nav.push("Message");
         harness.tick();
-        assert_eq!(visible_labels(), vec!["Body: Message".to_string()]);
+        assert_eq!(harness.find_label_text(), ["Body: Message"]);
         assert!(!harness.tap_button("Back"));
 
-        assert!(nav_handle.borrow().as_ref().unwrap().pop().is_some());
+        assert!(nav.pop().is_some());
         harness.tick();
-        assert_eq!(visible_labels(), vec!["Body: Inbox".to_string()]);
+        assert_eq!(harness.find_label_text(), ["Body: Inbox"]);
     }
 
     #[test]
     fn navigation_stack_explicit_empty_title_mounts_bar_and_back_button() {
         use crate::widgets::NavStack;
 
-        let nav_handle: Rc<RefCell<Option<NavStack<&'static str>>>> = Rc::new(RefCell::new(None));
+        let nav_handle = Rc::new(RefCell::new(None));
         let nav_setup = nav_handle.clone();
 
         let harness = TestHarness::new(move |ctx| {
@@ -4956,36 +4947,17 @@ mod tests {
             );
         });
 
-        let visible_labels = || {
-            let mut labels = Vec::new();
-            harness.root().visit_visible(&mut |v| {
-                let node = v.borrow();
-                if node.kind == MockKind::Label {
-                    labels.push(node.text.clone());
-                }
-            });
-            labels
-        };
-
+        let nav = nav_handle.take().unwrap();
         // Explicit empty title still mounts the bar label (with empty text).
-        assert_eq!(
-            visible_labels(),
-            vec![String::new(), "Body: Inbox".to_string()]
-        );
+        assert_eq!(harness.find_label_text(), ["", "Body: Inbox"]);
         assert!(!harness.tap_button("Back"));
 
         // Pushed route mounts the Back button even with an empty title.
-        nav_handle.borrow().as_ref().unwrap().push("Message");
+        nav.push("Message");
         harness.tick();
-        assert_eq!(
-            visible_labels(),
-            vec![String::new(), "Body: Message".to_string()]
-        );
+        assert_eq!(harness.find_label_text(), ["", "Body: Message"]);
         assert!(harness.tap_button("Back"));
-        assert_eq!(
-            visible_labels(),
-            vec![String::new(), "Body: Inbox".to_string()]
-        );
+        assert_eq!(harness.find_label_text(), ["", "Body: Inbox"]);
         assert!(!harness.tap_button("Back"));
     }
 

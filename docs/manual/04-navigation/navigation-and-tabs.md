@@ -106,10 +106,13 @@ fn app_navigation(ctx: &mut SetupContext) {
 
 ### Native Navigation Bar & Toolbar Actions
 
-Calling `.title(|route| ...)` displays a static route title and a pushed-route Back button in the native navigation bar across all five backends (UIKit, Android, AppKit, GTK 4, and WinUI 3) as well as `MockPlatform`. Even an explicit empty title (`.title(|_| String::new())`) mounts the bar so pushed routes still expose a Back button.
+Calling `.title(|route| ...)` shows the route title and adds a Back button on pushed routes. This works on all five backends and in `MockPlatform`. An explicit empty title (`.title(|_| String::new())`) still shows the bar and Back button.
 
-- **Barless default & content-height impact:** Leaving both `.title(...)` and `.route_options(...)` unset keeps `NavigationStack` barless on Android, AppKit, GTK 4, WinUI 3, and `MockPlatform` (UIKit keeps its default `UINavigationController` bar). Supplying `.title(...)` mounts the native bar on those hosts and reduces each screen's available content height by the bar's height (56dp on Android, 44pt on AppKit, `HeaderBar` height on GTK 4, 48 DIP on WinUI 3). Apps that draw their own headers and want full-height barless content on those hosts should omit `.title(...)` and `.route_options(...)`.
-- **Precedence:** If you call both `.title(...)` and `.route_options(...)` (in either order), `.route_options(...)` takes precedence.
+On Android, AppKit, GTK 4, WinUI 3, and `MockPlatform`, omit both `.title(...)` and `.route_options(...)` to keep the stack barless. This leaves the full content height available for screens that draw their own headers. UIKit keeps its default `UINavigationController` bar.
+
+Adding a title on the four native hosts that default to a barless stack reduces the available content height by the bar's height. Android reserves 56 dp, AppKit reserves 44 pt, and GTK 4 uses the height of its `HeaderBar`. WinUI 3 reserves 44 DIP for the bar plus a 1 DIP bottom border.
+
+If you call both builders, `.route_options(...)` supplies the title and actions regardless of call order.
 
 For a reactive title or native leading/trailing toolbar commands, use `NavRouteOptions` and `NavBarAction`:
 

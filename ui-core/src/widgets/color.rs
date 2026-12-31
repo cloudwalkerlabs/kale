@@ -36,7 +36,7 @@ pub enum ColorScheme {
 pub static COLOR_SCHEME: kale_core::ContextKey<ColorScheme> = kale_core::ContextKey::new();
 
 /// Black has at least as much contrast as white above this sRGB luminance.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+#[cfg(any(feature = "appkit", feature = "uikit", feature = "android"))]
 pub(crate) fn prefers_black_foreground(r: f32, g: f32, b: f32) -> bool {
     relative_luminance(r, g, b) >= 0.17913
 }
