@@ -132,9 +132,9 @@ impl<P, R: 'static> NavigationStack<P, R> {
         }
     }
 
-    /// Supplies static route titles to platforms that display a native
-    /// navigation bar. For reactive titles or leading/trailing bar actions, use
-    /// [`Self::route_options`].
+    /// Supplies static titles for the UIKit navigation bar. On Android,
+    /// AppKit, GTK and WinUI, use [`Self::route_options`] to show a bar,
+    /// even for a static title. When both are set, route options take precedence.
     pub fn title(mut self, title: impl Fn(&R) -> String + 'static) -> Self {
         self.title = Rc::new(title);
         self
@@ -187,9 +187,9 @@ impl<P, R: 'static> NavigationStack<P, R> {
         }
     }
 
-    /// Allows the hosted pages to extend beneath system bars where the parent
-    /// offers that space. Read [`super::CONTENT_INSETS`] inside a page for
-    /// its remaining overlap with system UI.
+    /// On Android and iOS, allows hosted pages to extend beneath system bars
+    /// where the parent offers that space. Read [`super::CONTENT_INSETS`]
+    /// inside a page for its remaining overlap with system UI.
     pub fn edge_to_edge(mut self, enabled: bool) -> Self {
         self.edge_to_edge = enabled;
         self

@@ -370,6 +370,11 @@ pub struct CommonWindow<N> {
 }
 
 pub trait Window: Component + Sized + 'static {
+    /// Creates a window with a reactive title and a single root child.
+    ///
+    /// Width and height request an initial desktop size in logical pixels.
+    /// Android uses the activity's bounds and iOS fills the scene. Both ignore
+    /// these dimensions. Read [`CONTENT_BOUNDS`] inside the child for layout.
     fn new(
         title: impl Signal<Value = String> + 'static,
         child: impl Component + 'static,
@@ -384,19 +389,21 @@ pub trait Window: Component + Sized + 'static {
     }
 
     /// Updates the desktop minimum as the layout changes. Negative and
-    /// non-finite dimensions are treated as zero.
+    /// non-finite dimensions are treated as zero. Ignored on mobile.
     fn min_size_signal(self, size: impl Signal<Value = ContentBounds> + 'static) -> Self;
 
     /// Sets the per-window icon on Windows and X11. None restores the default.
-    /// Wayland and macOS use application-level icons.
+    /// Wayland and macOS use application-level icons. Ignored on mobile.
     fn icon(self, icon: impl Signal<Value = Option<WindowIcon>> + 'static) -> Self;
 
     /// Requests desktop window activation and observes actual native focus.
     /// The window manager may decline activation. Blur is ignored for windows.
     /// Use a separate handle for keyboard focus within the window.
+    /// Android and iOS leave the window handle unbound.
     fn focus_handle(self, focus: FocusHandle) -> Self;
 
-    /// Allows the window's direct content to extend under the system bars.
+    /// Allows the window's direct content to extend under the system bars
+    /// on Android and iOS. Desktop windows ignore this setting.
     /// Read [`CONTENT_INSETS`] to inset interactive elements as needed.
     fn edge_to_edge(self, enabled: bool) -> Self;
 

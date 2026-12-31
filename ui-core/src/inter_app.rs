@@ -72,7 +72,8 @@ impl ShareContent {
         self
     }
 
-    /// Sets an optional chooser title / subject line.
+    /// Sets an optional Android chooser title and subject, or a WinUI share title.
+    /// AppKit and UIKit ignore this field.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
         self
@@ -268,6 +269,10 @@ impl ExternalApps {
     }
 
     /// Presents the platform's native share sheet for `content`.
+    ///
+    /// GTK returns [`InterAppError::Unsupported`] for valid content.
+    /// Android, AppKit and WinUI report [`ShareOutcome::Dispatched`]
+    /// after handing off the request. UIKit reports completion or cancellation.
     pub async fn share(&self, mut content: ShareContent) -> Result<ShareOutcome, InterAppError> {
         if content.is_empty() {
             return Err(InterAppError::EmptyShareContent);

@@ -38,9 +38,9 @@ impl<P> TabView<P> {
         self
     }
 
-    /// Allows the hosted pages to extend beneath system bars where the parent
-    /// offers that space. Read [`super::CONTENT_INSETS`] inside a page for
-    /// its remaining overlap with system UI.
+    /// On Android and iOS, allows hosted pages to extend beneath system bars
+    /// where the parent offers that space. Read [`super::CONTENT_INSETS`]
+    /// inside a page for its remaining overlap with system UI.
     pub fn edge_to_edge(mut self, enabled: bool) -> Self {
         self.edge_to_edge = enabled;
         self
