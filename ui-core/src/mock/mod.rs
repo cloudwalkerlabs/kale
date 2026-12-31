@@ -3830,13 +3830,13 @@ mod tests {
 
     #[test]
     fn desktop_window_capabilities_and_legacy_calls_preserve_behavior() {
-        fn settings<P: Platform>(ctx: &SetupContext) -> P::Window
+        fn settings<P: Platform>(focus: FocusHandle) -> P::Window
         where
             P::Window: DesktopWindow + WindowIconSupport,
         {
             let window = P::Window::new("Settings", (), 480.0, 320.0)
                 .with_min_size(400.0, 280.0)
-                .with_focus_handle(FocusHandle::new(ctx))
+                .with_focus_handle(focus)
                 .with_close_request(|| false);
             if P::Window::supports_window_icon() {
                 window.with_icon(WindowIcon::rgba(1, 1, vec![255; 4]))
@@ -3845,13 +3845,21 @@ mod tests {
             }
         }
 
-        let harness = TestHarness::new(|ctx| {
-            ctx.child(settings::<MockPlatform>(ctx));
+        let settings_focus = Rc::new(RefCell::new(None));
+        let legacy_focus = Rc::new(RefCell::new(None));
+        let settings_slot = settings_focus.clone();
+        let legacy_slot = legacy_focus.clone();
+        let harness = TestHarness::new(move |ctx| {
+            let settings_handle = FocusHandle::new(ctx);
+            let legacy_handle = FocusHandle::new(ctx);
+            *settings_slot.borrow_mut() = Some(settings_handle.clone());
+            *legacy_slot.borrow_mut() = Some(legacy_handle.clone());
+            ctx.child(settings::<MockPlatform>(settings_handle));
             #[allow(deprecated)]
             ctx.child(
                 MockWindow::new("Legacy", (), 480.0, 320.0)
                     .min_size(400.0, 280.0)
-                    .focus_handle(FocusHandle::new(ctx))
+                    .focus_handle(legacy_handle)
                     .icon(WindowIcon::rgba(1, 1, vec![255; 4]))
                     .on_close_request(|| false),
             );
@@ -3865,6 +3873,21 @@ mod tests {
             assert!(view.borrow().window_icon.is_some());
             assert_eq!(harness.request_window_close_named(title), Some(false));
         }
+
+        let settings_handle = settings_focus.borrow().clone().unwrap();
+        let legacy_handle = legacy_focus.borrow().clone().unwrap();
+        assert!(!settings_handle.is_focused().read());
+        assert!(legacy_handle.is_focused().read());
+
+        settings_handle.request_focus();
+        harness.tick();
+        assert!(settings_handle.is_focused().read());
+        assert!(!legacy_handle.is_focused().read());
+
+        legacy_handle.request_focus();
+        harness.tick();
+        assert!(!settings_handle.is_focused().read());
+        assert!(legacy_handle.is_focused().read());
     }
 
     #[test]

@@ -149,7 +149,7 @@ pub mod desktop {
         DesktopPlatform, DesktopWindow, DockVisibility, Menu, MenuActionItem, MenuActionRole,
         MenuBarBuilder, MenuBarPlatform, MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry,
         MenuToggleItem, StandardMenuItem, SystemTrayPlatform, TrayEvent, TrayIcon,
-        TrayScrollOrientation, WindowIconSupport,
+        TrayScrollOrientation, WindowIcon, WindowIconSupport,
     };
 
     /// Cleanly terminates the desktop application event loop.

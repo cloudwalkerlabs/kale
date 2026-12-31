@@ -107,21 +107,35 @@ For generic code, use the window capability as a bound. A platform can support d
 ```rust
 use kale::widgets::{DesktopWindow, HostedWindow};
 
+fn inbox<P: Platform>(ctx: &mut SetupContext) {
+    let bounds = ctx.use_context(&CONTENT_BOUNDS).unwrap();
+    ctx.child(P::Label::new(move || {
+        if bounds.read().width >= 560.0 {
+            "Wide inbox"
+        } else {
+            "Compact inbox"
+        }
+        .to_owned()
+    }));
+}
+
 fn mobile<P: Platform>(ctx: &mut SetupContext)
 where
     P::Window: HostedWindow,
 {
-    ctx.child(P::Window::hosted("Inbox", inbox));
+    ctx.child(P::Window::hosted("Inbox", inbox::<P>));
 }
 
 fn desktop<P: Platform>(ctx: &mut SetupContext, focus: FocusHandle)
 where
     P::Window: DesktopWindow,
 {
-    ctx.child(P::Window::new("Inbox", inbox, 480.0, 320.0)
-        .with_min_size(400.0, 280.0)
-        .with_focus_handle(focus)
-        .with_close_request(|| false));
+    ctx.child(
+        P::Window::new("Inbox", inbox::<P>, 480.0, 320.0)
+            .with_min_size(400.0, 280.0)
+            .with_focus_handle(focus)
+            .with_close_request(|| false),
+    );
 }
 ```
 
