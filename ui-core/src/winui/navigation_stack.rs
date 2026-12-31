@@ -874,7 +874,7 @@ impl PanelLayout for NavBarPanel {
 impl NavigationPlatform for super::WinUI {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
-        let has_options = navigation.has_route_options();
+        let shows_bar = navigation.shows_navigation_bar();
         let state = navigation.state.clone();
         NativeView::from_parts(
             move |ctx| {
@@ -890,7 +890,7 @@ impl NavigationPlatform for super::WinUI {
                         let children = children.clone();
                         let state = state.clone();
                         move |route_ctx, _route, depth, options, view| {
-                            let page_element = if has_options {
+                            let page_element = if shows_bar {
                                 let page_grid =
                                     Grid::new().expect("failed to create nav page grid");
                                 if let Ok(rows) = page_grid.RowDefinitions() {

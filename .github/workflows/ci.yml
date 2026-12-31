@@ -79,6 +79,8 @@ jobs:
         run: cargo run --locked -p kale --example native_view -- --check
       - name: check AppKit button customization and observer cleanup
         run: cargo run --locked -p kale --example button_customization -- --check
+      - name: check AppKit navigation stack titles and Back behavior
+        run: cargo test --locked -p kale-ui-core --features appkit --test navigation_stack_appkit
       - name: check AppKit mail-demo adaptation and cleanup
         run: cargo run --locked -p mail-demo -- --check
 

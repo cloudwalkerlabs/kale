@@ -30,7 +30,7 @@ Your route stack is a plain Rust `enum` inside `NavStack<R>`. Platform back navi
 
 1. Define a route enum.
 2. Create a `NavStack::new(ctx, Route::Home)`.
-3. Render `NavigationStack::new(nav, |route| ...)`. Use `.route_options(...)` to show a navigation bar across platforms, even when the title is static.
+3. Render `NavigationStack::new(nav, |route| ...)` with `.title(|route| ...)` for static titles across all platforms, or `.route_options(|route| ...)` for reactive titles and toolbar actions.
 
 ```rust
 use std::rc::Rc;
@@ -88,9 +88,9 @@ fn app_navigation(ctx: &mut SetupContext) {
                 }
             }
         })
-        .route_options(|route| match route {
-            Route::Home => NavRouteOptions::new("Home"),
-            Route::Detail(id) => NavRouteOptions::new(format!("Item #{id}")),
+        .title(|route| match route {
+            Route::Home => "Home".into(),
+            Route::Detail(id) => format!("Item #{id}"),
         }),
     );
 }
@@ -106,7 +106,13 @@ fn app_navigation(ctx: &mut SetupContext) {
 
 ### Native Navigation Bar & Toolbar Actions
 
-UIKit displays `.title(...)` in its navigation bar. Android, AppKit, GTK and WinUI create a bar only when you provide `.route_options(...)`. If you set both, the route options supply the title.
+Calling `.title(|route| ...)` shows the route title and adds a Back button on pushed routes. This works on all five backends and in `MockPlatform`. An explicit empty title (`.title(|_| String::new())`) still shows the bar and Back button.
+
+On Android, AppKit, GTK 4, WinUI 3, and `MockPlatform`, omit both `.title(...)` and `.route_options(...)` to keep the stack barless. This leaves the full content height available for screens that draw their own headers. UIKit keeps its default `UINavigationController` bar.
+
+Adding a title on the four native hosts that default to a barless stack reduces the available content height by the bar's height. Android reserves 56 dp, AppKit reserves 44 pt, and GTK 4 uses the height of its `HeaderBar`. WinUI 3 reserves 44 DIP for the bar plus a 1 DIP bottom border.
+
+If you call both builders, `.route_options(...)` supplies the title and actions regardless of call order.
 
 For a reactive title or native leading/trailing toolbar commands, use `NavRouteOptions` and `NavBarAction`:
 

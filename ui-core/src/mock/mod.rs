@@ -2085,7 +2085,7 @@ impl Component for MockList {
 impl NavigationPlatform for MockPlatform {
     fn mount_navigation<R: 'static>(ctx: &mut SetupContext, navigation: NavigationStack<Self, R>) {
         let modifier = navigation.view_modifier();
-        let has_options = navigation.has_route_options();
+        let shows_bar = navigation.shows_navigation_bar();
         let state = navigation.state.clone();
         NativeView::from_parts(
             move |ctx| {
@@ -2152,7 +2152,7 @@ impl NavigationPlatform for MockPlatform {
                                     }
                                 });
                             }
-                            if has_options {
+                            if shows_bar {
                                 if depth > 0 {
                                     let back = MockView::new(MockKind::Button);
                                     back.borrow_mut().text = "Back".into();
@@ -4822,6 +4822,195 @@ mod tests {
             .update("Updated after pop");
         harness.tick();
         assert_eq!(reader_title_reads.get(), reads_before_pop);
+    }
+
+    #[test]
+    fn navigation_stack_static_title_mounts_bar_and_back_on_push_and_pop() {
+        use crate::widgets::NavStack;
+
+        let nav_handle = Rc::new(RefCell::new(None));
+        let nav_setup = nav_handle.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let nav = NavStack::new(ctx, "Inbox");
+            *nav_setup.borrow_mut() = Some(nav.clone());
+            ctx.child(
+                NavigationStack::<MockPlatform, &'static str>::new(nav, |route| {
+                    Box::new(MockLabel::new(format!("Body: {}", *route)))
+                })
+                .title(|route| route.to_string()),
+            );
+        });
+
+        let nav = nav_handle.take().unwrap();
+        let find_nav = || {
+            let mut found = None;
+            harness.root().visit_visible(&mut |v| {
+                if v.borrow().kind == MockKind::NavigationStack {
+                    found = Some(v.clone());
+                }
+            });
+            found.expect("NavigationStack node")
+        };
+
+        let find_button = |title: &str| {
+            let mut found = None;
+            harness.root().visit_visible(&mut |v| {
+                let node = v.borrow();
+                if node.kind == MockKind::Button && node.text == title {
+                    found = Some(v.clone());
+                }
+            });
+            found
+        };
+
+        // Root route mounts its static title label with no Back button.
+        assert_eq!(find_nav().borrow().text, "Inbox");
+        assert!(harness.has_label("Inbox"));
+        assert!(harness.has_label("Body: Inbox"));
+        assert!(find_button("Back").is_none());
+
+        // Pushing a route updates the mounted title label and shows Back.
+        nav.push("Message");
+        harness.tick();
+        assert_eq!(find_nav().borrow().text, "Message");
+        assert!(harness.has_label("Message"));
+        assert!(!harness.has_label("Inbox"));
+        assert!(harness.has_label("Body: Message"));
+        assert!(find_button("Back").is_some());
+
+        // Tapping Back pops to root and removes the Back button.
+        assert!(harness.tap_button("Back"));
+        assert_eq!(find_nav().borrow().text, "Inbox");
+        assert!(harness.has_label("Inbox"));
+        assert!(!harness.has_label("Message"));
+        assert!(harness.has_label("Body: Inbox"));
+        assert!(find_button("Back").is_none());
+
+        // Programmatic pop also restores root title and hides Back.
+        nav.push("Message");
+        harness.tick();
+        assert!(harness.has_label("Message"));
+        assert!(find_button("Back").is_some());
+        assert!(nav.pop().is_some());
+        harness.tick();
+        assert_eq!(find_nav().borrow().text, "Inbox");
+        assert!(harness.has_label("Inbox"));
+        assert!(find_button("Back").is_none());
+    }
+
+    #[test]
+    fn navigation_stack_without_title_or_options_remains_barless() {
+        use crate::widgets::NavStack;
+
+        let nav_handle = Rc::new(RefCell::new(None));
+        let nav_setup = nav_handle.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let nav = NavStack::new(ctx, "Inbox");
+            *nav_setup.borrow_mut() = Some(nav.clone());
+            ctx.child(NavigationStack::<MockPlatform, &'static str>::new(
+                nav,
+                |route| Box::new(MockLabel::new(format!("Body: {}", *route))),
+            ));
+        });
+
+        let nav = nav_handle.take().unwrap();
+        assert_eq!(harness.find_label_text(), ["Body: Inbox"]);
+        assert!(!harness.tap_button("Back"));
+
+        nav.push("Message");
+        harness.tick();
+        assert_eq!(harness.find_label_text(), ["Body: Message"]);
+        assert!(!harness.tap_button("Back"));
+
+        assert!(nav.pop().is_some());
+        harness.tick();
+        assert_eq!(harness.find_label_text(), ["Body: Inbox"]);
+    }
+
+    #[test]
+    fn navigation_stack_explicit_empty_title_mounts_bar_and_back_button() {
+        use crate::widgets::NavStack;
+
+        let nav_handle = Rc::new(RefCell::new(None));
+        let nav_setup = nav_handle.clone();
+
+        let harness = TestHarness::new(move |ctx| {
+            let nav = NavStack::new(ctx, "Inbox");
+            *nav_setup.borrow_mut() = Some(nav.clone());
+            ctx.child(
+                NavigationStack::<MockPlatform, &'static str>::new(nav, |route| {
+                    Box::new(MockLabel::new(format!("Body: {}", *route)))
+                })
+                .title(|_| String::new()),
+            );
+        });
+
+        let nav = nav_handle.take().unwrap();
+        // Explicit empty title still mounts the bar label (with empty text).
+        assert_eq!(harness.find_label_text(), ["", "Body: Inbox"]);
+        assert!(!harness.tap_button("Back"));
+
+        // Pushed route mounts the Back button even with an empty title.
+        nav.push("Message");
+        harness.tick();
+        assert_eq!(harness.find_label_text(), ["", "Body: Message"]);
+        assert!(harness.tap_button("Back"));
+        assert_eq!(harness.find_label_text(), ["", "Body: Inbox"]);
+        assert!(!harness.tap_button("Back"));
+    }
+
+    #[test]
+    fn navigation_stack_route_options_takes_precedence_over_title() {
+        use crate::widgets::{NavBarAction, NavRouteOptions, NavStack};
+
+        for options_first in [false, true] {
+            let nav_handle: Rc<RefCell<Option<NavStack<&'static str>>>> =
+                Rc::new(RefCell::new(None));
+            let nav_setup = nav_handle.clone();
+            let action_taps = Rc::new(Cell::new(0usize));
+            let action_taps_setup = action_taps.clone();
+
+            let harness = TestHarness::new(move |ctx| {
+                let nav = NavStack::new(ctx, "Inbox");
+                *nav_setup.borrow_mut() = Some(nav.clone());
+                let stack = NavigationStack::<MockPlatform, &'static str>::new(nav, |route| {
+                    Box::new(MockLabel::new(format!("Body: {}", *route)))
+                });
+                let make_options = move |route: &&'static str| {
+                    let taps = action_taps_setup.clone();
+                    NavRouteOptions::new(format!("Options: {route}")).trailing(NavBarAction::new(
+                        "Compose",
+                        move || {
+                            taps.set(taps.get() + 1);
+                        },
+                    ))
+                };
+                let stack = if options_first {
+                    stack
+                        .route_options(make_options)
+                        .title(|route| format!("Title: {route}"))
+                } else {
+                    stack
+                        .title(|route| format!("Title: {route}"))
+                        .route_options(make_options)
+                };
+                ctx.child(stack);
+            });
+
+            assert!(harness.has_label("Options: Inbox"));
+            assert!(!harness.has_label("Title: Inbox"));
+            assert!(harness.tap_button("Compose"));
+            assert_eq!(action_taps.get(), 1);
+
+            nav_handle.borrow().as_ref().unwrap().push("Message");
+            harness.tick();
+            assert!(harness.has_label("Options: Message"));
+            assert!(!harness.has_label("Title: Message"));
+            assert!(harness.tap_button("Back"));
+            assert!(harness.has_label("Options: Inbox"));
+        }
     }
 
     #[test]

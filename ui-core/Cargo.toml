@@ -276,3 +276,13 @@ windows-collections = { version = "0.3", optional = true }
 windows-future = { version = "0.3", optional = true }
 windows-numerics = { version = "0.3", optional = true }
 
+[[test]]
+name = "navigation_stack_appkit"
+harness = false
+required-features = ["appkit"]
+
+[[test]]
+name = "navigation_stack_gtk"
+harness = false
+required-features = ["gtk"]
+

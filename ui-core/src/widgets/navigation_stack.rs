@@ -112,7 +112,7 @@ impl NavRouteOptions {
 pub struct NavigationStack<P, R: 'static> {
     pub state: NavStack<R>,
     pub content: Box<RouteContent<R>>,
-    title: Rc<dyn Fn(&R) -> String>,
+    title: Option<Rc<dyn Fn(&R) -> String>>,
     options: Option<Rc<dyn Fn(&R) -> NavRouteOptions>>,
     modifier: Modifier,
     pub(crate) edge_to_edge: bool,
@@ -124,7 +124,7 @@ impl<P, R: 'static> NavigationStack<P, R> {
         Self {
             state,
             content: Box::new(screen),
-            title: Rc::new(|_| String::new()),
+            title: None,
             options: None,
             modifier: Modifier::default(),
             edge_to_edge: false,
@@ -132,26 +132,41 @@ impl<P, R: 'static> NavigationStack<P, R> {
         }
     }
 
-    /// Supplies static titles for the UIKit navigation bar. On Android,
-    /// AppKit, GTK and WinUI, use [`Self::route_options`] to show a bar,
-    /// even for a static title. When both are set, route options take precedence.
+    /// Supplies static titles for the native navigation bar across all
+    /// platforms (UIKit, Android, AppKit, GTK, WinUI) and `MockPlatform`.
+    ///
+    /// Calling `title` (even with an empty string) mounts the navigation bar
+    /// and pushed-route Back button on Android, AppKit, GTK, and WinUI,
+    /// reducing available content height by the bar's height. Omit both
+    /// `title` and [`Self::route_options`] to keep stacks barless on those
+    /// hosts (for example, when a screen draws its own header).
+    ///
+    /// For reactive titles or leading/trailing toolbar commands, use
+    /// [`Self::route_options`]. When both are set, `route_options` takes
+    /// precedence regardless of call order.
     pub fn title(mut self, title: impl Fn(&R) -> String + 'static) -> Self {
-        self.title = Rc::new(title);
+        self.title = Some(Rc::new(title));
         self
     }
 
     /// Configures native navigation bar chrome (reactive title and
     /// leading/trailing commands) for each route.
+    ///
+    /// When both [`Self::title`] and `route_options` are set, `route_options`
+    /// takes precedence regardless of call order.
     pub fn route_options(mut self, options: impl Fn(&R) -> NavRouteOptions + 'static) -> Self {
         self.options = Some(Rc::new(options));
         self
     }
 
     pub fn title_signal(&self) -> Rc<dyn Fn(&R) -> String> {
-        self.title.clone()
+        self.title
+            .clone()
+            .unwrap_or_else(|| Rc::new(|_| String::new()))
     }
 
-    /// Returns `true` when [`Self::route_options`] was configured on this stack.
+    /// Returns `true` when the caller configured navigation bar chrome via
+    /// [`Self::title`] or [`Self::route_options`].
     #[cfg_attr(
         not(any(
             test,
@@ -163,8 +178,8 @@ impl<P, R: 'static> NavigationStack<P, R> {
         )),
         allow(dead_code)
     )]
-    pub(crate) fn has_route_options(&self) -> bool {
-        self.options.is_some()
+    pub(crate) fn shows_navigation_bar(&self) -> bool {
+        self.options.is_some() || self.title.is_some()
     }
 
     #[cfg_attr(
@@ -182,8 +197,10 @@ impl<P, R: 'static> NavigationStack<P, R> {
     pub(crate) fn resolved_options(&self, route: &R) -> NavRouteOptions {
         if let Some(options) = &self.options {
             options(route)
+        } else if let Some(title) = &self.title {
+            NavRouteOptions::new(title(route).into_signal())
         } else {
-            NavRouteOptions::new((self.title)(route).into_signal())
+            NavRouteOptions::default()
         }
     }
 
@@ -522,7 +539,86 @@ pub(crate) fn layout_nav_bar(input: NavBarLayoutInput<'_>) -> NavBarLayoutResult
 
 #[cfg(test)]
 mod tests {
-    use super::{NavBarLayoutInput, NavBarSpan, layout_nav_bar};
+    use super::{
+        NavBarAction, NavBarLayoutInput, NavBarSpan, NavRouteOptions, NavStack, NavigationStack,
+        layout_nav_bar,
+    };
+    use crate::mock::MockPlatform;
+    use kale_core::{ReactiveScope, SetupContext, Signal};
+
+    fn new_stack(scope: &ReactiveScope) -> NavStack<&'static str> {
+        let ctx = SetupContext::new_root(scope);
+        NavStack::new(&ctx, "Inbox")
+    }
+
+    #[test]
+    fn default_navigation_stack_hides_bar_and_resolves_empty_title() {
+        let scope = ReactiveScope::new();
+        let nav = new_stack(&scope);
+        let stack = NavigationStack::<MockPlatform, &'static str>::new(nav, |_| Box::new(()));
+
+        assert!(!stack.shows_navigation_bar());
+        assert_eq!((stack.title_signal())(&"Inbox"), "");
+        let options = stack.resolved_options(&"Inbox");
+        assert_eq!(options.title.read(), "");
+        assert!(options.leading.is_empty());
+        assert!(options.trailing.is_empty());
+    }
+
+    #[test]
+    fn static_title_enables_bar_and_resolves_route_title() {
+        let scope = ReactiveScope::new();
+        let nav = new_stack(&scope);
+        let stack = NavigationStack::<MockPlatform, &'static str>::new(nav, |_| Box::new(()))
+            .title(|route| route.to_string());
+
+        assert!(stack.shows_navigation_bar());
+        assert_eq!((stack.title_signal())(&"Inbox"), "Inbox");
+        assert_eq!(stack.resolved_options(&"Inbox").title.read(), "Inbox");
+        assert_eq!(stack.resolved_options(&"Message").title.read(), "Message");
+    }
+
+    #[test]
+    fn explicit_empty_title_enables_bar_separately_from_default() {
+        let scope = ReactiveScope::new();
+        let nav = new_stack(&scope);
+        let stack = NavigationStack::<MockPlatform, &'static str>::new(nav, |_| Box::new(()))
+            .title(|_| String::new());
+
+        assert!(stack.shows_navigation_bar());
+        assert_eq!((stack.title_signal())(&"Inbox"), "");
+        assert_eq!(stack.resolved_options(&"Inbox").title.read(), "");
+    }
+
+    #[test]
+    fn route_options_takes_precedence_over_title_in_both_orders() {
+        let scope = ReactiveScope::new();
+
+        let title_first =
+            NavigationStack::<MockPlatform, &'static str>::new(new_stack(&scope), |_| Box::new(()))
+                .title(|route| format!("Title: {route}"))
+                .route_options(|route| {
+                    NavRouteOptions::new(format!("Options: {route}"))
+                        .trailing(NavBarAction::new("Save", || {}))
+                });
+
+        assert!(title_first.shows_navigation_bar());
+        let opts = title_first.resolved_options(&"Inbox");
+        assert_eq!(opts.title.read(), "Options: Inbox");
+        assert_eq!(opts.trailing.len(), 1);
+
+        let options_first =
+            NavigationStack::<MockPlatform, &'static str>::new(new_stack(&scope), |_| Box::new(()))
+                .route_options(|_| {
+                    NavRouteOptions::new("").leading(NavBarAction::new("Menu", || {}))
+                })
+                .title(|route| format!("Title: {route}"));
+
+        assert!(options_first.shows_navigation_bar());
+        let opts = options_first.resolved_options(&"Inbox");
+        assert_eq!(opts.title.read(), "");
+        assert_eq!(opts.leading.len(), 1);
+    }
 
     fn assert_no_overlap(spans: &[NavBarSpan]) {
         let mut sorted = spans.to_vec();
