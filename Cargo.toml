@@ -11,6 +11,7 @@ members = [
     "resources-build",
     "examples/flex-demo",
     "examples/list-demo",
+    "examples/mail-demo",
     "examples/text-demo",
     "examples/widgets-demo",
     "examples/navigation-demo",
