@@ -10,8 +10,9 @@ use std::rc::Rc;
 
 static NOTIFICATIONS: ContextKey<Notifications> = ContextKey::new();
 
-/// Returns the service installed by the native app runner. Embedded views
-/// without an app runner and `TestHarness` return `None`.
+/// Returns the service installed by the native app runner or by
+/// `TestHarness::with_notifications`. Embedded views without an app runner
+/// and `TestHarness::new` return `None`.
 pub fn use_notifications(ctx: &SetupContext) -> Option<Notifications> {
     let service = ctx.use_context(&NOTIFICATIONS)?.read();
     service.0.backend.start();
@@ -108,9 +109,13 @@ pub(crate) struct OpenSender(mpsc::UnboundedSender<Option<NotificationId>>);
 impl OpenSender {
     pub fn open(&self, argument: &str) -> bool {
         if let Some(id) = NotificationId::parse(argument) {
-            return self.0.unbounded_send(Some(id)).is_ok();
+            return self.send(id);
         }
         false
+    }
+
+    pub(crate) fn send(&self, id: NotificationId) -> bool {
+        self.0.unbounded_send(Some(id)).is_ok()
     }
 }
 
