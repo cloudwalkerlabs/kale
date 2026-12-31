@@ -38,6 +38,20 @@ fn customize_appkit_button() {
     let _ = Stack::new().child(button);
 }
 
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+#[test]
+fn appkit_subject_share_facade() {
+    use kale::platform::appkit::{
+        SubjectShareActivity, can_share_with_subject, share_with_subject,
+    };
+
+    let _check = || {
+        let payload = ShareContent::text("Draft").with_url("https://kale.rs");
+        let _ = can_share_with_subject(SubjectShareActivity::ComposeEmail, &payload);
+        let _ = share_with_subject(SubjectShareActivity::ComposeEmail, "Subject", payload);
+    };
+}
+
 #[cfg(target_os = "ios")]
 #[test]
 fn uikit_button() {
@@ -53,6 +67,17 @@ fn uikit_button() {
     })
     .bind(button::PROP_TITLE, "UIKit".to_owned());
     let _ = Stack::new().child(view);
+}
+
+#[cfg(target_os = "ios")]
+#[test]
+fn uikit_subject_share_facade() {
+    use kale::platform::uikit::{SubjectShareActivity, share_with_subject};
+
+    let _share = || {
+        let payload = ShareContent::text("Draft").with_url("https://kale.rs");
+        let _ = share_with_subject(SubjectShareActivity::Mail, "Subject", payload);
+    };
 }
 
 #[cfg(target_os = "android")]

@@ -48,7 +48,7 @@ jobs:
       - name: check kale-ui-core appkit
         run: cargo check --target aarch64-apple-darwin -p kale-ui-core --features appkit
       - name: check kale-ui-core uikit
-        run: cargo check --target aarch64-apple-ios -p kale-ui-core --features uikit
+        run: cargo check --locked --target aarch64-apple-ios -p kale-ui-core --features uikit,test-utils --tests
       - name: check kale-ui-core android
         run: cargo check --target aarch64-linux-android -p kale-ui-core --features android
       - name: check demos android
@@ -81,6 +81,8 @@ jobs:
         run: cargo run --locked -p kale --example button_customization -- --check
       - name: check AppKit navigation stack titles and Back behavior
         run: cargo test --locked -p kale-ui-core --features appkit --test navigation_stack_appkit
+      - name: check AppKit subject-aware mail sharing
+        run: cargo test --locked -p kale-ui-core --features appkit,test-utils --test apple_share_appkit
       - name: check AppKit mail-demo adaptation and cleanup
         run: cargo run --locked -p mail-demo -- --check
 

@@ -29,7 +29,7 @@ Architecture decision and implementation notes for [#159](https://github.com/clo
 | `open_url` | `Intent.ACTION_VIEW` via `KaleActivity` | `UIApplication::openURL` | `NSWorkspace::openURL` | `gtk4::UriLauncher` (`xdg-desktop-portal` / `gio`) | `Windows::System::Launcher::LaunchUriAsync` |
 | `share` | `Intent.ACTION_SEND` + `Intent.createChooser` | `UIActivityViewController` (with iPad popover anchor) | `NSSharingServicePicker` anchored to the active `NSWindow` | `InterAppError::Unsupported` (no universal desktop share sheet) | WinRT `DataTransferManager` (`IDataTransferManagerInterop::ShowShareUIForWindow`) |
 | `on_activation` (`OpenUrl`) | `KaleActivity.getIntent()` + `onNewIntent` (consumed once, skips history & notification intents) | `KaleSceneDelegate` `UISceneConnectionOptions.URLContexts` + `scene:openURLContexts:` / `continueUserActivity:` | `NSApplicationDelegate` `application:openURLs:` | `gio::Application` (`HANDLES_OPEN`) `connect_open` | `AppInstance::GetActivatedEventArgs()` (`ExtendedActivationKind::Protocol`) + CLI URI fallback |
-| Native escape hatch | `kale::platform::android::use_activity_result`, `IntentSpec`, `launch_intent`, `finish_with_result` | `WINDOW_SCENE` / presenting `UIViewController` | `NSWindow` / `NSWorkspace` | `gtk4::Window` / `gio::Application` / `gio::DBusConnection` | `HWND` / `Launcher::LaunchUriForResultsAsync` |
+| Native escape hatch | `kale::platform::android::use_activity_result`, `IntentSpec`, `launch_intent`, `finish_with_result` | `kale::platform::uikit::{SubjectShareActivity, share_with_subject}`, `WINDOW_SCENE` / presenting `UIViewController` | `kale::platform::appkit::{SubjectShareActivity, can_share_with_subject, share_with_subject}`, `NSWindow` / `NSWorkspace` | `gtk4::Window` / `gio::Application` / `gio::DBusConnection` | `HWND` / `Launcher::LaunchUriForResultsAsync` |
 
 ## Rust API Surface
 
@@ -58,6 +58,46 @@ apps.on_activation(ctx, move |event| match event {
 ```
 
 `ShareOutcome` distinguishes `Completed`, `Cancelled`, and `Dispatched` (for backends like Android `ACTION_SEND` chooser, macOS `NSSharingServicePicker`, or WinUI `ShowShareUIForWindow` where the OS presents the sheet without reporting whether the target app finished sending).
+
+`ShareContent::with_title` remains an optional hint on `ExternalApps::share`: Android forwards it as chooser title and `Intent.EXTRA_SUBJECT`, WinUI sets the share title, and AppKit and UIKit ignore it on the general share sheet because non-mail targets do not consume a subject.
+
+### Apple Subject-Aware Mail Sharing (`kale::platform::appkit`, `kale::platform::uikit`)
+
+When an app composes a mail draft with a required subject on Apple targets, use the backend-specific `share_with_subject` path with the same `ShareContent` payload (both `text` and `url` are preserved as distinct Cocoa/UIKit items; any optional `ShareContent::title` hint is ignored in favor of the explicit `subject`):
+
+| Backend | Supported mail activity | Native subject mechanism | Unsupported targets & unavailable behavior |
+|---|---|---|---|
+| macOS (AppKit) | `SubjectShareActivity::ComposeEmail` (`NSSharingServiceNameComposeEmail`) | `NSSharingService::setSubject` before `performWithItems:` | Other AppKit services (Messages, AirDrop, Notes, Reading List, CloudSharing, `NSSharingServicePicker` extensions) do not guarantee subject delivery and are excluded. `can_share_with_subject` checks availability; `share_with_subject` returns `InterAppError::Unavailable` when the service is absent or `canPerformWithItems:` is `false`, `ShareOutcome::Completed` on `didShareItems:`, and `ShareOutcome::Cancelled` on `NSUserCancelledError`. |
+| iOS (UIKit) | `SubjectShareActivity::Mail` (`UIActivityTypeMail`) | `UIActivityItemSource::activityViewController:subjectForActivityType:` inside `UIActivityViewController` | Built-in non-mail `UIActivityType` values are excluded via `excludedActivityTypes`. Third-party share extensions cannot be pre-excluded by `UIActivityViewController`, receive an empty subject, and return `InterAppError::Unsupported` if completed. On simulators or devices without Apple Mail configured, `UIActivityViewController` omits `UIActivityTypeMail` (UIKit exposes no pre-presentation availability check for `UIActivityTypeMail`), so dismissing the sheet returns `ShareOutcome::Cancelled`. Missing presenter or off-main-thread returns `InterAppError::Unavailable`. |
+
+```rust
+// macOS (AppKit)
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+{
+    use kale::platform::appkit::{
+        SubjectShareActivity, can_share_with_subject, share_with_subject,
+    };
+
+    let draft = ShareContent::text("Draft body").with_url("https://kale.rs");
+    if can_share_with_subject(SubjectShareActivity::ComposeEmail, &draft)? {
+        let outcome =
+            share_with_subject(SubjectShareActivity::ComposeEmail, "Quarterly Update", draft)
+                .await?;
+        // Completed or Cancelled
+    }
+}
+
+// iOS (UIKit)
+#[cfg(target_os = "ios")]
+{
+    use kale::platform::uikit::{SubjectShareActivity, share_with_subject};
+
+    let draft = ShareContent::text("Draft body").with_url("https://kale.rs");
+    let outcome =
+        share_with_subject(SubjectShareActivity::Mail, "Quarterly Update", draft).await?;
+    // Completed, Cancelled, or Err(InterAppError::Unsupported / Unavailable)
+}
+```
 
 ### Android Escape Hatch (`kale::platform::android`)
 

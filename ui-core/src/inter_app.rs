@@ -73,7 +73,11 @@ impl ShareContent {
     }
 
     /// Sets an optional Android chooser title and subject, or a WinUI share title.
-    /// AppKit and UIKit ignore this field.
+    ///
+    /// AppKit and UIKit ignore this field on [`ExternalApps::share`]. When a
+    /// mail draft requires a subject on Apple platforms, use the native
+    /// `share_with_subject` path on `kale::platform::appkit` or
+    /// `kale::platform::uikit`.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
         self
@@ -273,29 +277,94 @@ impl ExternalApps {
     /// GTK returns [`InterAppError::Unsupported`] for valid content.
     /// Android, AppKit and WinUI report [`ShareOutcome::Dispatched`]
     /// after handing off the request. UIKit reports completion or cancellation.
-    pub async fn share(&self, mut content: ShareContent) -> Result<ShareOutcome, InterAppError> {
-        if content.is_empty() {
-            return Err(InterAppError::EmptyShareContent);
-        }
-        if let Some(url) = content.url.as_deref() {
-            let trimmed = url.trim();
-            if trimmed.is_empty() {
-                content.url = None;
-            } else {
-                content.url = Some(validate_url(trimmed)?);
-            }
-        }
-        if let Some(text) = content.text.as_deref()
-            && text.trim().is_empty()
-        {
-            content.text = None;
-        }
-        if let Some(title) = content.title.as_deref()
-            && title.trim().is_empty()
-        {
-            content.title = None;
-        }
+    ///
+    /// `ShareContent::title` is an optional platform hint (ignored by AppKit
+    /// and UIKit). For Apple mail drafts that require a subject, use
+    /// `share_with_subject` from `kale::platform::appkit` or
+    /// `kale::platform::uikit`.
+    pub async fn share(&self, content: ShareContent) -> Result<ShareOutcome, InterAppError> {
+        let content = normalize_share_content(content)?;
         self.0.backend.share(content).await
+    }
+}
+
+/// Validates and normalizes a [`ShareContent`] payload before dispatch.
+pub(crate) fn normalize_share_content(
+    mut content: ShareContent,
+) -> Result<ShareContent, InterAppError> {
+    if content.is_empty() {
+        return Err(InterAppError::EmptyShareContent);
+    }
+    if let Some(url) = content.url.as_deref() {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            content.url = None;
+        } else {
+            content.url = Some(validate_url(trimmed)?);
+        }
+    }
+    if let Some(text) = content.text.as_deref()
+        && text.trim().is_empty()
+    {
+        content.text = None;
+    }
+    if let Some(title) = content.title.as_deref()
+        && title.trim().is_empty()
+    {
+        content.title = None;
+    }
+    Ok(content)
+}
+
+/// Validates and trims a required share subject for native Apple mail paths.
+#[cfg(any(
+    test,
+    all(target_os = "macos", feature = "appkit"),
+    all(target_os = "ios", feature = "uikit")
+))]
+pub(crate) fn normalize_share_subject(subject: String) -> Result<String, InterAppError> {
+    let trimmed = subject.trim();
+    if trimmed.is_empty() {
+        return Err(InterAppError::Native(
+            "Share subject must not be empty".to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Returns `subject` only when `chosen_activity` matches `target_activity`.
+#[cfg(any(test, all(target_os = "ios", feature = "uikit")))]
+pub(crate) fn subject_for_activity<'a>(
+    target_activity: &str,
+    chosen_activity: Option<&str>,
+    subject: &'a str,
+) -> &'a str {
+    if chosen_activity == Some(target_activity) {
+        subject
+    } else {
+        ""
+    }
+}
+
+/// Maps UIKit `UIActivityViewController` completion callback values for a
+/// targeted subject-aware share.
+#[cfg(any(test, all(target_os = "ios", feature = "uikit")))]
+pub(crate) fn classify_targeted_activity_completion(
+    target_activity: &str,
+    chosen_activity: Option<&str>,
+    completed: bool,
+    error: Option<String>,
+) -> Result<ShareOutcome, InterAppError> {
+    if let Some(err) = error {
+        return Err(InterAppError::Native(err));
+    }
+    if !completed {
+        return Ok(ShareOutcome::Cancelled);
+    }
+    if chosen_activity == Some(target_activity) {
+        Ok(ShareOutcome::Completed)
+    } else {
+        Err(InterAppError::Unsupported)
     }
 }
 
