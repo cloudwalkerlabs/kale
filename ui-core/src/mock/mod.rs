@@ -1831,6 +1831,16 @@ impl Component for MockFlex {
 
 pub type MockWindow = CommonWindow<MockView>;
 
+impl crate::widgets::HostedWindow for MockWindow {}
+
+impl crate::widgets::DesktopWindow for MockWindow {}
+
+impl crate::widgets::WindowIconSupport for MockWindow {
+    fn supports_window_icon() -> bool {
+        true
+    }
+}
+
 type ActiveWindow = Rc<RefCell<Option<std::rc::Weak<RefCell<MockNode>>>>>;
 static ACTIVE_WINDOW: ContextKey<ActiveWindow> = ContextKey::new();
 
@@ -3400,8 +3410,8 @@ impl TestHarness {
 mod tests {
     use super::*;
     use crate::widgets::{
-        AccessibilityRole, AlertActionRole, CommonModifiers, EdgeInsets, Flex, FlexDirection,
-        FlexProps, MenuItemRole, NavStack, Window,
+        AccessibilityRole, AlertActionRole, CommonModifiers, DesktopWindow, EdgeInsets, Flex,
+        FlexDirection, FlexProps, HostedWindow, MenuItemRole, NavStack, Window, WindowIconSupport,
     };
     use kale_core::IntoSignal;
     use std::cell::Cell;
@@ -3796,6 +3806,91 @@ mod tests {
     }
 
     #[test]
+    fn hosted_window_uses_only_host_bounds_across_rotation() {
+        fn mount<P: Platform>(ctx: &mut SetupContext)
+        where
+            P::Window: HostedWindow,
+        {
+            ctx.child(P::Window::hosted("Inbox", |ctx: &mut SetupContext| {
+                let bounds = ctx.use_context(&CONTENT_BOUNDS).unwrap();
+                ctx.child(P::Label::new(move || {
+                    let size = bounds.read();
+                    format!("{} × {}", size.width, size.height)
+                }));
+            }));
+        }
+
+        let harness = TestHarness::new(mount::<MockPlatform>);
+        assert!(harness.has_label("0 × 0"));
+        harness.set_content_bounds(ContentBounds::new(360.0, 640.0));
+        assert!(harness.has_label("360 × 640"));
+        harness.set_content_bounds(ContentBounds::new(640.0, 360.0));
+        assert!(harness.has_label("640 × 360"));
+    }
+
+    #[test]
+    fn desktop_window_capabilities_and_legacy_calls_preserve_behavior() {
+        fn settings<P: Platform>(focus: FocusHandle) -> P::Window
+        where
+            P::Window: DesktopWindow + WindowIconSupport,
+        {
+            let window = P::Window::new("Settings", (), 480.0, 320.0)
+                .with_min_size(400.0, 280.0)
+                .with_focus_handle(focus)
+                .with_close_request(|| false);
+            if P::Window::supports_window_icon() {
+                window.with_icon(WindowIcon::rgba(1, 1, vec![255; 4]))
+            } else {
+                window
+            }
+        }
+
+        let settings_focus = Rc::new(RefCell::new(None));
+        let legacy_focus = Rc::new(RefCell::new(None));
+        let settings_slot = settings_focus.clone();
+        let legacy_slot = legacy_focus.clone();
+        let harness = TestHarness::new(move |ctx| {
+            let settings_handle = FocusHandle::new(ctx);
+            let legacy_handle = FocusHandle::new(ctx);
+            *settings_slot.borrow_mut() = Some(settings_handle.clone());
+            *legacy_slot.borrow_mut() = Some(legacy_handle.clone());
+            ctx.child(settings::<MockPlatform>(settings_handle));
+            #[allow(deprecated)]
+            ctx.child(
+                MockWindow::new("Legacy", (), 480.0, 320.0)
+                    .min_size(400.0, 280.0)
+                    .focus_handle(legacy_handle)
+                    .icon(WindowIcon::rgba(1, 1, vec![255; 4]))
+                    .on_close_request(|| false),
+            );
+        });
+        for title in ["Settings", "Legacy"] {
+            let view = harness.window_view(Some(title)).unwrap();
+            assert_eq!(
+                view.borrow().window_min_size,
+                ContentBounds::new(400.0, 280.0)
+            );
+            assert!(view.borrow().window_icon.is_some());
+            assert_eq!(harness.request_window_close_named(title), Some(false));
+        }
+
+        let settings_handle = settings_focus.borrow().clone().unwrap();
+        let legacy_handle = legacy_focus.borrow().clone().unwrap();
+        assert!(!settings_handle.is_focused().read());
+        assert!(legacy_handle.is_focused().read());
+
+        settings_handle.request_focus();
+        harness.tick();
+        assert!(settings_handle.is_focused().read());
+        assert!(!legacy_handle.is_focused().read());
+
+        legacy_handle.request_focus();
+        harness.tick();
+        assert!(!settings_handle.is_focused().read());
+        assert!(legacy_handle.is_focused().read());
+    }
+
+    #[test]
     fn secondary_window_follows_app_state_and_native_activation() {
         use kale_core::Show;
         use std::cell::Cell;
@@ -3819,7 +3914,7 @@ mod tests {
             settings_focus.replace(Some(settings.clone()));
             minimum.replace(Some(size.clone()));
             icon.replace(Some(image.clone()));
-            ctx.child(MockWindow::new("Main", (), 600.0, 400.0).focus_handle(main));
+            ctx.child(MockWindow::new("Main", (), 600.0, 400.0).with_focus_handle(main));
             let allowed = allow.clone();
             let count = requests.clone();
             let cleaned = disposals.clone();
@@ -3840,10 +3935,10 @@ mod tests {
                             420.0,
                             320.0,
                         )
-                        .min_size_signal(size.clone())
-                        .icon(image.clone())
-                        .focus_handle(settings.clone())
-                        .on_close_request(move || {
+                        .with_min_size_signal(size.clone())
+                        .with_icon(image.clone())
+                        .with_focus_handle(settings.clone())
+                        .with_close_request(move || {
                             count.set(count.get() + 1);
                             if allowed.get() {
                                 close.update(false);
@@ -3931,8 +4026,8 @@ mod tests {
                 move || {
                     Box::new(
                         MockWindow::new("Settings", (), 400.0, 300.0)
-                            .icon(WindowIcon::rgba(1, 1, vec![1, 2, 3, 255]))
-                            .focus_handle(handle.clone()),
+                            .with_icon(WindowIcon::rgba(1, 1, vec![1, 2, 3, 255]))
+                            .with_focus_handle(handle.clone()),
                     )
                 },
                 || Box::new(()),
@@ -4236,7 +4331,7 @@ mod tests {
                     400.0,
                     300.0,
                 )
-                .on_close_request(move || close_flag.get()),
+                .with_close_request(move || close_flag.get()),
             );
         });
 

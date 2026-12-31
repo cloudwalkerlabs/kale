@@ -219,6 +219,8 @@ fn scroll_wheel_delta(dx: f64, dy: f64) -> Option<Point> {
 
 pub type Window = CommonWindow<Retained<NSView>>;
 
+impl crate::widgets::DesktopWindow for Window {}
+
 pub(super) static HOST_WINDOW: ContextKey<Retained<NSWindow>> = ContextKey::new();
 
 apple_view_props! {

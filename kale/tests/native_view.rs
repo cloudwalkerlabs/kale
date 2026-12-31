@@ -1,6 +1,5 @@
 // These callers compile against the facade without starting a UI loop.
 // Constructing a component must defer all native work until setup.
-#[cfg(not(all(target_os = "macos", feature = "gtk")))]
 use kale::prelude::*;
 
 #[cfg(all(target_os = "macos", not(feature = "gtk")))]
@@ -128,6 +127,113 @@ fn deprecated_platform_back_handler_compat() {
         #[allow(deprecated)]
         <kale::DefaultPlatform as kale::widgets::Platform>::register_back_handler(|| false);
     };
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+#[test]
+fn mobile_hosted_window_facade() {
+    let _build = || Window::hosted("Inbox", Label::new("Mail"));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[test]
+fn desktop_window_facade() {
+    use kale::desktop::DesktopWindow;
+
+    let _build = |ctx: &SetupContext| {
+        let minimum = ctx.create_signal(ContentBounds::new(360.0, 240.0));
+        let focus = FocusHandle::new(ctx);
+        Window::new("Inbox", Label::new("Mail"), 480.0, 320.0)
+            .with_min_size(320.0, 200.0)
+            .with_min_size_signal(minimum)
+            .with_focus_handle(focus)
+            .with_close_request(|| false)
+    };
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn window_icon_support_facade() {
+    use kale::desktop::{WindowIcon, WindowIconSupport};
+
+    let _apply = |window: Window, pixels: Vec<u8>| {
+        if Window::supports_window_icon() {
+            window.with_icon(WindowIcon::rgba(1, 1, pixels))
+        } else {
+            window
+        }
+    };
+}
+
+#[test]
+fn deprecated_window_controls_compat() {
+    let _compat = |ctx: &SetupContext| {
+        let minimum = ctx.create_signal(ContentBounds::new(360.0, 240.0));
+        let focus = FocusHandle::new(ctx);
+        #[allow(deprecated)]
+        Window::new("Legacy", (), 480.0, 320.0)
+            .min_size(320.0, 200.0)
+            .min_size_signal(minimum)
+            .focus_handle(focus)
+            .icon(WindowIcon::rgba(1, 1, vec![255; 4]))
+            .on_close_request(|| false)
+    };
+}
+
+#[cfg(feature = "test-utils")]
+#[test]
+fn generic_window_capabilities_with_mock_platform() {
+    use kale::testing::{MockPlatform, TestHarness};
+    use kale::widgets::{DesktopWindow, HostedWindow, WindowIconSupport};
+
+    fn inbox<P: Platform>(ctx: &mut SetupContext) {
+        let bounds = ctx.use_context(&CONTENT_BOUNDS).unwrap();
+        ctx.child(P::Label::new(move || {
+            if bounds.read().width >= 560.0 {
+                "Wide inbox"
+            } else {
+                "Compact inbox"
+            }
+            .to_owned()
+        }));
+    }
+
+    fn mobile<P: Platform>(ctx: &mut SetupContext)
+    where
+        P::Window: HostedWindow,
+    {
+        ctx.child(P::Window::hosted("Inbox", inbox::<P>));
+    }
+
+    fn desktop<P: Platform>(ctx: &mut SetupContext)
+    where
+        P::Window: DesktopWindow + WindowIconSupport,
+    {
+        let focus = FocusHandle::new(ctx);
+        let window = P::Window::new("Inbox", inbox::<P>, 480.0, 320.0)
+            .with_min_size(400.0, 280.0)
+            .with_focus_handle(focus)
+            .with_close_request(|| false);
+        let window = if P::Window::supports_window_icon() {
+            window.with_icon(WindowIcon::rgba(1, 1, vec![255; 4]))
+        } else {
+            window
+        };
+        ctx.child(window);
+    }
+
+    let mobile_harness = TestHarness::new(mobile::<MockPlatform>);
+    mobile_harness.set_content_bounds(ContentBounds::new(360.0, 640.0));
+    assert!(mobile_harness.has_label("Compact inbox"));
+    mobile_harness.set_content_bounds(ContentBounds::new(640.0, 360.0));
+    assert!(mobile_harness.has_label("Wide inbox"));
+
+    let desktop_harness = TestHarness::new(desktop::<MockPlatform>);
+    assert!(desktop_harness.has_label("Compact inbox"));
+    assert_eq!(
+        desktop_harness.request_window_close_named("Inbox"),
+        Some(false)
+    );
 }
 
 #[cfg(target_os = "linux")]

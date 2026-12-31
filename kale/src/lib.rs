@@ -18,9 +18,13 @@
 //! kale::app!(app);
 //!
 //! fn app(ctx: &mut SetupContext) {
-//!     ctx.child(Window::new("Hello", |ctx: &mut SetupContext| {
-//!         ctx.child(Label::new("Hello, world"));
-//!     }, 400.0, 300.0));
+//!     let content = |ctx: &mut SetupContext| ctx.child(Label::new("Hello, world"));
+//!     #[cfg(any(target_os = "android", target_os = "ios"))]
+//!     let window = Window::hosted("Hello", content);
+//!     kale::cfg_desktop! {
+//!         let window = Window::new("Hello", content, 400.0, 300.0);
+//!     }
+//!     ctx.child(window);
 //! }
 //! ```
 //!
@@ -142,9 +146,10 @@ pub mod desktop {
     pub type SystemTray = kale_ui_core::widgets::SystemTray<DefaultPlatform>;
 
     pub use kale_ui_core::widgets::{
-        DesktopPlatform, DockVisibility, Menu, MenuActionItem, MenuActionRole, MenuBarBuilder,
-        MenuBarPlatform, MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry, MenuToggleItem,
-        StandardMenuItem, SystemTrayPlatform, TrayEvent, TrayIcon, TrayScrollOrientation,
+        DesktopPlatform, DesktopWindow, DockVisibility, Menu, MenuActionItem, MenuActionRole,
+        MenuBarBuilder, MenuBarPlatform, MenuBuilder, MenuRadioGroup, MenuRole, MenuStandardEntry,
+        MenuToggleItem, StandardMenuItem, SystemTrayPlatform, TrayEvent, TrayIcon,
+        TrayScrollOrientation, WindowIcon, WindowIconSupport,
     };
 
     /// Cleanly terminates the desktop application event loop.
@@ -214,6 +219,8 @@ pub mod prelude {
         BoxedComponent, Component, IntoSignal, Match, ReadStoredSignal, ResourceState,
         SetupContext, Show, Signal, SignalExt, StoredSignal, Switch,
     };
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub use kale_ui_core::widgets::HostedWindow as _;
     pub use kale_ui_core::widgets::{
         APP_LIFECYCLE, Accessibility, AccessibilityRole, AlertActionRole, AlignContent, AlignItems,
         Alignment, AppLifecycle, ButtonRole, COLOR_SCHEME, CONTENT_BOUNDS, CONTENT_INSETS,

@@ -360,8 +360,7 @@ pub struct CommonWindow<N> {
     pub(crate) phantom_data: PhantomData<N>,
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub(crate) edge_to_edge: bool,
-    // Android ignores it: the activity decides the window size.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) initial_size: (f32, f32),
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub(crate) on_close_request: Option<Rc<dyn Fn() -> bool>>,
@@ -374,7 +373,8 @@ pub trait Window: Component + Sized + 'static {
     ///
     /// Width and height request an initial desktop size in logical pixels.
     /// Android uses the activity's bounds and iOS fills the scene. Both ignore
-    /// these dimensions. Read [`CONTENT_BOUNDS`] inside the child for layout.
+    /// these dimensions. Use [`HostedWindow::hosted`] there and read
+    /// [`CONTENT_BOUNDS`] inside the child for layout.
     fn new(
         title: impl Signal<Value = String> + 'static,
         child: impl Component + 'static,
@@ -384,22 +384,39 @@ pub trait Window: Component + Sized + 'static {
 
     /// Minimum desktop content size in logical pixels. Zero leaves that axis
     /// to the native minimum. Ignored on mobile.
+    #[deprecated(
+        since = "0.7.0",
+        note = "use DesktopWindow::with_min_size on supported backends. Planned for removal in 0.8.0."
+    )]
     fn min_size(self, width: f32, height: f32) -> Self {
+        #[allow(deprecated)]
         self.min_size_signal(move || ContentBounds::new(width, height))
     }
 
     /// Updates the desktop minimum as the layout changes. Negative and
     /// non-finite dimensions are treated as zero. Ignored on mobile.
+    #[deprecated(
+        since = "0.7.0",
+        note = "use DesktopWindow::with_min_size_signal on supported backends. Planned for removal in 0.8.0."
+    )]
     fn min_size_signal(self, size: impl Signal<Value = ContentBounds> + 'static) -> Self;
 
     /// Sets the per-window icon on Windows and X11. None restores the default.
     /// Wayland and macOS use application-level icons. Ignored on mobile.
+    #[deprecated(
+        since = "0.7.0",
+        note = "use WindowIconSupport::with_icon on supported backends. Planned for removal in 0.8.0."
+    )]
     fn icon(self, icon: impl Signal<Value = Option<WindowIcon>> + 'static) -> Self;
 
     /// Requests desktop window activation and observes actual native focus.
     /// The window manager may decline activation. Blur is ignored for windows.
     /// Use a separate handle for keyboard focus within the window.
     /// Android and iOS leave the window handle unbound.
+    #[deprecated(
+        since = "0.7.0",
+        note = "use DesktopWindow::with_focus_handle on supported backends. Planned for removal in 0.8.0."
+    )]
     fn focus_handle(self, focus: FocusHandle) -> Self;
 
     /// Allows the window's direct content to extend under the system bars
@@ -416,6 +433,10 @@ pub trait Window: Component + Sized + 'static {
     /// Intercepts a user-initiated close on desktop windows. Return `true` to
     /// allow the window to close, or `false` to keep it open (for example while
     /// prompting to save unsaved changes). Ignored on mobile.
+    #[deprecated(
+        since = "0.7.0",
+        note = "use DesktopWindow::with_close_request on supported backends. Planned for removal in 0.8.0."
+    )]
     fn on_close_request(self, handler: impl Fn() -> bool + 'static) -> Self;
 
     /// Overrides the native light/dark appearance of this window and its
@@ -430,6 +451,72 @@ pub trait Window: Component + Sized + 'static {
         self,
         scheme: impl Signal<Value = Option<ColorScheme>> + 'static,
     ) -> Self;
+}
+
+/// A window whose viewport is supplied by a native host.
+///
+/// Android uses the activity and iOS fills the scene. The mock uses the
+/// harness viewport, initially [`ContentBounds::ZERO`] unless supplied by
+/// the host. Read [`CONTENT_BOUNDS`] inside the child to follow rotation and
+/// resizing. The host controls dismissal.
+pub trait HostedWindow: Window {
+    fn hosted(
+        title: impl Signal<Value = String> + 'static,
+        child: impl Component + 'static,
+    ) -> Self {
+        Self::new(title, child, 0.0, 0.0)
+    }
+}
+
+/// Window controls on AppKit, GTK, WinUI and the mock.
+///
+/// Use [`Window::new`] for the initial size. For generic callers, add
+/// `P::Window: DesktopWindow` to the bounds on a `P: Platform` function.
+/// The deprecated [`Window`] methods remain available during migration.
+pub trait DesktopWindow: Window {
+    /// Minimum content size in logical pixels. Zero leaves an axis to the
+    /// native minimum.
+    fn with_min_size(self, width: f32, height: f32) -> Self {
+        self.with_min_size_signal(move || ContentBounds::new(width, height))
+    }
+
+    /// Updates the minimum as the signal changes. Negative and non-finite
+    /// dimensions are treated as zero.
+    fn with_min_size_signal(self, size: impl Signal<Value = ContentBounds> + 'static) -> Self {
+        #[allow(deprecated)]
+        self.min_size_signal(size)
+    }
+
+    /// Requests activation through [`FocusHandle::request_focus`]. The OS may
+    /// decline. [`FocusHandle::is_focused`] reports actual native activation
+    /// and resets on disposal. Blur is ignored. Use a separate handle for
+    /// keyboard focus within the window.
+    fn with_focus_handle(self, focus: FocusHandle) -> Self {
+        #[allow(deprecated)]
+        self.focus_handle(focus)
+    }
+
+    /// Intercepts a user close request. Return `true` to allow it or `false`
+    /// to keep the window open. App-driven disposal bypasses this callback.
+    fn with_close_request(self, handler: impl Fn() -> bool + 'static) -> Self {
+        #[allow(deprecated)]
+        self.on_close_request(handler)
+    }
+}
+
+/// Per-window icons on WinUI, Linux GTK with X11, and the mock.
+/// On Wayland and macOS, supply an application icon through packaging.
+pub trait WindowIconSupport: DesktopWindow {
+    /// Checks the current display. On Linux, call on the UI thread after
+    /// GTK initialization. Returns false without an X11 display.
+    fn supports_window_icon() -> bool;
+
+    /// Binds the RGBA icon. `None` restores the default. On a non-X11
+    /// Linux display the binding has no visible effect.
+    fn with_icon(self, icon: impl Signal<Value = Option<WindowIcon>> + 'static) -> Self {
+        #[allow(deprecated)]
+        self.icon(icon)
+    }
 }
 
 impl<N> Window for CommonWindow<N>
