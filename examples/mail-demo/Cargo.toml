@@ -17,6 +17,30 @@ portable = []
 kale = { path = "../../kale" }
 tracing-subscriber = "0.3.23"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSApplication",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSLayoutAnchor",
+    "NSLayoutConstraint",
+    "NSSegmentedControl",
+    "NSSplitView",
+    "NSView",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSArray",
+    "NSGeometry",
+    "NSNotification",
+    "NSString",
+    "NSThread",
+    "block2",
+] }
+
 [package.metadata.kale]
 name = "Mail Demo"
 identifier = "io.cloudwalkerlabs.kale.maildemo"

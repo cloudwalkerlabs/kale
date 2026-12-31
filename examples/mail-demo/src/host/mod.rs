@@ -1,26 +1,47 @@
 //! Host and control adaptation boundary.
 //!
-//! In the portable baseline every target uses the shared `portable` host and
-//! returns the shared `Archive` button unchanged. Platform adaptations replace
-//! only this boundary without touching `state.rs` or `views.rs`.
+//! Target-specific adaptations live behind this module so `state.rs`,
+//! `views.rs`, and `portable.rs` remain completely portable.
 
 use kale::prelude::*;
 
 use crate::portable;
 use crate::state::MailState;
 
+#[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
+pub mod appkit;
+
 pub fn host_label() -> &'static str {
+    #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
+    if !crate::use_portable_host() {
+        return "AppKit Split";
+    }
     "Portable"
 }
 
 pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
+    #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
+    if !crate::use_portable_host() {
+        appkit::root_screen(ctx, state);
+        return;
+    }
     portable::portable_screen(ctx, state);
 }
 
-pub fn customize_archive_button(button: Button, _state: &MailState) -> Button {
+pub fn customize_archive_button(button: Button, state: &MailState) -> Button {
+    #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
+    if !crate::use_portable_host() {
+        return appkit::customize_archive_button(button, state);
+    }
+    let _ = state;
     button
 }
 
-pub fn reader_toolbar_extra(_state: &MailState) -> Option<BoxedComponent> {
+pub fn reader_toolbar_extra(state: &MailState) -> Option<BoxedComponent> {
+    #[cfg(all(target_os = "macos", not(feature = "gtk"), not(feature = "portable")))]
+    if !crate::use_portable_host() {
+        return appkit::reader_toolbar_extra(state);
+    }
+    let _ = state;
     None
 }
