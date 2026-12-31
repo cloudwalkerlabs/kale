@@ -45,6 +45,19 @@ impl BackDispatch {
             .retain(|registered| !Rc::ptr_eq(registered, handler));
     }
 
+    fn dispatch_scoped(handlers: &RefCell<Vec<ScopedBackHandler>>) -> bool {
+        // A callback can mount or dispose components. Release the borrow before
+        // calling it, and skip any handlers removed since the snapshot.
+        let snapshot = handlers.borrow().clone();
+        snapshot.iter().rev().any(|handler| {
+            let registered = handlers
+                .borrow()
+                .iter()
+                .any(|current| Rc::ptr_eq(current, handler));
+            registered && handler()
+        })
+    }
+
     /// Dispatches a Back press in priority order:
     /// 1. Modal scoped handlers (LIFO, e.g. `NavigationDrawer`).
     /// 2. Scoped handlers (LIFO, e.g. `NavigationStack` or
@@ -54,12 +67,7 @@ impl BackDispatch {
     /// Returns `true` if any handler consumed the Back press, or `false` to
     /// allow native Android dispatch to proceed.
     pub(crate) fn dispatch(&self) -> bool {
-        let modal_scoped = self.modal_scoped.borrow().clone();
-        if modal_scoped.iter().rev().any(|handler| handler()) {
-            return true;
-        }
-        let scoped = self.scoped.borrow().clone();
-        if scoped.iter().rev().any(|handler| handler()) {
+        if Self::dispatch_scoped(&self.modal_scoped) || Self::dispatch_scoped(&self.scoped) {
             return true;
         }
         let Some(mut handler) = self.handler.take() else {
@@ -194,6 +202,20 @@ mod tests {
 
         recreated.replace_handler(|| true);
         assert!(recreated.dispatch());
+    }
+
+    #[test]
+    fn scoped_dispatch_skips_handlers_disposed_by_a_newer_handler() {
+        let dispatch = Rc::new(BackDispatch::new());
+        let older: ScopedBackHandler = Rc::new(|| true);
+        dispatch.push_scoped(older.clone());
+        let weak = Rc::downgrade(&dispatch);
+        dispatch.push_scoped(Rc::new(move || {
+            weak.upgrade().unwrap().remove_scoped(&older);
+            false
+        }));
+
+        assert!(!dispatch.dispatch());
     }
 
     #[test]

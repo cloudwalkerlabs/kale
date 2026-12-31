@@ -2,11 +2,11 @@
 
 Status: **Implemented** across AppKit, UIKit, Android Views, GTK 4, WinUI 3, and `MockPlatform`. See the [navigation manual](./manual/04-navigation/navigation-and-tabs.md) and [modals manual](./manual/04-navigation/modals-and-menus.md) for usage and adaptive recipes.
 
-## Problem
+## Background
 
 Today `Window` (`ui-core/src/widgets/window.rs`) hosts a single root child. Native stack navigation, tabs, drawers, sheets, alerts, and Android Back handling (`kale::platform::android::register_back_handler` / `register_scoped_back_handler`) are implemented; the legacy `Platform::register_back_handler` hook is deprecated in `0.7.0` and scheduled for removal in `0.8.0`.
 
-Without these, an app can only be a single-screen view unless the author drops down to native controllers on every platform.
+These APIs let apps compose multiple screens using the native navigation controls on each platform.
 
 ## Architectural fit
 
