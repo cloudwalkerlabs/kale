@@ -5,12 +5,13 @@ use jni::JavaVM;
 use jni::objects::JValue;
 use kale::platform::android::{
     ACTIVITY, JavaObject, launch_intent, mount_pane, native_view, register_scoped_back_handler,
+    register_scoped_click_listener,
 };
 use kale::prelude::*;
 use kale::widgets::HostedView;
 
 use crate::state::MailState;
-use crate::views::{column, fill, list_pane, reader_pane, row};
+use crate::views::{list_pane, reader_pane};
 
 const MATCH_PARENT: i32 = -1;
 const WRAP_CONTENT: i32 = -2;
@@ -153,36 +154,25 @@ fn mount_reader_screen(
         ],
     );
 
-    let toolbar_for_effect = toolbar.clone();
+    set_navigation_icon(activity, &toolbar);
+    toolbar.set_text("setNavigationContentDescription", "Back to message list");
     let hosted = mount_pane(scope, parent, false, move |child_ctx: &mut SetupContext| {
-        {
-            let state = state.clone();
-            let toolbar = toolbar_for_effect.clone();
-            child_ctx.create_effect(move |_, _| {
-                let title = state
-                    .selected_message()
-                    .map(|m| m.subject.to_string())
-                    .unwrap_or_else(|| "Message".to_string());
-                toolbar.set_text("setTitle", &title);
-            });
-        }
-
-        let state_for_back = state.clone();
-        let state_for_reader = state;
-        child_ctx.child(
-            column(0)
-                .with_child(move |_| {
-                    row(8)
-                        .modifier(Modifier::new().paddings(EdgeInsets::symmetric(12, 6)))
-                        .with_child(move |_| {
-                            Button::new("← Back", move || {
-                                state_for_back.close_reader();
-                            })
-                        })
-                })
-                .with_child(|_| Divider::new(DividerOrientation::Horizontal))
-                .with_child(move |layout| reader_pane(state_for_reader).modifier(fill(&layout))),
+        let back = state.clone();
+        register_scoped_click_listener(
+            child_ctx,
+            &toolbar,
+            "setNavigationOnClickListener",
+            move || back.close_reader(),
         );
+
+        child_ctx.child(reader_pane(state.clone()));
+        child_ctx.create_effect(move |_, _| {
+            let title = state
+                .selected_message()
+                .map(|m| m.subject.to_string())
+                .unwrap_or_else(|| "Message".to_string());
+            toolbar.set_text("setTitle", &title);
+        });
     });
 
     if let Some(reader_view) = hosted.view() {
@@ -209,6 +199,44 @@ fn mount_reader_screen(
         container: layout,
         _hosted: hosted,
     }
+}
+
+fn set_navigation_icon(activity: &JavaObject, toolbar: &JavaObject) {
+    JavaVM::singleton()
+        .expect("JavaVM initialised")
+        .with_top_local_frame(|env| {
+            let up = env
+                .get_static_field(
+                    jni::jni_str!("android/R$attr"),
+                    jni::jni_str!("homeAsUpIndicator"),
+                    jni::jni_sig!("I"),
+                )?
+                .i()?;
+            let attrs = env.new_int_array(1)?;
+            attrs.set_region(env, 0, &[up])?;
+            let styled = activity
+                .call(
+                    env,
+                    "obtainStyledAttributes",
+                    "([I)Landroid/content/res/TypedArray;",
+                    &[JValue::Object(&attrs)],
+                )
+                .l()?;
+            let icon = env.call_method(
+                &styled,
+                jni::jni_str!("getDrawable"),
+                jni::jni_sig!("(I)Landroid/graphics/drawable/Drawable;"),
+                &[JValue::Int(0)],
+            );
+            env.call_method(&styled, jni::jni_str!("recycle"), jni::jni_sig!("()V"), &[])?;
+            toolbar.call_void(
+                "setNavigationIcon",
+                "(Landroid/graphics/drawable/Drawable;)V",
+                &[JValue::Object(&icon?.l()?)],
+            );
+            Ok::<_, jni::errors::Error>(())
+        })
+        .expect("Android toolbar navigation icon");
 }
 
 fn add_frame_child(container: &JavaObject, child: &JavaObject) {

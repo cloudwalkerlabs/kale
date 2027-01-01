@@ -24,6 +24,7 @@ pub use app::{
     MountedView, mount_view, on_load, on_load_with_state, register_back_handler,
     register_scoped_back_handler,
 };
+pub use callback::register_scoped_click_listener;
 pub use java::JavaObject;
 pub use ui::*;
 
