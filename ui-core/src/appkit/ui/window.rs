@@ -239,7 +239,7 @@ struct MountState {
     constraints: RefCell<Option<[Retained<NSLayoutConstraint>; 4]>>,
     constrain_content: bool,
     appearance: OnceCell<StoredSignal<Retained<objc2_app_kit::NSAppearance>>>,
-    content_bounds: OnceCell<StoredSignal<ContentBounds>>,
+    content_bounds: RefCell<Option<StoredSignal<ContentBounds>>>,
     pending_bounds: Cell<Option<ContentBounds>>,
     shortcuts: OnceCell<Rc<ShortcutRegistry>>,
     last_dispatched_key: Cell<Option<(f64, u16)>>,
@@ -277,7 +277,7 @@ define_class!(
         #[unsafe(method(publishContentBounds:))]
         fn publish_content_bounds(&self, _: Option<&AnyObject>) {
             if let Some(bounds) = self.ivars().pending_bounds.take()
-                && let Some(signal) = self.ivars().content_bounds.get()
+                && let Some(signal) = self.ivars().content_bounds.borrow().clone()
             {
                 signal.update_if_changes(bounds);
             }
@@ -382,12 +382,29 @@ impl MountHost {
         registry.dispatch(shortcut, self.text_input_focused())
     }
 
+    fn cancel_bounds_publication(&self) {
+        if self.ivars().pending_bounds.take().is_some() {
+            // SAFETY: Cancels the same selector queued on the main run loop.
+            unsafe {
+                NSRunLoop::currentRunLoop().cancelPerformSelector_target_argument(
+                    sel!(publishContentBounds:),
+                    self.as_ref(),
+                    None,
+                );
+            }
+        }
+    }
+
     fn schedule_bounds(&self, size: NSSize) {
+        if self.ivars().content_bounds.borrow().is_none() {
+            return;
+        }
         let bounds = ContentBounds::sanitized(size.width as f32, size.height as f32);
-        if bounds.width > 0.0
-            && bounds.height > 0.0
-            && self.ivars().pending_bounds.replace(Some(bounds)).is_none()
-        {
+        if bounds.width == 0.0 || bounds.height == 0.0 {
+            self.cancel_bounds_publication();
+            return;
+        }
+        if self.ivars().pending_bounds.replace(Some(bounds)).is_none() {
             // AppKit can continue laying out a collection across frames of a
             // live resize. Publish in the default run-loop mode so structural
             // breakpoint switches cannot replace it during mouse tracking.
@@ -406,18 +423,11 @@ impl MountHost {
 
     fn provide_content_bounds(host: &Retained<Self>, ctx: &SetupContext, initial: ContentBounds) {
         let signal = ctx.provide_context(&CONTENT_BOUNDS, initial);
-        let _ = host.ivars().content_bounds.set(signal);
+        *host.ivars().content_bounds.borrow_mut() = Some(signal);
         let host = host.clone();
         ctx.on_cleanup(move || {
-            host.ivars().pending_bounds.set(None);
-            // SAFETY: Cancels the same selector queued on the main run loop.
-            unsafe {
-                NSRunLoop::currentRunLoop().cancelPerformSelector_target_argument(
-                    sel!(publishContentBounds:),
-                    host.as_ref(),
-                    None,
-                );
-            }
+            host.ivars().content_bounds.borrow_mut().take();
+            host.cancel_bounds_publication();
         });
     }
 

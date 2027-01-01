@@ -506,6 +506,12 @@ fn check_pane_context() {
     );
     let bounds = captured.take().unwrap();
     let view = pane.view().unwrap();
+    // A transient nonempty size collapsed back to zero before flush must not publish.
+    view.setFrameSize(NSSize::new(480.0, 620.0));
+    view.setFrameSize(NSSize::new(0.0, 620.0));
+    flush_layout();
+    assert_eq!(bounds.read(), ContentBounds::ZERO);
+
     view.setFrameSize(NSSize::new(480.0, 620.0));
     view.setFrameSize(NSSize::new(280.0, 620.0));
     assert_eq!(bounds.read(), ContentBounds::ZERO);
@@ -514,6 +520,10 @@ fn check_pane_context() {
     assert_eq!(window.read(), ContentBounds::new(960.0, 620.0));
     view.setFrameSize(NSSize::new(600.0, 620.0));
     drop(pane);
+    flush_layout();
+    assert_eq!(bounds.read(), ContentBounds::new(280.0, 620.0));
+    // Resizing a still-retained view after disposal must not re-arm publication.
+    view.setFrameSize(NSSize::new(720.0, 620.0));
     flush_layout();
     assert_eq!(bounds.read(), ContentBounds::new(280.0, 620.0));
 }

@@ -52,6 +52,18 @@ fn appkit_subject_share_facade() {
     };
 }
 
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+#[test]
+fn appkit_mount_pane_facade() {
+    use kale::platform::appkit::mount_pane;
+
+    let _mount = |ctx: &SetupContext| {
+        let pane = mount_pane(&ctx.scope(), ctx.component_id(), Label::new("Pane"));
+        let _ = pane.view();
+        pane
+    };
+}
+
 #[cfg(target_os = "ios")]
 #[test]
 fn uikit_button() {
@@ -143,6 +155,18 @@ fn android_back_handler_api() {
     // Compile-time facade check without starting an Android activity.
     let _activity_level = || register_back_handler(|| false);
     let _scoped = |ctx: &SetupContext| register_scoped_back_handler(ctx, || false);
+}
+
+#[cfg(target_os = "android")]
+#[test]
+fn android_mount_pane_facade() {
+    use kale::platform::android::mount_pane;
+
+    let _mount = |ctx: &SetupContext| {
+        let pane = mount_pane(&ctx.scope(), ctx.component_id(), false, Label::new("Pane"));
+        let _ = pane.view();
+        pane
+    };
 }
 
 #[test]

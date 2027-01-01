@@ -149,14 +149,14 @@ fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) ->
 
 ## Hosting a pane inside a Kale app
 
-Use the platform's `mount_pane` inside a native container when a child needs the space assigned to that pane. It mounts the child in the parent's reactive scope and returns a `HostedView` with a stable native root. On the UI thread, attach `pane.view().unwrap()` to the container and give it the full content rectangle. Keep the handle while the pane is mounted. Detach the view and drop the handle on removal to dispose the subtree and cancel pending updates.
+Use the platform's `mount_pane` inside a native container when a child needs the space assigned to that pane. It mounts the child in the parent's reactive scope and returns a `HostedView` with a stable native root. On the UI thread, attach `pane.view().unwrap()` to the container and give it the full content rectangle. Keep the handle—and the view reference you attached—while the pane is mounted, because disposing the parent clears child views before running the parent's cleanup. Detach the view and drop the handle on removal to dispose the subtree and cancel pending updates.
 
 ```rust
 // In an AppKit native_view factory with an NSSplitView.
 let pane = kale::platform::appkit::mount_pane(&ctx.scope(), ctx.component_id(), reader);
-split.addArrangedSubview(&pane.view().unwrap());
+let view = pane.view().unwrap();
+split.addArrangedSubview(&view);
 ctx.on_cleanup(move || {
-    let view = pane.view().unwrap();
     split.removeArrangedSubview(&view);
     view.removeFromSuperview();
     drop(pane);

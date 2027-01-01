@@ -26,8 +26,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSControl",
     "NSEvent",
-    "NSLayoutAnchor",
-    "NSLayoutConstraint",
     "NSSegmentedControl",
     "NSSplitView",
     "NSTextField",
@@ -36,10 +34,10 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSArray",
-    "NSGeometry",
     "NSDate",
-    "NSRunLoop",
+    "NSGeometry",
     "NSNotification",
+    "NSRunLoop",
     "NSString",
     "NSThread",
     "block2",
