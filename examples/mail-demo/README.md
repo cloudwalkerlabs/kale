@@ -18,7 +18,7 @@ This workspace example answers the question posed in [#169](https://github.com/c
 - **`src/host/android.rs`** — Android adaptation:
   - Hosts `views::list_pane` and `views::reader_pane` in a native `android.widget.FrameLayout` + `android.widget.Toolbar` navigation flow using `kale::platform::android::native_view` (#166) and `mount_pane`.
   - The reader's bounds start below the native toolbar. Rotate the device to see its compact and wide layouts. The window reserves the system bars and the pane reports only the remaining overlap.
-  - Uses `kale::platform::android::register_scoped_back_handler` (#167) so pressing Android Back while reading a message returns to the list while preserving `state.selected_id`, and pressing Back on the list falls through to Android's native `OnBackPressedDispatcher`.
+  - The toolbar's navigation arrow uses `register_scoped_click_listener` for the lifetime of the reader pane. Both the arrow and system Back close the reader and preserve `state.selected_id`. On the list, `register_scoped_back_handler` lets Android's `OnBackPressedDispatcher` handle Back.
 
 ## Running and Comparing Variants
 
@@ -146,4 +146,4 @@ Neither `state.rs`, `views.rs`, nor `portable.rs` needed any edits when adding A
 ## Friction Found (Tracked on #164)
 
 1. **Mounting Kale subtrees inside a custom `native_view` container:** The [native pane helpers](../../docs/manual/06-native/native-views.md#hosting-a-pane-inside-a-kale-app) use the existing scope and provide pane geometry. The container still owns placement and must retain each handle until removal.
-2. **Android native listener callbacks (`OnClickListener`):** AppKit exposes `kale::platform::appkit::button::on_action(ctx, &control, closure)` for any `NSControl` (which let `NSSegmentedControl` connect to Rust in 5 lines with automatic cleanup). Android's `callback::new_callback` (`NativeCallback`) is currently `pub(crate)`, so an app constructing an `android.widget.Toolbar` via `native_view` cannot attach a Rust navigation click listener without writing Java glue. Exposing a component-scoped callback trampoline on `kale::platform::android` would bring Android to parity with AppKit.
+2. **Android native listener callbacks:** The [toolbar recipe](../../docs/manual/06-native/native-views.md#android-toolbar-clicks) connects a Rust closure to the native navigation button and releases it when the reader unmounts.

@@ -6,14 +6,52 @@ use super::bindings::NativeCallback;
 use super::java::{self, JavaObject};
 use jni::Env;
 use jni::EnvUnowned;
-use jni::objects::JClass;
+use jni::objects::{JClass, JValue};
 use jni::refs::IntoAuto;
 use jni::sys::jlong;
+use kale_core::SetupContext;
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::Arc;
 
 type Callback = Rc<dyn Fn()>;
+
+/// Installs a component-owned Android `View.OnClickListener` on the UI thread.
+///
+/// Pass the name of a setter accepting a single `View.OnClickListener`, such as
+/// `setOnClickListener` or `setNavigationOnClickListener` on a toolbar.
+/// Android replaces the previous listener in that slot. Each component releases
+/// its own closure on cleanup. A retained listener then ignores clicks, and
+/// cleanup never clears a subsequent registration or restores an older one.
+///
+/// # Panics
+///
+/// Panics if the setter is missing, has a different signature, or throws.
+pub fn register_scoped_click_listener(
+    ctx: &SetupContext,
+    target: &JavaObject,
+    setter: &str,
+    on_click: impl Fn() + 'static,
+) {
+    struct CallbackGuard(Option<JavaObject>);
+
+    impl Drop for CallbackGuard {
+        fn drop(&mut self) {
+            if let Some(listener) = self.0.take() {
+                release_callback(&listener);
+            }
+        }
+    }
+
+    let mut guard = CallbackGuard(Some(new_callback(on_click)));
+    target.call_void(
+        setter,
+        "(Landroid/view/View$OnClickListener;)V",
+        &[JValue::Object(guard.0.as_ref().unwrap().as_obj())],
+    );
+    let listener = guard.0.take().unwrap();
+    ctx.on_cleanup(move || release_callback(&listener));
+}
 
 const NATIVES: &[(&str, &str, *mut c_void)] = &[
     ("nativeInvoke", "(J)V", native_invoke as *mut c_void),

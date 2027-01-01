@@ -81,6 +81,26 @@ The resulting `NativeView` keeps your concrete handle for `.bind(prop, signal)`.
 
 For custom integrations, `NativeView::from_parts` still accepts a base-view conversion, an update hook, a modifier, and a registry key.
 
+### Android toolbar clicks
+
+Set the navigation icon and its accessible description on the native toolbar. Register the click with the component that owns the reader so closing the reader releases its callback.
+
+```rust
+use kale::platform::android::{JavaObject, register_scoped_click_listener};
+use kale::prelude::SetupContext;
+
+fn bind_back(ctx: &SetupContext, toolbar: &JavaObject, close: impl Fn() + 'static) {
+    toolbar.set_text("setNavigationContentDescription", "Back to message list");
+    register_scoped_click_listener(ctx, toolbar, "setNavigationOnClickListener", close);
+}
+```
+
+Call this on the Android UI thread. The setter must take one `View.OnClickListener` and return void. Use `setOnClickListener` for a regular view. A missing or incompatible setter causes a panic.
+
+Each registration replaces the listener in that slot. The component owns its Rust closure until cleanup, even if a later registration replaces it. Cleanup releases only that closure. A toolbar retained by the host can still hold the Java listener, which ignores clicks after release. Disposing an earlier component leaves the newer listener active. Register again on remount.
+
+The [Android mail host](../../../examples/mail-demo/src/host/android.rs) reads the theme's `homeAsUpIndicator` and calls the same close command from the toolbar and the separate system Back handler.
+
 ---
 
 ## Customizing a Built-in Button

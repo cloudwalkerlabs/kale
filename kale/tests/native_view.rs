@@ -159,6 +159,16 @@ fn android_back_handler_api() {
 
 #[cfg(target_os = "android")]
 #[test]
+fn android_click_listener_facade() {
+    use kale::platform::android::{JavaObject, register_scoped_click_listener};
+
+    let _install = |ctx: &SetupContext, toolbar: &JavaObject| {
+        register_scoped_click_listener(ctx, toolbar, "setNavigationOnClickListener", || {});
+    };
+}
+
+#[cfg(target_os = "android")]
+#[test]
 fn android_mount_pane_facade() {
     use kale::platform::android::mount_pane;
 
