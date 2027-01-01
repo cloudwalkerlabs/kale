@@ -1,7 +1,7 @@
 use crate::widgets::{
     COLOR_SCHEME, ColorScheme, Key, KeyShortcut, Menu, MenuEntry, StandardMenuItem, SystemTray,
-    SystemTrayPlatform, TrayEvent, TrayIcon, TrayScrollOrientation, combined_enabled,
-    normalize_tray_entries, tint_svg_xml,
+    SystemTrayPlatform, SystemTraySpec, TrayEvent, TrayIcon, TrayScrollOrientation,
+    combined_enabled, normalize_tray_entries, tint_svg_xml,
 };
 use gtk4::cairo;
 use gtk4::gio::prelude::*;
@@ -999,383 +999,372 @@ fn register_with_watcher(conn: &gio::DBusConnection, service_or_path: &str) {
     );
 }
 
-impl SystemTrayPlatform for super::platform::Gtk {
-    fn mount_system_tray(ctx: &mut SetupContext, tray: SystemTray<Self>) {
-        let spec = tray.into_spec();
-        let tray_id = NEXT_TRAY_ID.fetch_add(1, Ordering::Relaxed);
-        let opens_menu_on_left_click = spec.opens_menu_on_left_click();
+fn mount_system_tray_on_connection(
+    ctx: &mut SetupContext,
+    spec: SystemTraySpec,
+    conn: gio::DBusConnection,
+) -> String {
+    let tray_id = NEXT_TRAY_ID.fetch_add(1, Ordering::Relaxed);
+    let opens_menu_on_left_click = spec.opens_menu_on_left_click_with_double_click(false);
 
-        let conn = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
-            Ok(conn) => conn,
-            Err(err) => {
-                tracing::warn!("SystemTray: session D-Bus unavailable ({err})");
-                return;
-            }
-        };
+    let use_primary_path = PRIMARY_PATH_IN_USE.with(|used| {
+        if !used.get() {
+            used.set(true);
+            true
+        } else {
+            false
+        }
+    });
+    let sni_path = if use_primary_path {
+        "/StatusNotifierItem".to_string()
+    } else {
+        format!("/StatusNotifierItem/{tray_id}")
+    };
+    let menu_path = if spec.menu_entries.is_some() {
+        if use_primary_path {
+            "/MenuBar".to_string()
+        } else {
+            format!("/MenuBar/{tray_id}")
+        }
+    } else {
+        "/NO_DBUSMENU".to_string()
+    };
 
-        let use_primary_path = PRIMARY_PATH_IN_USE.with(|used| {
-            if !used.get() {
-                used.set(true);
-                true
-            } else {
-                false
-            }
+    let app_id = gio::Application::default()
+        .and_then(|app| app.application_id())
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| format!("kale-tray-{tray_id}"));
+    let item_id = spec.id.clone().unwrap_or_else(|| app_id.clone());
+
+    let icon_theme_dir = glib::mkdtemp(
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("kale-tray-XXXXXX"),
+    );
+
+    let sni_state = Rc::new(SniState::new(
+        item_id,
+        opens_menu_on_left_click,
+        menu_path.clone(),
+        icon_theme_dir,
+    ));
+
+    // Register optional com.canonical.dbusmenu object first so it is ready
+    // before StatusNotifierWatcher introspects our StatusNotifierItem.
+    let mut menu_reg_id = None;
+    if let Some(entries) = spec.menu_entries {
+        let menu_state = Rc::new(DbusMenuState {
+            conn: conn.clone(),
+            path: menu_path.clone(),
+            revision: Cell::new(1),
+            root_children: Rc::new(RefCell::new(Vec::new())),
         });
-        let sni_path = if use_primary_path {
-            "/StatusNotifierItem".to_string()
-        } else {
-            format!("/StatusNotifierItem/{tray_id}")
-        };
-        let menu_path = if spec.menu_entries.is_some() {
-            if use_primary_path {
-                "/MenuBar".to_string()
-            } else {
-                format!("/MenuBar/{tray_id}")
-            }
-        } else {
-            "/NO_DBUSMENU".to_string()
-        };
+        let root_enabled: Rc<dyn Signal<Value = bool>> = Rc::new(true);
+        let normalized = normalize_tray_entries(entries, false);
+        let mounted = mount_dbus_menu_entries(ctx, &menu_state, 0, &root_enabled, normalized);
+        *menu_state.root_children.borrow_mut() = mounted;
 
-        let app_id = gio::Application::default()
-            .and_then(|app| app.application_id())
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| format!("kale-tray-{tray_id}"));
-        let item_id = spec.id.clone().unwrap_or_else(|| app_id.clone());
+        let node_info = gio::DBusNodeInfo::for_xml(DBUSMENU_INTROSPECTION_XML)
+            .expect("valid dbusmenu introspection XML");
+        let iface_info = node_info
+            .lookup_interface(DBUSMENU_INTERFACE)
+            .expect("dbusmenu interface present");
 
-        let icon_theme_dir = glib::mkdtemp(
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir)
-                .join("kale-tray-XXXXXX"),
-        );
-
-        let sni_state = Rc::new(SniState::new(
-            item_id,
-            opens_menu_on_left_click,
-            menu_path.clone(),
-            icon_theme_dir,
-        ));
-
-        // Register optional com.canonical.dbusmenu object first so it is ready
-        // before StatusNotifierWatcher introspects our StatusNotifierItem.
-        let mut menu_reg_id = None;
-        if let Some(entries) = spec.menu_entries {
-            let menu_state = Rc::new(DbusMenuState {
-                conn: conn.clone(),
-                path: menu_path.clone(),
-                revision: Cell::new(1),
-                root_children: Rc::new(RefCell::new(Vec::new())),
-            });
-            let root_enabled: Rc<dyn Signal<Value = bool>> = Rc::new(true);
-            let normalized = normalize_tray_entries(entries, false);
-            let mounted = mount_dbus_menu_entries(ctx, &menu_state, 0, &root_enabled, normalized);
-            *menu_state.root_children.borrow_mut() = mounted;
-
-            let node_info = gio::DBusNodeInfo::for_xml(DBUSMENU_INTROSPECTION_XML)
-                .expect("valid dbusmenu introspection XML");
-            let iface_info = node_info
-                .lookup_interface(DBUSMENU_INTERFACE)
-                .expect("dbusmenu interface present");
-
-            let menu_for_calls = menu_state.clone();
-            let handlers_for_menu = spec.handlers.clone();
-            let reg = conn
-                .register_object(&menu_path, &iface_info)
-                .method_call(
-                    move |_conn, _sender, _path, _iface, method, params, inv| match method {
-                        "GetLayout" => {
-                            let (parent_id, depth, props): (i32, i32, Vec<String>) =
-                                params.get().unwrap_or((0, -1, Vec::new()));
-                            let (rev, layout) = menu_for_calls.get_layout(parent_id, depth, &props);
-                            let reply = glib::Variant::tuple_from_iter([rev.to_variant(), layout]);
-                            inv.return_value(Some(&reply));
-                        }
-                        "GetGroupProperties" => {
-                            let (ids, props): (Vec<i32>, Vec<String>) =
-                                params.get().unwrap_or((Vec::new(), Vec::new()));
-                            let nodes = menu_for_calls.root_children.borrow();
-                            let entries: Vec<glib::Variant> = ids
-                                .into_iter()
-                                .filter_map(|id| {
-                                    let node = DbusMenuState::find_node(&nodes, id)?;
-                                    let map = DbusMenuState::item_properties(&node, &props);
-                                    Some(glib::Variant::tuple_from_iter([
-                                        id.to_variant(),
-                                        map.to_variant(),
-                                    ]))
-                                })
-                                .collect();
-                            let ty = glib::VariantTy::new("(ia{sv})").expect("valid variant type");
-                            let arr = glib::Variant::array_from_iter_with_type(ty, entries);
-                            inv.return_value(Some(&glib::Variant::tuple_from_iter([arr])));
-                        }
-                        "GetProperty" => {
-                            let (id, name): (i32, String) =
-                                params.get().unwrap_or((0, String::new()));
-                            let nodes = menu_for_calls.root_children.borrow();
-                            let val = DbusMenuState::find_node(&nodes, id)
-                                .and_then(|node| {
-                                    DbusMenuState::item_properties(
-                                        &node,
-                                        std::slice::from_ref(&name),
-                                    )
-                                    .remove(&name)
-                                })
-                                .unwrap_or_else(|| "".to_variant());
-                            let boxed = glib::Variant::from_variant(&val);
-                            inv.return_value(Some(&glib::Variant::tuple_from_iter([boxed])));
-                        }
-                        "Event" => {
-                            let (id, event_id, _data, _ts): (i32, String, glib::Variant, u32) =
-                                params
-                                    .get()
-                                    .unwrap_or((0, String::new(), "".to_variant(), 0));
-                            match event_id.as_str() {
-                                "clicked" => menu_for_calls.invoke_item(id),
-                                "closed" if id == 0 => {
-                                    handlers_for_menu.dispatch(TrayEvent::MenuClosed);
-                                }
-                                _ => {}
-                            }
-                            inv.return_value(None);
-                        }
-                        "EventGroup" => {
-                            if let Some(events) =
-                                params
-                                    .child_value(0)
-                                    .get::<Vec<(i32, String, glib::Variant, u32)>>()
-                            {
-                                for (id, event_id, _data, _ts) in events {
-                                    match event_id.as_str() {
-                                        "clicked" => menu_for_calls.invoke_item(id),
-                                        "closed" if id == 0 => {
-                                            handlers_for_menu.dispatch(TrayEvent::MenuClosed);
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            inv.return_value(Some(&(Vec::<i32>::new(),).to_variant()));
-                        }
-                        "AboutToShow" => {
-                            let (id,): (i32,) = params.get().unwrap_or((0,));
-                            if id == 0 {
-                                handlers_for_menu.dispatch(TrayEvent::MenuOpening);
-                            }
-                            inv.return_value(Some(&(false,).to_variant()));
-                        }
-                        "AboutToShowGroup" => {
-                            let (ids,): (Vec<i32>,) = params.get().unwrap_or((Vec::new(),));
-                            if ids.contains(&0) {
-                                handlers_for_menu.dispatch(TrayEvent::MenuOpening);
-                            }
-                            inv.return_value(Some(
-                                &(Vec::<i32>::new(), Vec::<i32>::new()).to_variant(),
-                            ));
-                        }
-                        _ => inv.return_value(None),
-                    },
-                )
-                .property(|_conn, _sender, _path, _iface, prop| match prop {
-                    "Version" => 3u32.to_variant(),
-                    "TextDirection" => "ltr".to_variant(),
-                    "Status" => "normal".to_variant(),
-                    "IconThemePath" => Vec::<String>::new().to_variant(),
-                    _ => "".to_variant(),
-                })
-                .build();
-
-            match reg {
-                Ok(id) => menu_reg_id = Some(id),
-                Err(err) => tracing::warn!("SystemTray: failed to export dbusmenu: {err}"),
-            }
-        }
-
-        // Reactive icon -> symbolic IconName (for template icons) + IconPixmap + NewIcon signal.
-        {
-            let st = sni_state.clone();
-            let icon_sig = spec.icon.clone();
-            let color_scheme = ctx.use_context(&COLOR_SCHEME);
-            let conn_sig = conn.clone();
-            let path_sig = sni_path.clone();
-            let icon_rev = Cell::new(0u64);
-            ctx.create_effect(move |_, prev: Option<bool>| {
-                let icon = icon_sig.read();
-                let scheme = color_scheme
-                    .as_ref()
-                    .map(Signal::read)
-                    .unwrap_or(ColorScheme::Light);
-                let sym_name = match &icon {
-                    TrayIcon::Template(asset) => st.icon_theme_dir.as_deref().and_then(|dir| {
-                        let raw = match scheme {
-                            ColorScheme::Dark => asset.dark_bytes.or(asset.light_bytes),
-                            ColorScheme::Light => asset.light_bytes,
-                        }?;
-                        let rev = icon_rev.get().wrapping_add(1);
-                        icon_rev.set(rev);
-                        let base = format!("kale-{}-{rev}", asset.name.replace(['/', '_'], "-"));
-                        write_symbolic_svg(dir, &base, raw)
-                    }),
-                    _ => None,
-                };
-                st.replace_icon_name(sym_name.unwrap_or_default());
-                *st.pixmaps.borrow_mut() = pixmaps_for_tray_icon(&icon, scheme);
-                if prev.is_some() {
-                    let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewIcon", None);
-                }
-                true
-            });
-        }
-
-        // Reactive title -> XAyatanaLabel + NewTitle/XAyatanaNewLabel signals.
-        if let Some(title_sig) = spec.title.clone() {
-            let st = sni_state.clone();
-            let conn_sig = conn.clone();
-            let path_sig = sni_path.clone();
-            ctx.create_effect(move |_, prev: Option<bool>| {
-                let text = title_sig.read();
-                *st.label.borrow_mut() = text.clone();
-                if prev.is_some() {
-                    let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewTitle", None);
-                    let _ = conn_sig.emit_signal(
-                        None,
-                        &path_sig,
-                        SNI_INTERFACE,
-                        "XAyatanaNewLabel",
-                        Some(&(text, "").to_variant()),
-                    );
-                }
-                true
-            });
-        }
-
-        // Reactive tooltip -> ToolTip + Title + NewToolTip signal.
-        if let Some(tooltip_sig) = spec.tooltip.clone() {
-            let st = sni_state.clone();
-            let conn_sig = conn.clone();
-            let path_sig = sni_path.clone();
-            ctx.create_effect(move |_, prev: Option<bool>| {
-                *st.tooltip.borrow_mut() = tooltip_sig.read();
-                if prev.is_some() {
-                    let _ =
-                        conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewToolTip", None);
-                    let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewTitle", None);
-                }
-                true
-            });
-        }
-
-        // Reactive visibility -> Status ("Active" vs "Passive") + NewStatus signal.
-        {
-            let st = sni_state.clone();
-            let vis_sig = spec.visible.clone();
-            let conn_sig = conn.clone();
-            let path_sig = sni_path.clone();
-            ctx.create_effect(move |_, prev: Option<bool>| {
-                let vis = vis_sig.read();
-                st.visible.set(vis);
-                if prev.is_some() {
-                    let status = if vis { "Active" } else { "Passive" };
-                    let _ = conn_sig.emit_signal(
-                        None,
-                        &path_sig,
-                        SNI_INTERFACE,
-                        "NewStatus",
-                        Some(&(status,).to_variant()),
-                    );
-                }
-                true
-            });
-        }
-
-        // Export org.kde.StatusNotifierItem object.
-        let sni_node_info = gio::DBusNodeInfo::for_xml(SNI_INTROSPECTION_XML)
-            .expect("valid StatusNotifierItem introspection XML");
-        let sni_iface = sni_node_info
-            .lookup_interface(SNI_INTERFACE)
-            .expect("StatusNotifierItem interface present");
-
-        let handlers_for_sni = spec.handlers.clone();
-        let st_for_props = sni_state.clone();
-        let sni_reg_id = conn
-            .register_object(&sni_path, &sni_iface)
-            .method_call(move |_conn, _sender, _path, _iface, method, params, inv| {
-                match method {
-                    "Activate" => handlers_for_sni.dispatch(TrayEvent::Click),
-                    "SecondaryActivate" => handlers_for_sni.dispatch(TrayEvent::MiddleClick),
-                    "ContextMenu" => handlers_for_sni.dispatch(TrayEvent::SecondaryClick),
-                    "Scroll" => {
-                        let (delta, orientation_str): (i32, String) =
-                            params.get().unwrap_or((0, "vertical".into()));
-                        let orientation = if orientation_str.eq_ignore_ascii_case("horizontal") {
-                            TrayScrollOrientation::Horizontal
-                        } else {
-                            TrayScrollOrientation::Vertical
-                        };
-                        handlers_for_sni.dispatch(TrayEvent::Scroll { delta, orientation });
+        let menu_for_calls = menu_state.clone();
+        let handlers_for_menu = spec.handlers.clone();
+        let reg = conn
+            .register_object(&menu_path, &iface_info)
+            .method_call(
+                move |_conn, _sender, _path, _iface, method, params, inv| match method {
+                    "GetLayout" => {
+                        let (parent_id, depth, props): (i32, i32, Vec<String>) =
+                            params.get().unwrap_or((0, -1, Vec::new()));
+                        let (rev, layout) = menu_for_calls.get_layout(parent_id, depth, &props);
+                        let reply = glib::Variant::tuple_from_iter([rev.to_variant(), layout]);
+                        inv.return_value(Some(&reply));
                     }
-                    _ => {}
-                }
-                inv.return_value(None);
-            })
-            .property(move |_conn, _sender, _path, _iface, prop| match prop {
-                "Category" => "ApplicationStatus".to_variant(),
-                "Id" => st_for_props.id.to_variant(),
-                "Title" => st_for_props.title(),
-                "Status" => (if st_for_props.visible.get() {
-                    "Active"
-                } else {
-                    "Passive"
-                })
-                .to_variant(),
-                "WindowId" => 0u32.to_variant(),
-                "IconName" => st_for_props.icon_name.borrow().to_variant(),
-                "IconThemePath" => st_for_props
-                    .icon_theme_dir
-                    .as_deref()
-                    .and_then(|p| p.to_str())
-                    .unwrap_or("")
-                    .to_variant(),
-                "IconPixmap" => pixmaps_to_variant(&st_for_props.pixmaps.borrow()),
-                "OverlayIconName" | "AttentionIconName" | "AttentionMovieName" => "".to_variant(),
-                "OverlayIconPixmap" | "AttentionIconPixmap" => pixmaps_to_variant(&[]),
-                "ToolTip" => {
-                    let tip = st_for_props.tooltip.borrow();
-                    let empty_pix = pixmaps_to_variant(&[]);
-                    glib::Variant::tuple_from_iter([
-                        "".to_variant(),
-                        empty_pix,
-                        tip.as_str().to_variant(),
-                        "".to_variant(),
-                    ])
-                }
-                "ItemIsMenu" => st_for_props.item_is_menu.to_variant(),
-                "Menu" => glib::variant::ObjectPath::try_from(st_for_props.menu_path.as_str())
-                    .map(|p| p.to_variant())
-                    .unwrap_or_else(|_| {
-                        glib::variant::ObjectPath::try_from("/NO_DBUSMENU")
-                            .unwrap()
-                            .to_variant()
-                    }),
-                "XAyatanaLabel" => st_for_props.label.borrow().to_variant(),
-                "XAyatanaLabelGuide" => "".to_variant(),
-                "XAyatanaOrderingIndex" => 0u32.to_variant(),
+                    "GetGroupProperties" => {
+                        let (ids, props): (Vec<i32>, Vec<String>) =
+                            params.get().unwrap_or((Vec::new(), Vec::new()));
+                        let nodes = menu_for_calls.root_children.borrow();
+                        let entries: Vec<glib::Variant> = ids
+                            .into_iter()
+                            .filter_map(|id| {
+                                let node = DbusMenuState::find_node(&nodes, id)?;
+                                let map = DbusMenuState::item_properties(&node, &props);
+                                Some(glib::Variant::tuple_from_iter([
+                                    id.to_variant(),
+                                    map.to_variant(),
+                                ]))
+                            })
+                            .collect();
+                        let ty = glib::VariantTy::new("(ia{sv})").expect("valid variant type");
+                        let arr = glib::Variant::array_from_iter_with_type(ty, entries);
+                        inv.return_value(Some(&glib::Variant::tuple_from_iter([arr])));
+                    }
+                    "GetProperty" => {
+                        let (id, name): (i32, String) = params.get().unwrap_or((0, String::new()));
+                        let nodes = menu_for_calls.root_children.borrow();
+                        let val = DbusMenuState::find_node(&nodes, id)
+                            .and_then(|node| {
+                                DbusMenuState::item_properties(&node, std::slice::from_ref(&name))
+                                    .remove(&name)
+                            })
+                            .unwrap_or_else(|| "".to_variant());
+                        let boxed = glib::Variant::from_variant(&val);
+                        inv.return_value(Some(&glib::Variant::tuple_from_iter([boxed])));
+                    }
+                    "Event" => {
+                        let (id, event_id, _data, _ts): (i32, String, glib::Variant, u32) = params
+                            .get()
+                            .unwrap_or((0, String::new(), "".to_variant(), 0));
+                        match event_id.as_str() {
+                            "clicked" => menu_for_calls.invoke_item(id),
+                            "closed" if id == 0 => {
+                                handlers_for_menu.dispatch(TrayEvent::MenuClosed);
+                            }
+                            _ => {}
+                        }
+                        inv.return_value(None);
+                    }
+                    "EventGroup" => {
+                        if let Some(events) =
+                            params
+                                .child_value(0)
+                                .get::<Vec<(i32, String, glib::Variant, u32)>>()
+                        {
+                            for (id, event_id, _data, _ts) in events {
+                                match event_id.as_str() {
+                                    "clicked" => menu_for_calls.invoke_item(id),
+                                    "closed" if id == 0 => {
+                                        handlers_for_menu.dispatch(TrayEvent::MenuClosed);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        inv.return_value(Some(&(Vec::<i32>::new(),).to_variant()));
+                    }
+                    "AboutToShow" => {
+                        let (id,): (i32,) = params.get().unwrap_or((0,));
+                        if id == 0 {
+                            handlers_for_menu.dispatch(TrayEvent::MenuOpening);
+                        }
+                        inv.return_value(Some(&(false,).to_variant()));
+                    }
+                    "AboutToShowGroup" => {
+                        let (ids,): (Vec<i32>,) = params.get().unwrap_or((Vec::new(),));
+                        if ids.contains(&0) {
+                            handlers_for_menu.dispatch(TrayEvent::MenuOpening);
+                        }
+                        inv.return_value(Some(
+                            &(Vec::<i32>::new(), Vec::<i32>::new()).to_variant(),
+                        ));
+                    }
+                    _ => inv.return_value(None),
+                },
+            )
+            .property(|_conn, _sender, _path, _iface, prop| match prop {
+                "Version" => 3u32.to_variant(),
+                "TextDirection" => "ltr".to_variant(),
+                "Status" => "normal".to_variant(),
+                "IconThemePath" => Vec::<String>::new().to_variant(),
                 _ => "".to_variant(),
             })
-            .build()
-            .ok();
+            .build();
 
-        let keep_alive = spec.keep_alive && sni_reg_id.is_some();
-        let hold_guard = if keep_alive {
-            KEEP_ALIVE_COUNT.with(|c| c.set(c.get() + 1));
-            gio::Application::default().map(|app| app.hold())
-        } else {
-            None
-        };
+        match reg {
+            Ok(id) => menu_reg_id = Some(id),
+            Err(err) => tracing::warn!("SystemTray: failed to export dbusmenu: {err}"),
+        }
+    }
 
-        // Own well-known SNI bus name (for the primary tray item) and watch
-        // StatusNotifierWatcher so we register immediately and re-register if
-        // the panel / watcher restarts.
+    // Reactive icon -> symbolic IconName (for template icons) + IconPixmap + NewIcon signal.
+    {
+        let st = sni_state.clone();
+        let icon_sig = spec.icon.clone();
+        let color_scheme = ctx.use_context(&COLOR_SCHEME);
+        let conn_sig = conn.clone();
+        let path_sig = sni_path.clone();
+        let icon_rev = Cell::new(0u64);
+        ctx.create_effect(move |_, prev: Option<bool>| {
+            let icon = icon_sig.read();
+            let scheme = color_scheme
+                .as_ref()
+                .map(Signal::read)
+                .unwrap_or(ColorScheme::Light);
+            let sym_name = match &icon {
+                TrayIcon::Template(asset) => st.icon_theme_dir.as_deref().and_then(|dir| {
+                    let raw = match scheme {
+                        ColorScheme::Dark => asset.dark_bytes.or(asset.light_bytes),
+                        ColorScheme::Light => asset.light_bytes,
+                    }?;
+                    let rev = icon_rev.get().wrapping_add(1);
+                    icon_rev.set(rev);
+                    let base = format!("kale-{}-{rev}", asset.name.replace(['/', '_'], "-"));
+                    write_symbolic_svg(dir, &base, raw)
+                }),
+                _ => None,
+            };
+            st.replace_icon_name(sym_name.unwrap_or_default());
+            *st.pixmaps.borrow_mut() = pixmaps_for_tray_icon(&icon, scheme);
+            if prev.is_some() {
+                let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewIcon", None);
+            }
+            true
+        });
+    }
+
+    // Reactive title -> XAyatanaLabel + NewTitle/XAyatanaNewLabel signals.
+    if let Some(title_sig) = spec.title.clone() {
+        let st = sni_state.clone();
+        let conn_sig = conn.clone();
+        let path_sig = sni_path.clone();
+        ctx.create_effect(move |_, prev: Option<bool>| {
+            let text = title_sig.read();
+            *st.label.borrow_mut() = text.clone();
+            if prev.is_some() {
+                let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewTitle", None);
+                let _ = conn_sig.emit_signal(
+                    None,
+                    &path_sig,
+                    SNI_INTERFACE,
+                    "XAyatanaNewLabel",
+                    Some(&(text, "").to_variant()),
+                );
+            }
+            true
+        });
+    }
+
+    // Reactive tooltip -> ToolTip + Title + NewToolTip signal.
+    if let Some(tooltip_sig) = spec.tooltip.clone() {
+        let st = sni_state.clone();
+        let conn_sig = conn.clone();
+        let path_sig = sni_path.clone();
+        ctx.create_effect(move |_, prev: Option<bool>| {
+            *st.tooltip.borrow_mut() = tooltip_sig.read();
+            if prev.is_some() {
+                let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewToolTip", None);
+                let _ = conn_sig.emit_signal(None, &path_sig, SNI_INTERFACE, "NewTitle", None);
+            }
+            true
+        });
+    }
+
+    // Reactive visibility -> Status ("Active" vs "Passive") + NewStatus signal.
+    {
+        let st = sni_state.clone();
+        let vis_sig = spec.visible.clone();
+        let conn_sig = conn.clone();
+        let path_sig = sni_path.clone();
+        ctx.create_effect(move |_, prev: Option<bool>| {
+            let vis = vis_sig.read();
+            st.visible.set(vis);
+            if prev.is_some() {
+                let status = if vis { "Active" } else { "Passive" };
+                let _ = conn_sig.emit_signal(
+                    None,
+                    &path_sig,
+                    SNI_INTERFACE,
+                    "NewStatus",
+                    Some(&(status,).to_variant()),
+                );
+            }
+            true
+        });
+    }
+
+    // Export org.kde.StatusNotifierItem object.
+    let sni_node_info = gio::DBusNodeInfo::for_xml(SNI_INTROSPECTION_XML)
+        .expect("valid StatusNotifierItem introspection XML");
+    let sni_iface = sni_node_info
+        .lookup_interface(SNI_INTERFACE)
+        .expect("StatusNotifierItem interface present");
+
+    let handlers_for_sni = spec.handlers.clone();
+    let st_for_props = sni_state.clone();
+    let sni_reg_id = conn
+        .register_object(&sni_path, &sni_iface)
+        .method_call(move |_conn, _sender, _path, _iface, method, params, inv| {
+            match method {
+                "Activate" => handlers_for_sni.dispatch(TrayEvent::Click),
+                "SecondaryActivate" => handlers_for_sni.dispatch(TrayEvent::MiddleClick),
+                "ContextMenu" => handlers_for_sni.dispatch(TrayEvent::SecondaryClick),
+                "Scroll" => {
+                    let (delta, orientation_str): (i32, String) =
+                        params.get().unwrap_or((0, "vertical".into()));
+                    let orientation = if orientation_str.eq_ignore_ascii_case("horizontal") {
+                        TrayScrollOrientation::Horizontal
+                    } else {
+                        TrayScrollOrientation::Vertical
+                    };
+                    handlers_for_sni.dispatch(TrayEvent::Scroll { delta, orientation });
+                }
+                _ => {}
+            }
+            inv.return_value(None);
+        })
+        .property(move |_conn, _sender, _path, _iface, prop| match prop {
+            "Category" => "ApplicationStatus".to_variant(),
+            "Id" => st_for_props.id.to_variant(),
+            "Title" => st_for_props.title(),
+            "Status" => (if st_for_props.visible.get() {
+                "Active"
+            } else {
+                "Passive"
+            })
+            .to_variant(),
+            "WindowId" => 0u32.to_variant(),
+            "IconName" => st_for_props.icon_name.borrow().to_variant(),
+            "IconThemePath" => st_for_props
+                .icon_theme_dir
+                .as_deref()
+                .and_then(|p| p.to_str())
+                .unwrap_or("")
+                .to_variant(),
+            "IconPixmap" => pixmaps_to_variant(&st_for_props.pixmaps.borrow()),
+            "OverlayIconName" | "AttentionIconName" | "AttentionMovieName" => "".to_variant(),
+            "OverlayIconPixmap" | "AttentionIconPixmap" => pixmaps_to_variant(&[]),
+            "ToolTip" => {
+                let tip = st_for_props.tooltip.borrow();
+                let empty_pix = pixmaps_to_variant(&[]);
+                glib::Variant::tuple_from_iter([
+                    "".to_variant(),
+                    empty_pix,
+                    tip.as_str().to_variant(),
+                    "".to_variant(),
+                ])
+            }
+            "ItemIsMenu" => st_for_props.item_is_menu.to_variant(),
+            "Menu" => glib::variant::ObjectPath::try_from(st_for_props.menu_path.as_str())
+                .map(|p| p.to_variant())
+                .unwrap_or_else(|_| {
+                    glib::variant::ObjectPath::try_from("/NO_DBUSMENU")
+                        .unwrap()
+                        .to_variant()
+                }),
+            "XAyatanaLabel" => st_for_props.label.borrow().to_variant(),
+            "XAyatanaLabelGuide" => "".to_variant(),
+            "XAyatanaOrderingIndex" => 0u32.to_variant(),
+            _ => "".to_variant(),
+        })
+        .build()
+        .ok();
+
+    let keep_alive = spec.keep_alive && sni_reg_id.is_some();
+    let hold_guard = if keep_alive {
+        KEEP_ALIVE_COUNT.with(|c| c.set(c.get() + 1));
+        gio::Application::default().map(|app| app.hold())
+    } else {
+        None
+    };
+
+    // Own well-known SNI bus name (for the primary tray item) and watch
+    // StatusNotifierWatcher on message bus connections so we register
+    // immediately and re-register if the panel / watcher restarts.
+    let (owner_id, watcher_id) = if conn.unique_name().is_some() {
         let pid = std::process::id();
         let bus_name = format!("org.kde.StatusNotifierItem-{pid}-{tray_id}");
         let register_arg = if use_primary_path {
@@ -1398,37 +1387,57 @@ impl SystemTrayPlatform for super::platform::Gtk {
             None
         };
 
-        let watcher_id = gio::bus_watch_name_on_connection(
+        let watcher_id = Some(gio::bus_watch_name_on_connection(
             &conn,
             SNI_WATCHER_BUS,
             gio::BusNameWatcherFlags::NONE,
             move |conn, _, _| register_with_watcher(&conn, &register_arg),
             |_, _| {},
-        );
+        ));
+        (owner_id, watcher_id)
+    } else {
+        (None, None)
+    };
 
-        let icon_dir_for_cleanup = sni_state.icon_theme_dir.clone();
-        ctx.on_cleanup(move || {
+    let icon_dir_for_cleanup = sni_state.icon_theme_dir.clone();
+    ctx.on_cleanup(move || {
+        if let Some(watcher_id) = watcher_id {
             gio::bus_unwatch_name(watcher_id);
-            if let Some(owner) = owner_id {
-                gio::bus_unown_name(owner);
+        }
+        if let Some(owner) = owner_id {
+            gio::bus_unown_name(owner);
+        }
+        if let Some(reg) = sni_reg_id {
+            let _ = conn.unregister_object(reg);
+        }
+        if let Some(reg) = menu_reg_id {
+            let _ = conn.unregister_object(reg);
+        }
+        if let Some(dir) = icon_dir_for_cleanup {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        if use_primary_path {
+            PRIMARY_PATH_IN_USE.with(|used| used.set(false));
+        }
+        drop(hold_guard);
+        if keep_alive {
+            KEEP_ALIVE_COUNT.with(|c| c.set(c.get().saturating_sub(1)));
+        }
+    });
+
+    sni_path
+}
+
+impl SystemTrayPlatform for super::platform::Gtk {
+    fn mount_system_tray(ctx: &mut SetupContext, tray: SystemTray<Self>) {
+        let conn = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+            Ok(conn) => conn,
+            Err(err) => {
+                tracing::warn!("SystemTray: session D-Bus unavailable ({err})");
+                return;
             }
-            if let Some(reg) = sni_reg_id {
-                let _ = conn.unregister_object(reg);
-            }
-            if let Some(reg) = menu_reg_id {
-                let _ = conn.unregister_object(reg);
-            }
-            if let Some(dir) = icon_dir_for_cleanup {
-                let _ = std::fs::remove_dir_all(dir);
-            }
-            if use_primary_path {
-                PRIMARY_PATH_IN_USE.with(|used| used.set(false));
-            }
-            drop(hold_guard);
-            if keep_alive {
-                KEEP_ALIVE_COUNT.with(|c| c.set(c.get().saturating_sub(1)));
-            }
-        });
+        };
+        let _ = mount_system_tray_on_connection(ctx, tray.into_spec(), conn);
     }
 
     fn quit_app() {
@@ -1439,6 +1448,149 @@ impl SystemTrayPlatform for super::platform::Gtk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gtk::platform::Gtk;
+    use kale_core::ReactiveScope;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    fn peer_dbus_pair() -> (gio::DBusConnection, gio::DBusConnection) {
+        let (server_sock, client_sock) = UnixStream::pair().expect("UnixStream::pair");
+        let server_fd = OwnedFd::from(server_sock);
+        let client_fd = OwnedFd::from(client_sock);
+        let guid = gio::dbus_generate_guid();
+
+        let client_thread = std::thread::spawn(move || {
+            // SAFETY: `client_fd` is a valid, exclusively owned Unix socket fd
+            // whose ownership transfers to `gio::Socket`.
+            let socket = unsafe { gio::Socket::from_fd(client_fd) }.expect("client gio::Socket");
+            let stream = socket.connection_factory_create_connection();
+            gio::DBusConnection::new_sync(
+                &stream,
+                None,
+                gio::DBusConnectionFlags::AUTHENTICATION_CLIENT,
+                None,
+                gio::Cancellable::NONE,
+            )
+            .expect("client peer DBusConnection")
+        });
+
+        // SAFETY: `server_fd` is a valid, exclusively owned Unix socket fd
+        // whose ownership transfers to `gio::Socket`.
+        let server_socket = unsafe { gio::Socket::from_fd(server_fd) }.expect("server gio::Socket");
+        let server_stream = server_socket.connection_factory_create_connection();
+        let server_conn = gio::DBusConnection::new_sync(
+            &server_stream,
+            Some(&guid),
+            gio::DBusConnectionFlags::AUTHENTICATION_SERVER,
+            None,
+            gio::Cancellable::NONE,
+        )
+        .expect("server peer DBusConnection");
+
+        let client_conn = client_thread.join().expect("client handshake thread");
+        (server_conn, client_conn)
+    }
+
+    fn get_sni_property(
+        main_ctx: &glib::MainContext,
+        client_conn: &gio::DBusConnection,
+        sni_path: &str,
+        prop: &str,
+    ) -> glib::Variant {
+        let reply: Rc<RefCell<Option<Result<glib::Variant, glib::Error>>>> =
+            Rc::new(RefCell::new(None));
+        let reply_slot = reply.clone();
+        let reply_ty = glib::VariantTy::new("(v)").expect("valid variant type");
+        client_conn.call(
+            None,
+            sni_path,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            Some(&(SNI_INTERFACE, prop).to_variant()),
+            Some(reply_ty),
+            gio::DBusCallFlags::NONE,
+            5_000,
+            gio::Cancellable::NONE,
+            move |res| {
+                *reply_slot.borrow_mut() = Some(res);
+            },
+        );
+        while reply.borrow().is_none() {
+            main_ctx.iteration(true);
+        }
+        let tuple = reply
+            .borrow_mut()
+            .take()
+            .unwrap()
+            .expect("D-Bus Properties.Get should succeed");
+        tuple
+            .child_value(0)
+            .as_variant()
+            .expect("Properties.Get returns boxed variant")
+    }
+
+    fn call_sni_activate(
+        main_ctx: &glib::MainContext,
+        client_conn: &gio::DBusConnection,
+        sni_path: &str,
+    ) {
+        let done: Rc<RefCell<Option<Result<glib::Variant, glib::Error>>>> =
+            Rc::new(RefCell::new(None));
+        let done_slot = done.clone();
+        client_conn.call(
+            None,
+            sni_path,
+            SNI_INTERFACE,
+            "Activate",
+            Some(&(0i32, 0i32).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            5_000,
+            gio::Cancellable::NONE,
+            move |res| {
+                *done_slot.borrow_mut() = Some(res);
+            },
+        );
+        while done.borrow().is_none() {
+            main_ctx.iteration(true);
+        }
+        done.borrow_mut()
+            .take()
+            .unwrap()
+            .expect("D-Bus Activate should succeed");
+    }
+
+    fn inspect_exported_tray(tray: SystemTray<Gtk>) -> (bool, String) {
+        let main_ctx = glib::MainContext::new();
+        let _guard = main_ctx.acquire().expect("acquire test MainContext");
+        main_ctx
+            .with_thread_default(|| {
+                let (server_conn, client_conn) = peer_dbus_pair();
+                let scope = ReactiveScope::new();
+                let mut ctx = SetupContext::new_root(&scope);
+                let root = ctx.component_id();
+                let sni_path = mount_system_tray_on_connection(
+                    &mut ctx,
+                    tray.into_spec(),
+                    server_conn.clone(),
+                );
+
+                let item_is_menu =
+                    get_sni_property(&main_ctx, &client_conn, &sni_path, "ItemIsMenu")
+                        .get::<bool>()
+                        .expect("ItemIsMenu must be a D-Bus boolean");
+                let menu_path = get_sni_property(&main_ctx, &client_conn, &sni_path, "Menu")
+                    .str()
+                    .expect("Menu must be a D-Bus object path")
+                    .to_string();
+
+                scope.dispose_component(root);
+                let _ = client_conn.close_sync(gio::Cancellable::NONE);
+                let _ = server_conn.close_sync(gio::Cancellable::NONE);
+                (item_is_menu, menu_path)
+            })
+            .expect("with_thread_default")
+    }
 
     #[test]
     fn title_tracks_current_tooltip_and_label() {
@@ -1468,5 +1620,141 @@ mod tests {
         }
         state.replace_icon_name(String::new());
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn exported_item_is_menu_property_matches_gtk_supported_primary_actions() {
+        let rgba_icon = || TrayIcon::rgba(1, 1, vec![255u8; 4]);
+
+        // Menu alone -> ItemIsMenu = true.
+        let (item_is_menu, menu_path) =
+            inspect_exported_tray(SystemTray::<Gtk>::new(rgba_icon()).menu(|items| {
+                items.standard(StandardMenuItem::Quit);
+            }));
+        assert!(item_is_menu);
+        assert_eq!(menu_path, "/MenuBar");
+
+        // Menu + double-click alone -> ItemIsMenu = true (GTK never emits double-click).
+        let (item_is_menu, menu_path) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .menu(|items| {
+                    items.standard(StandardMenuItem::Quit);
+                })
+                .on_double_click(|| {}),
+        );
+        assert!(item_is_menu);
+        assert_eq!(menu_path, "/MenuBar");
+
+        // Menu + single-click -> ItemIsMenu = false.
+        let (item_is_menu, menu_path) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .menu(|items| {
+                    items.standard(StandardMenuItem::Quit);
+                })
+                .on_click(|| {}),
+        );
+        assert!(!item_is_menu);
+        assert_eq!(menu_path, "/MenuBar");
+
+        // Menu + single-click + double-click -> ItemIsMenu = false.
+        let (item_is_menu, _) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .menu(|items| {
+                    items.standard(StandardMenuItem::Quit);
+                })
+                .on_click(|| {})
+                .on_double_click(|| {}),
+        );
+        assert!(!item_is_menu);
+
+        // Explicit override menu_on_left_click(true) overrides single-click -> ItemIsMenu = true.
+        let (item_is_menu, _) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .menu(|items| {
+                    items.standard(StandardMenuItem::Quit);
+                })
+                .on_click(|| {})
+                .menu_on_left_click(true),
+        );
+        assert!(item_is_menu);
+
+        // Explicit override menu_on_left_click(false) overrides menu-alone -> ItemIsMenu = false.
+        let (item_is_menu, _) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .menu(|items| {
+                    items.standard(StandardMenuItem::Quit);
+                })
+                .menu_on_left_click(false),
+        );
+        assert!(!item_is_menu);
+
+        // Explicit override menu_on_left_click(false) overrides double-click-alone -> ItemIsMenu = false.
+        let (item_is_menu, _) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .menu(|items| {
+                    items.standard(StandardMenuItem::Quit);
+                })
+                .on_double_click(|| {})
+                .menu_on_left_click(false),
+        );
+        assert!(!item_is_menu);
+
+        // No menu -> ItemIsMenu = false regardless of handlers or overrides.
+        let (item_is_menu, menu_path) = inspect_exported_tray(SystemTray::<Gtk>::new(rgba_icon()));
+        assert!(!item_is_menu);
+        assert_eq!(menu_path, "/NO_DBUSMENU");
+
+        let (item_is_menu, menu_path) = inspect_exported_tray(
+            SystemTray::<Gtk>::new(rgba_icon())
+                .on_double_click(|| {})
+                .menu_on_left_click(true),
+        );
+        assert!(!item_is_menu);
+        assert_eq!(menu_path, "/NO_DBUSMENU");
+    }
+
+    #[test]
+    fn exported_sni_activate_dispatches_single_click_and_not_double_click() {
+        let main_ctx = glib::MainContext::new();
+        let _guard = main_ctx.acquire().expect("acquire test MainContext");
+        main_ctx
+            .with_thread_default(|| {
+                let (server_conn, client_conn) = peer_dbus_pair();
+                let clicks = Rc::new(Cell::new(0usize));
+                let double_clicks = Rc::new(Cell::new(0usize));
+                let clicks_cb = clicks.clone();
+                let double_clicks_cb = double_clicks.clone();
+
+                let tray = SystemTray::<Gtk>::new(TrayIcon::rgba(1, 1, vec![255u8; 4]))
+                    .menu(|items| {
+                        items.standard(StandardMenuItem::Quit);
+                    })
+                    .on_click(move || clicks_cb.set(clicks_cb.get() + 1))
+                    .on_double_click(move || double_clicks_cb.set(double_clicks_cb.get() + 1));
+
+                let scope = ReactiveScope::new();
+                let mut ctx = SetupContext::new_root(&scope);
+                let root = ctx.component_id();
+                let sni_path = mount_system_tray_on_connection(
+                    &mut ctx,
+                    tray.into_spec(),
+                    server_conn.clone(),
+                );
+
+                let item_is_menu =
+                    get_sni_property(&main_ctx, &client_conn, &sni_path, "ItemIsMenu")
+                        .get::<bool>()
+                        .expect("ItemIsMenu must be a D-Bus boolean");
+                assert!(!item_is_menu);
+
+                call_sni_activate(&main_ctx, &client_conn, &sni_path);
+                assert_eq!(clicks.get(), 1);
+                assert_eq!(double_clicks.get(), 0);
+
+                scope.dispose_component(root);
+                let _ = client_conn.close_sync(gio::Cancellable::NONE);
+                let _ = server_conn.close_sync(gio::Cancellable::NONE);
+            })
+            .expect("with_thread_default");
     }
 }

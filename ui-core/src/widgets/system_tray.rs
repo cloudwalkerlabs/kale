@@ -264,12 +264,25 @@ pub(crate) struct SystemTraySpec {
 }
 
 impl SystemTraySpec {
-    /// Returns whether a primary (left) click should open the attached menu.
+    /// Returns whether a primary (left) click should open the attached menu on
+    /// backends that support both single- and double-click tray actions
+    /// (AppKit, WinUI, and `MockPlatform`).
     ///
     /// Defaults to `true` when a menu is attached and neither `on_click` nor
     /// `on_double_click` was registered, or `false` when a primary click
     /// handler is present. Can be overridden explicitly via
     /// [`SystemTray::menu_on_left_click`].
+    #[cfg_attr(
+        not(any(test, feature = "appkit", feature = "winui", feature = "test-utils")),
+        allow(dead_code)
+    )]
+    pub(crate) fn opens_menu_on_left_click(&self) -> bool {
+        self.opens_menu_on_left_click_with_double_click(true)
+    }
+
+    /// Returns whether a primary (left) click should open the attached menu,
+    /// treating `on_double_click` as a primary action only when
+    /// `supports_double_click` is `true`.
     #[cfg_attr(
         not(any(
             test,
@@ -280,12 +293,19 @@ impl SystemTraySpec {
         )),
         allow(dead_code)
     )]
-    pub(crate) fn opens_menu_on_left_click(&self) -> bool {
+    pub(crate) fn opens_menu_on_left_click_with_double_click(
+        &self,
+        supports_double_click: bool,
+    ) -> bool {
         if self.menu_entries.is_none() {
             return false;
         }
-        self.menu_on_left_click
-            .unwrap_or_else(|| !self.handlers.has_primary_action())
+        let has_primary = if supports_double_click {
+            self.handlers.has_primary_action()
+        } else {
+            self.handlers.on_click.is_some()
+        };
+        self.menu_on_left_click.unwrap_or(!has_primary)
     }
 }
 
@@ -381,10 +401,21 @@ impl<P> SystemTray<P> {
     /// Explicitly overrides whether primary (left) click opens the attached
     /// menu.
     ///
-    /// By default, registering either `on_click` or `on_double_click` disables
-    /// automatic menu opening. This includes `on_double_click` on GTK.
-    /// GTK advertises this preference through `ItemIsMenu`. The panel
-    /// decides how to handle activation.
+    /// By default, automatic left-click menu opening is enabled whenever a
+    /// menu is attached and no primary click handler supported by the backend
+    /// is registered:
+    ///
+    /// - **AppKit and WinUI**: registering `on_click` or `on_double_click`
+    ///   disables automatic menu opening by default.
+    /// - **GTK**: only `on_click` disables automatic menu opening by default.
+    ///   Because GTK has no tray double-click event, registering
+    ///   `on_double_click` alone leaves automatic menu opening enabled
+    ///   (`ItemIsMenu = true`) unless overridden with
+    ///   `.menu_on_left_click(false)`.
+    ///
+    /// Without an attached menu, left-click menu opening is always disabled
+    /// regardless of this override. GTK advertises this preference through
+    /// `ItemIsMenu`; the panel decides how to handle activation.
     pub fn menu_on_left_click(mut self, enabled: bool) -> Self {
         self.spec.menu_on_left_click = Some(enabled);
         self
@@ -404,7 +435,11 @@ impl<P> SystemTray<P> {
     }
 
     /// Handles double primary click (`TrayEvent::DoubleClick`) on AppKit
-    /// and WinUI. GTK has no double-click event for tray items.
+    /// and WinUI.
+    ///
+    /// GTK has no double-click event for tray items, so registering
+    /// `on_double_click` alone does not disable GTK's default left-click menu
+    /// (`ItemIsMenu = true`).
     pub fn on_double_click(mut self, handler: impl Fn() + 'static) -> Self {
         self.spec.handlers.on_double_click = Some(Rc::new(handler));
         self
@@ -587,6 +622,13 @@ mod tests {
             });
         assert!(!with_click.spec.opens_menu_on_left_click());
 
+        let with_double_click = SystemTray::<()>::new(TrayIcon::none())
+            .on_double_click(|| {})
+            .menu(|m| {
+                m.item("Open", || {});
+            });
+        assert!(!with_double_click.spec.opens_menu_on_left_click());
+
         let with_event_only = SystemTray::<()>::new(TrayIcon::none())
             .on_event(|_| {})
             .menu(|m| {
@@ -602,8 +644,119 @@ mod tests {
             });
         assert!(forced_on.spec.opens_menu_on_left_click());
 
+        let forced_on_double_click = SystemTray::<()>::new(TrayIcon::none())
+            .on_double_click(|| {})
+            .menu_on_left_click(true)
+            .menu(|m| {
+                m.item("Open", || {});
+            });
+        assert!(forced_on_double_click.spec.opens_menu_on_left_click());
+
+        let forced_off = SystemTray::<()>::new(TrayIcon::none())
+            .menu_on_left_click(false)
+            .menu(|m| {
+                m.item("Open", || {});
+            });
+        assert!(!forced_off.spec.opens_menu_on_left_click());
+
         let no_menu = SystemTray::<()>::new(TrayIcon::none()).menu_on_left_click(true);
         assert!(!no_menu.spec.opens_menu_on_left_click());
+    }
+
+    #[test]
+    fn opens_menu_on_left_click_without_double_click_support() {
+        let menu_only = SystemTray::<()>::new(TrayIcon::none()).menu(|m| {
+            m.standard(StandardMenuItem::Quit);
+        });
+        assert!(
+            menu_only
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let double_click_only = SystemTray::<()>::new(TrayIcon::none())
+            .menu(|m| {
+                m.standard(StandardMenuItem::Quit);
+            })
+            .on_double_click(|| {});
+        assert!(
+            double_click_only
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let single_click = SystemTray::<()>::new(TrayIcon::none())
+            .menu(|m| {
+                m.standard(StandardMenuItem::Quit);
+            })
+            .on_click(|| {});
+        assert!(
+            !single_click
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let single_and_double = SystemTray::<()>::new(TrayIcon::none())
+            .menu(|m| {
+                m.standard(StandardMenuItem::Quit);
+            })
+            .on_click(|| {})
+            .on_double_click(|| {});
+        assert!(
+            !single_and_double
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let override_true = SystemTray::<()>::new(TrayIcon::none())
+            .menu(|m| {
+                m.standard(StandardMenuItem::Quit);
+            })
+            .on_click(|| {})
+            .menu_on_left_click(true);
+        assert!(
+            override_true
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let override_false_menu_only = SystemTray::<()>::new(TrayIcon::none())
+            .menu(|m| {
+                m.standard(StandardMenuItem::Quit);
+            })
+            .menu_on_left_click(false);
+        assert!(
+            !override_false_menu_only
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let override_false_double_click = SystemTray::<()>::new(TrayIcon::none())
+            .menu(|m| {
+                m.standard(StandardMenuItem::Quit);
+            })
+            .on_double_click(|| {})
+            .menu_on_left_click(false);
+        assert!(
+            !override_false_double_click
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let no_menu = SystemTray::<()>::new(TrayIcon::none());
+        assert!(
+            !no_menu
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
+
+        let no_menu_override_true =
+            SystemTray::<()>::new(TrayIcon::none()).menu_on_left_click(true);
+        assert!(
+            !no_menu_override_true
+                .spec
+                .opens_menu_on_left_click_with_double_click(false)
+        );
     }
 
     #[test]
