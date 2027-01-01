@@ -7,6 +7,9 @@ use std::rc::Rc;
 /// directly. The subtree registers its root view in a private registry.
 /// Use a stable container such as a Flex if the content can produce multiple
 /// views or change which component is at the root.
+///
+/// The subtree inherits viewport contexts from its parent. For a native pane
+/// with its own geometry, use the AppKit or Android `mount_pane` helper.
 pub struct HostedView<V: 'static> {
     scope: WeakReactiveScope,
     component: ComponentId,

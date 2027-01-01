@@ -37,6 +37,24 @@ pub fn fill(layout: &FlexScope) -> Modifier {
         .min_height(0_usize)
 }
 
+const READER_DETAIL_WIDTH: f32 = 440.0;
+
+fn wide_enough(ctx: &SetupContext, minimum: f32) -> impl Fn() -> bool + 'static {
+    let bounds = ctx.use_context(&CONTENT_BOUNDS);
+    move || {
+        bounds.as_ref().is_none_or(|b| {
+            let width = b.read().width;
+            width == 0.0 || width >= minimum
+        })
+    }
+}
+
+fn when_wide(minimum: f32, build: impl Fn() -> BoxedComponent + 'static) -> impl Component {
+    move |ctx: &mut SetupContext| {
+        ctx.child(Show::new(wide_enough(ctx, minimum), build, || Box::new(())));
+    }
+}
+
 struct MessageComparator;
 
 impl ListComparator<Message> for MessageComparator {
@@ -343,11 +361,16 @@ pub fn message_list(state: MailState, open_on_tap: bool) -> List {
                                             .color(primary_fg2)
                                         })
                                         .with_child(move |_| {
-                                            Label::new(move || {
-                                                item_preview.read().preview.to_string()
+                                            when_wide(320.0, move || {
+                                                let item = item_preview.clone();
+                                                Box::new(
+                                                    Label::new(move || {
+                                                        item.read().preview.to_string()
+                                                    })
+                                                    .font_size(12.0)
+                                                    .color(secondary_fg2.clone()),
+                                                )
                                             })
-                                            .font_size(12.0)
-                                            .color(secondary_fg2)
                                         })
                                 },
                                 on_press,
@@ -429,16 +452,21 @@ pub fn reader_pane(state: MailState) -> Flex {
                 });
             }
             toolbar.with_child(move |layout| {
-                Label::new(move || state_for_status.status.read())
-                    .font_size(12.0)
-                    .color(Color::SecondaryLabel.into_signal())
-                    .alignment(TextAlignment::Trailing.into_signal())
-                    .modifier(
-                        Modifier::new()
-                            .with(layout.flex_grow(), 1.0_f32)
-                            .with(layout.flex_shrink(), 1.0_f32)
-                            .min_width(0_usize),
+                when_wide(READER_DETAIL_WIDTH, move || {
+                    let state = state_for_status.clone();
+                    Box::new(
+                        Label::new(move || state.status.read())
+                            .font_size(12.0)
+                            .color(Color::SecondaryLabel.into_signal())
+                            .alignment(TextAlignment::Trailing.into_signal())
+                            .modifier(
+                                Modifier::new()
+                                    .with(layout.flex_grow(), 1.0_f32)
+                                    .with(layout.flex_shrink(), 1.0_f32)
+                                    .min_width(0_usize),
+                            ),
                     )
+                })
             })
         })
         .with_child(|_| Divider::new(DividerOrientation::Horizontal))
@@ -474,21 +502,36 @@ pub fn reader_pane(state: MailState) -> Flex {
                                 .with_child(move |_| {
                                     row(8)
                                         .with_child(move |layout| {
-                                            Label::new(move || {
-                                                s_sender
-                                                    .selected_message()
-                                                    .map(|m| format!("{} <{}>", m.sender, m.email))
-                                                    .unwrap_or_default()
-                                            })
-                                            .font_size(13.0)
-                                            .color(Color::SecondaryLabel.into_signal())
-                                            .selectable(true)
-                                            .modifier(
-                                                Modifier::new()
-                                                    .with(layout.flex_grow(), 1.0_f32)
-                                                    .with(layout.flex_shrink(), 1.0_f32)
-                                                    .min_width(0_usize),
-                                            )
+                                            move |ctx: &mut SetupContext| {
+                                                let show_address =
+                                                    wide_enough(ctx, READER_DETAIL_WIDTH);
+                                                ctx.child(
+                                                    Label::new(move || {
+                                                        let Some(message) =
+                                                            s_sender.selected_message()
+                                                        else {
+                                                            return String::new();
+                                                        };
+                                                        if show_address() {
+                                                            format!(
+                                                                "{} <{}>",
+                                                                message.sender, message.email
+                                                            )
+                                                        } else {
+                                                            message.sender.to_string()
+                                                        }
+                                                    })
+                                                    .font_size(13.0)
+                                                    .color(Color::SecondaryLabel.into_signal())
+                                                    .selectable(true)
+                                                    .modifier(
+                                                        Modifier::new()
+                                                            .with(layout.flex_grow(), 1.0_f32)
+                                                            .with(layout.flex_shrink(), 1.0_f32)
+                                                            .min_width(0_usize),
+                                                    ),
+                                                );
+                                            }
                                         })
                                         .with_child(move |_| {
                                             Label::new(move || {

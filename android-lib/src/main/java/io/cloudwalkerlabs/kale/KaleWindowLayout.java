@@ -23,6 +23,8 @@ public final class KaleWindowLayout extends FrameLayout {
     private final int[] rootLocation = new int[2];
     private final android.view.ViewTreeObserver.OnGlobalLayoutListener layoutListener =
             this::updatePageInsets;
+    private Insets pendingSafe;
+    private Insets pendingIme;
     private boolean boundsScheduled;
     private final Runnable boundsRunnable = this::publishBounds;
 
@@ -149,12 +151,10 @@ public final class KaleWindowLayout extends FrameLayout {
         if (!edgeToEdge && (getPaddingLeft() != safe.left || getPaddingTop() != safe.top
                 || getPaddingRight() != safe.right || getPaddingBottom() != safe.bottom)) {
             setPadding(safe.left, safe.top, safe.right, safe.bottom);
-            scheduleBounds();
         }
-        if (handle != 0) {
-            nativeInsets(handle, safe.left, safe.top, safe.right, safe.bottom,
-                    ime.left, ime.top, ime.right, ime.bottom);
-        }
+        pendingSafe = safe;
+        pendingIme = ime;
+        scheduleBounds();
     }
 
     @Override
@@ -175,6 +175,14 @@ public final class KaleWindowLayout extends FrameLayout {
         boundsScheduled = false;
         if (!connected || handle == 0) {
             return;
+        }
+        if (pendingSafe != null) {
+            Insets safe = pendingSafe;
+            Insets ime = pendingIme;
+            pendingSafe = null;
+            pendingIme = null;
+            nativeInsets(handle, safe.left, safe.top, safe.right, safe.bottom,
+                    ime.left, ime.top, ime.right, ime.bottom);
         }
         int contentWidth = Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
         int contentHeight = Math.max(0, getHeight() - getPaddingTop() - getPaddingBottom());
@@ -198,10 +206,16 @@ public final class KaleWindowLayout extends FrameLayout {
     @Override
     protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
-        removeCallbacks(boundsRunnable);
-        boundsScheduled = false;
+        cancelPublication();
         windowInsets = null;
         super.onDetachedFromWindow();
+    }
+
+    private void cancelPublication() {
+        removeCallbacks(boundsRunnable);
+        boundsScheduled = false;
+        pendingSafe = null;
+        pendingIme = null;
     }
 
     public void disconnect() {
@@ -210,8 +224,7 @@ public final class KaleWindowLayout extends FrameLayout {
         handle = 0;
         connected = false;
         getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
-        removeCallbacks(boundsRunnable);
-        boundsScheduled = false;
+        cancelPublication();
         ViewCompat.setOnApplyWindowInsetsListener(this, null);
     }
 

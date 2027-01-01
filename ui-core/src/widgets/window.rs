@@ -51,8 +51,8 @@ impl Signal for ContentBounds {
     }
 }
 
-/// Reactive logical size of the nearest window, navigation screen, or tab
-/// page's safe-area-adjusted content viewport.
+/// Reactive logical size of the nearest window, navigation screen, tab
+/// page, or native pane's safe-area-adjusted content viewport.
 ///
 /// Native hosts coalesce geometry changes and publish them outside native
 /// layout passes (and on AppKit, outside active live-resize tracking) so
@@ -62,8 +62,8 @@ pub static CONTENT_BOUNDS: ContextKey<ContentBounds> = ContextKey::new();
 /// Reactive insets of the nearest window. Desktop windows report zero insets.
 pub static WINDOW_INSETS: ContextKey<WindowInsets> = ContextKey::new();
 
-/// Reactive system UI overlap at the nearest window, navigation screen, or
-/// tab page's content viewport. Edges already reserved by a native host are
+/// Reactive system UI overlap at the nearest window, navigation screen, tab
+/// page, or native pane's content viewport. Edges already reserved by a native host are
 /// excluded. Desktop content has zero insets.
 pub static CONTENT_INSETS: ContextKey<WindowInsets> = ContextKey::new();
 

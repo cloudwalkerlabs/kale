@@ -325,7 +325,14 @@ impl Component for Window {
         }
 
         let frame = ContentFrame(new_window_layout(ctx));
-        connect_window(ctx, &frame, edge_to_edge, true, on_input);
+        connect_window(
+            ctx,
+            &frame,
+            edge_to_edge,
+            true,
+            on_input,
+            ContentBounds::ZERO,
+        );
         activity.call_void(
             "setContentView",
             "(Landroid/view/View;)V",
@@ -344,7 +351,38 @@ impl Component for Window {
     }
 }
 
+/// Mounts a child of an existing Kale component in a native pane.
+/// Attach and size the returned [`crate::widgets::HostedView::view`] on the UI
+/// thread. Retain the handle until removal. The child's [`CONTENT_BOUNDS`]
+/// starts at zero and follows the pane's nonempty viewport after layout.
+/// Window insets remain inherited.
+/// The host reserves system bars and cutouts unless `edge_to_edge` is true.
+/// Remaining insets are relative to the pane, including any keyboard overlap.
+pub fn mount_pane(
+    scope: &kale_core::ReactiveScope,
+    parent: ComponentId,
+    edge_to_edge: bool,
+    content: impl Component + 'static,
+) -> crate::widgets::HostedView<JavaObject> {
+    crate::widgets::HostedView::new(scope, parent, &super::VIEW_REGISTRY_KEY, move |ctx| {
+        mount_viewport(ctx, ContentBounds::ZERO, edge_to_edge, Box::new(content));
+    })
+}
+
 pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: BoxedComponent) {
+    let initial = ctx
+        .use_context(&CONTENT_BOUNDS)
+        .map(|signal| signal.read())
+        .unwrap_or_default();
+    mount_viewport(ctx, initial, edge_to_edge, content);
+}
+
+fn mount_viewport(
+    ctx: &mut SetupContext,
+    initial: ContentBounds,
+    edge_to_edge: bool,
+    content: BoxedComponent,
+) {
     NativeView::from_parts(
         |ctx| ContentFrame(new_window_layout(ctx)),
         |frame| frame.0,
@@ -353,7 +391,7 @@ pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: Bo
         &VIEW_REGISTRY_KEY,
     )
     .bind_setup(move |frame, ctx| {
-        connect_window(ctx, &frame, edge_to_edge, false, None);
+        connect_window(ctx, &frame, edge_to_edge, false, None, initial);
         install_registry(ctx, frame);
         ctx.boxed_child(content);
     })
@@ -366,14 +404,8 @@ fn connect_window(
     edge_to_edge: bool,
     window: bool,
     on_input: Option<InputHandler>,
+    initial_bounds: ContentBounds,
 ) {
-    let initial_bounds = if window {
-        ContentBounds::ZERO
-    } else {
-        ctx.use_context(&CONTENT_BOUNDS)
-            .map(|signal| signal.read())
-            .unwrap_or_default()
-    };
     let binding = Box::new(WindowBinding {
         on_input,
         window_insets: window.then(|| ctx.provide_context(&WINDOW_INSETS, WindowInsets::default())),

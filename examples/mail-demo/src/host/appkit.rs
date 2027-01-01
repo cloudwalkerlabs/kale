@@ -3,18 +3,15 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use block2::RcBlock;
-use kale::platform::appkit::{button, invalidate_layout, native_view};
+use kale::platform::appkit::{button, invalidate_layout, mount_pane, native_view};
 use kale::prelude::*;
-use kale::widgets::HostedView;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSButton, NSEventModifierFlags, NSLayoutConstraint, NSSegmentStyle,
-    NSSegmentedControl, NSSplitView, NSSplitViewDividerStyle, NSView,
-    NSViewFrameDidChangeNotification,
+    NSAutoresizingMaskOptions, NSButton, NSEventModifierFlags, NSSegmentStyle, NSSegmentedControl,
+    NSSplitView, NSSplitViewDividerStyle, NSView, NSViewFrameDidChangeNotification,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize,
-    NSString,
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString,
 };
 
 use crate::state::{Folder, MailState};
@@ -73,35 +70,25 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
 
-        let registry_key = <DefaultPlatform as Platform>::native_view_registry_key();
         let scope = ctx.scope();
         let parent = ctx.component_id();
 
         let state_for_list = state.clone();
-        let list_host = HostedView::new(&scope, parent, registry_key, move |child_ctx| {
+        let list_host = mount_pane(&scope, parent, move |child_ctx: &mut SetupContext| {
             let folder_bar: Box<dyn Fn(&MailState) -> BoxedComponent> =
                 Box::new(|s| Box::new(native_folder_control(s.clone())));
             child_ctx.child(list_pane(state_for_list, false, Some(folder_bar)));
         });
 
         let state_for_reader = state.clone();
-        let reader_host = HostedView::new(&scope, parent, registry_key, move |child_ctx| {
+        let reader_host = mount_pane(&scope, parent, move |child_ctx: &mut SetupContext| {
             child_ctx.child(reader_pane(state_for_reader));
         });
 
-        let left_pane = make_split_pane(
-            mtm,
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR_WIDTH, 620.0)),
-            list_host.view(),
-        );
-        let right_pane = make_split_pane(
-            mtm,
-            NSRect::new(
-                NSPoint::new(SIDEBAR_WIDTH + 1.0, 0.0),
-                NSSize::new(960.0 - SIDEBAR_WIDTH - 1.0, 620.0),
-            ),
-            reader_host.view(),
-        );
+        let left_pane = list_host.view().unwrap();
+        let right_pane = reader_host.view().unwrap();
+        left_pane.setFrameSize(NSSize::new(SIDEBAR_WIDTH, 620.0));
+        right_pane.setFrameSize(NSSize::new(960.0 - SIDEBAR_WIDTH - 1.0, 620.0));
 
         split_view.addArrangedSubview(&left_pane);
         split_view.addArrangedSubview(&right_pane);
@@ -128,32 +115,6 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
     });
 
     ctx.child(split);
-}
-
-fn make_split_pane(
-    mtm: MainThreadMarker,
-    frame: NSRect,
-    hosted_view: Option<Retained<NSView>>,
-) -> Retained<NSView> {
-    let pane = NSView::initWithFrame(mtm.alloc(), frame);
-    if let Some(child) = hosted_view {
-        child.setTranslatesAutoresizingMaskIntoConstraints(false);
-        pane.addSubview(&child);
-        let constraints = NSArray::from_retained_slice(&[
-            child
-                .leadingAnchor()
-                .constraintEqualToAnchor(&pane.leadingAnchor()),
-            child
-                .trailingAnchor()
-                .constraintEqualToAnchor(&pane.trailingAnchor()),
-            child.topAnchor().constraintEqualToAnchor(&pane.topAnchor()),
-            child
-                .bottomAnchor()
-                .constraintEqualToAnchor(&pane.bottomAnchor()),
-        ]);
-        NSLayoutConstraint::activateConstraints(&constraints);
-    }
-    pane
 }
 
 /// Native macOS `NSSegmentedControl` mounted via `#166`'s `native_view` inside
@@ -260,7 +221,7 @@ pub fn reader_toolbar_extra(state: &MailState) -> Option<BoxedComponent> {
 /// and remount.
 pub fn check() {
     use kale::platform::appkit::mount_view;
-    use objc2_app_kit::NSApplication;
+    use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
     use std::task::{Context, Waker};
 
     let mtm = MainThreadMarker::new().unwrap();
@@ -269,6 +230,19 @@ pub fn check() {
         mtm.alloc(),
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(960.0, 620.0)),
     );
+
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            parent.frame(),
+            NSWindowStyleMask::Titled,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    window.setContentView(Some(&parent));
+
+    check_pane_context();
 
     let captured: Rc<RefCell<Option<(kale::core::ReactiveScope, StoredSignal<bool>, MailState)>>> =
         Rc::new(RefCell::new(None));
@@ -300,6 +274,7 @@ pub fn check() {
 
     let (scope, visible, state) = captured.borrow().clone().unwrap();
     let tick = || {
+        flush_layout();
         scope.tick(&mut Context::from_waker(Waker::noop()));
         parent.layoutSubtreeIfNeeded();
     };
@@ -330,6 +305,43 @@ pub fn check() {
         right_child.frame().size.height
     );
 
+    // Keep the collection and reader mounted while both panes cross breakpoints.
+    window.setContentSize(NSSize::new(960.0, 320.0));
+    tick();
+    tick();
+    state.list_state.scroll_to(4, ScrollAlign::End, false);
+    for _ in 0..8 {
+        tick();
+    }
+    let selection = state.selected_id.read();
+    let message = state.selected_message().unwrap();
+    assert!(state.list_state.scroll_offset().read() > 0.0);
+    for position in [280.0, 600.0, SIDEBAR_WIDTH] {
+        split.setPosition_ofDividerAtIndex(position, 0);
+        parent.layoutSubtreeIfNeeded();
+        tick();
+        assert!(
+            (left_pane.frame().size.width - position).abs() < 2.0,
+            "requested {position}, got {:?} {:?}",
+            left_pane.frame(),
+            right_pane.frame()
+        );
+        assert_eq!(state.selected_id.read(), selection);
+        for _ in 0..4 {
+            tick();
+        }
+        assert!(state.list_state.scroll_offset().read() > 0.0);
+        assert_eq!(has_label(&left_pane, message.preview), position >= 320.0);
+        assert_eq!(
+            has_label(&right_pane, message.email),
+            right_pane.frame().size.width >= 440.0
+        );
+        assert_eq!(left_pane.subviews().objectAtIndex(0), left_child);
+        assert_eq!(right_pane.subviews().objectAtIndex(0), right_child);
+    }
+
+    window.setContentSize(NSSize::new(960.0, 620.0));
+    tick();
     let segmented = LAST_SEGMENTED
         .with(|s| s.borrow().clone())
         .expect("native NSSegmentedControl mounted");
@@ -401,10 +413,10 @@ pub fn check() {
     assert_eq!(FRAME_OBSERVER_HITS.with(|h| h.get()), 1);
 
     // 4. Unmount via Show: all targets and observers must be released.
+    // Dispose before the run loop delivers the pending pane resize.
+    split.setPosition_ofDividerAtIndex(290.0, 0);
     visible.update(false);
-    // First tick disposes the Show branch (clearing the view registry signal);
-    // second tick flushes MountHost's effect that detaches the removed view.
-    tick();
+    scope.tick(&mut Context::from_waker(Waker::noop()));
     tick();
     assert!(mount_host.subviews().is_empty());
     assert!(archive_btn.target().is_none());
@@ -439,4 +451,79 @@ pub fn check() {
     println!(
         "AppKit mail-demo split-view, native control, button customization, and cleanup checks passed"
     );
+}
+
+fn has_label(view: &NSView, text: &str) -> bool {
+    if let Some(label) = view.downcast_ref::<objc2_app_kit::NSTextField>() {
+        return label.stringValue().to_string().contains(text);
+    }
+    view.subviews().iter().any(|child| has_label(&child, text))
+}
+
+fn flush_layout() {
+    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(
+        &objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.001),
+    );
+}
+
+fn check_pane_context() {
+    let scope = kale::core::ReactiveScope::new();
+    let parent = SetupContext::new_root(&scope);
+    let window = parent.provide_context(&CONTENT_BOUNDS, ContentBounds::new(960.0, 620.0));
+    let insets = WindowInsets {
+        safe_area: EdgeInsets::all(12),
+        ..Default::default()
+    };
+    parent.set_static_context(&WINDOW_INSETS, insets);
+    parent.set_static_context(&CONTENT_INSETS, insets);
+    let inherited = kale::widgets::HostedView::<Retained<NSView>>::new(
+        &scope,
+        parent.component_id(),
+        <DefaultPlatform as Platform>::native_view_registry_key(),
+        |ctx| {
+            assert_eq!(
+                ctx.use_context(&CONTENT_BOUNDS).unwrap().read(),
+                window.read()
+            );
+            assert_eq!(ctx.use_context(&CONTENT_INSETS).unwrap().read(), insets);
+        },
+    );
+    drop(inherited);
+
+    let captured = Rc::new(RefCell::new(None));
+    let output = captured.clone();
+    let pane = mount_pane(
+        &scope,
+        parent.component_id(),
+        move |ctx: &mut SetupContext| {
+            assert_eq!(ctx.use_context(&WINDOW_INSETS).unwrap().read(), insets);
+            assert_eq!(
+                ctx.use_context(&CONTENT_INSETS).unwrap().read(),
+                WindowInsets::default()
+            );
+            *output.borrow_mut() = ctx.use_context(&CONTENT_BOUNDS);
+        },
+    );
+    let bounds = captured.take().unwrap();
+    let view = pane.view().unwrap();
+    // A transient nonempty size collapsed back to zero before flush must not publish.
+    view.setFrameSize(NSSize::new(480.0, 620.0));
+    view.setFrameSize(NSSize::new(0.0, 620.0));
+    flush_layout();
+    assert_eq!(bounds.read(), ContentBounds::ZERO);
+
+    view.setFrameSize(NSSize::new(480.0, 620.0));
+    view.setFrameSize(NSSize::new(280.0, 620.0));
+    assert_eq!(bounds.read(), ContentBounds::ZERO);
+    flush_layout();
+    assert_eq!(bounds.read(), ContentBounds::new(280.0, 620.0));
+    assert_eq!(window.read(), ContentBounds::new(960.0, 620.0));
+    view.setFrameSize(NSSize::new(600.0, 620.0));
+    drop(pane);
+    flush_layout();
+    assert_eq!(bounds.read(), ContentBounds::new(280.0, 620.0));
+    // Resizing a still-retained view after disposal must not re-arm publication.
+    view.setFrameSize(NSSize::new(720.0, 620.0));
+    flush_layout();
+    assert_eq!(bounds.read(), ContentBounds::new(280.0, 620.0));
 }

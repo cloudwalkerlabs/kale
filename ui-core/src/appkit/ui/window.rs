@@ -239,7 +239,7 @@ struct MountState {
     constraints: RefCell<Option<[Retained<NSLayoutConstraint>; 4]>>,
     constrain_content: bool,
     appearance: OnceCell<StoredSignal<Retained<objc2_app_kit::NSAppearance>>>,
-    content_bounds: OnceCell<StoredSignal<ContentBounds>>,
+    content_bounds: RefCell<Option<StoredSignal<ContentBounds>>>,
     pending_bounds: Cell<Option<ContentBounds>>,
     shortcuts: OnceCell<Rc<ShortcutRegistry>>,
     last_dispatched_key: Cell<Option<(f64, u16)>>,
@@ -277,7 +277,7 @@ define_class!(
         #[unsafe(method(publishContentBounds:))]
         fn publish_content_bounds(&self, _: Option<&AnyObject>) {
             if let Some(bounds) = self.ivars().pending_bounds.take()
-                && let Some(signal) = self.ivars().content_bounds.get()
+                && let Some(signal) = self.ivars().content_bounds.borrow().clone()
             {
                 signal.update_if_changes(bounds);
             }
@@ -382,12 +382,29 @@ impl MountHost {
         registry.dispatch(shortcut, self.text_input_focused())
     }
 
+    fn cancel_bounds_publication(&self) {
+        if self.ivars().pending_bounds.take().is_some() {
+            // SAFETY: Cancels the same selector queued on the main run loop.
+            unsafe {
+                NSRunLoop::currentRunLoop().cancelPerformSelector_target_argument(
+                    sel!(publishContentBounds:),
+                    self.as_ref(),
+                    None,
+                );
+            }
+        }
+    }
+
     fn schedule_bounds(&self, size: NSSize) {
+        if self.ivars().content_bounds.borrow().is_none() {
+            return;
+        }
         let bounds = ContentBounds::sanitized(size.width as f32, size.height as f32);
-        if bounds.width > 0.0
-            && bounds.height > 0.0
-            && self.ivars().pending_bounds.replace(Some(bounds)).is_none()
-        {
+        if bounds.width == 0.0 || bounds.height == 0.0 {
+            self.cancel_bounds_publication();
+            return;
+        }
+        if self.ivars().pending_bounds.replace(Some(bounds)).is_none() {
             // AppKit can continue laying out a collection across frames of a
             // live resize. Publish in the default run-loop mode so structural
             // breakpoint switches cannot replace it during mouse tracking.
@@ -406,18 +423,11 @@ impl MountHost {
 
     fn provide_content_bounds(host: &Retained<Self>, ctx: &SetupContext, initial: ContentBounds) {
         let signal = ctx.provide_context(&CONTENT_BOUNDS, initial);
-        let _ = host.ivars().content_bounds.set(signal);
+        *host.ivars().content_bounds.borrow_mut() = Some(signal);
         let host = host.clone();
         ctx.on_cleanup(move || {
-            host.ivars().pending_bounds.set(None);
-            // SAFETY: Cancels the same selector queued on the main run loop.
-            unsafe {
-                NSRunLoop::currentRunLoop().cancelPerformSelector_target_argument(
-                    sel!(publishContentBounds:),
-                    host.as_ref(),
-                    None,
-                );
-            }
+            host.ivars().content_bounds.borrow_mut().take();
+            host.cancel_bounds_publication();
         });
     }
 
@@ -598,9 +608,34 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
     })
 }
 
+/// Mounts a child of an existing Kale component in a native pane.
+/// Attach and size the returned [`crate::widgets::HostedView::view`] on the UI
+/// thread. Retain the handle until removal. The child's [`CONTENT_BOUNDS`]
+/// starts at zero and follows the pane's nonempty viewport after layout.
+/// Window insets remain inherited.
+/// AppKit reports points after layout and outside live-resize tracking.
+/// A desktop pane has zero content insets.
+pub fn mount_pane(
+    scope: &kale_core::ReactiveScope,
+    parent: ComponentId,
+    content: impl Component + 'static,
+) -> crate::widgets::HostedView<Retained<NSView>> {
+    crate::widgets::HostedView::new(scope, parent, &super::VIEW_REGISTRY_KEY, move |ctx| {
+        mount_viewport(ctx, ContentBounds::ZERO, Box::new(content));
+    })
+}
+
 /// Mounts a navigation screen or tab page in its own AppKit viewport so
 /// [`CONTENT_BOUNDS`] reflects the page's actual frame.
 pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
+    let initial = ctx
+        .use_context(&CONTENT_BOUNDS)
+        .map(|signal| signal.read())
+        .unwrap_or_default();
+    mount_viewport(ctx, initial, content);
+}
+
+fn mount_viewport(ctx: &mut SetupContext, initial: ContentBounds, content: BoxedComponent) {
     NativeView::from_parts(
         |_| {
             let mtm = MainThreadMarker::new().expect("must run on the main thread");
@@ -614,11 +649,8 @@ pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
         &super::VIEW_REGISTRY_KEY,
     )
     .bind_setup(move |host, ctx| {
-        let inherited = ctx
-            .use_context(&CONTENT_BOUNDS)
-            .map(|signal| signal.read())
-            .unwrap_or_default();
-        MountHost::provide_content_bounds(&host, ctx, inherited);
+        MountHost::provide_content_bounds(&host, ctx, initial);
+        ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
         let current_view = ctx.create_signal(None);
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,

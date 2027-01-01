@@ -4,7 +4,7 @@ use std::rc::Rc;
 use jni::JavaVM;
 use jni::objects::JValue;
 use kale::platform::android::{
-    ACTIVITY, JavaObject, launch_intent, native_view, register_scoped_back_handler,
+    ACTIVITY, JavaObject, launch_intent, mount_pane, native_view, register_scoped_back_handler,
 };
 use kale::prelude::*;
 use kale::widgets::HostedView;
@@ -57,13 +57,12 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
             &[JValue::Object(activity.as_obj())],
         );
 
-        let registry_key = <DefaultPlatform as Platform>::native_view_registry_key();
         let scope = ctx.scope();
         let parent = ctx.component_id();
 
-        let list_host = HostedView::new(&scope, parent, registry_key, {
+        let list_host = mount_pane(&scope, parent, false, {
             let state = state.clone();
-            move |child_ctx| {
+            move |child_ctx: &mut SetupContext| {
                 child_ctx.child(list_pane(state, true, None));
             }
         });
@@ -84,8 +83,7 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
                 let open = state.reader_open.read();
                 let currently_open = active_reader.borrow().is_some();
                 if open && !currently_open {
-                    let screen =
-                        mount_reader_screen(&scope, parent, registry_key, &activity, state.clone());
+                    let screen = mount_reader_screen(&scope, parent, &activity, state.clone());
                     add_frame_child(&container, &screen.container);
                     if let Some(list) = &list_view {
                         set_visibility(list, VIEW_GONE);
@@ -125,9 +123,6 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
 fn mount_reader_screen(
     scope: &kale::core::ReactiveScope,
     parent: kale::core::ComponentId,
-    registry_key: &'static kale::core::ContextKey<
-        Rc<dyn kale::widgets::NativeViewRegistry<JavaObject>>,
-    >,
     activity: &JavaObject,
     state: MailState,
 ) -> ReaderScreen {
@@ -159,7 +154,7 @@ fn mount_reader_screen(
     );
 
     let toolbar_for_effect = toolbar.clone();
-    let hosted = HostedView::new(scope, parent, registry_key, move |child_ctx| {
+    let hosted = mount_pane(scope, parent, false, move |child_ctx: &mut SetupContext| {
         {
             let state = state.clone();
             let toolbar = toolbar_for_effect.clone();
