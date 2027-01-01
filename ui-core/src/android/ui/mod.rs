@@ -42,7 +42,7 @@ pub(crate) static TICK_WAKER: ContextKey<std::task::Waker> = ContextKey::new();
 
 pub(crate) fn activity(ctx: &SetupContext) -> JavaObject {
     ctx.use_context(&ACTIVITY)
-        .expect("component must be set up under a KaleActivity")
+        .expect("component must be set up under a KaleActivity or mount_view")
         .read()
 }
 

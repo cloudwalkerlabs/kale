@@ -206,7 +206,139 @@ If you already have a native macOS, iOS, Android, or GTK 4 app and want to host 
 
 `mount_view` returns a **`MountedView`** handle:
 - **Keep `MountedView` alive** for as long as the hosted UI should remain on screen. Dropping it disposes the reactive scope and removes the mounted views from the parent cleanly.
-- **Forward lifecycle events** from your native host using `mounted.set_lifecycle(AppLifecycle::Active | Inactive | Background)` (and `mounted.set_color_scheme(...)` on Android).
+- **Forward lifecycle events** from your native host using `mounted.set_lifecycle(AppLifecycle::Active | Inactive | Background)`. On Android, forward configuration changes with `set_color_scheme`, `set_locale`, and `set_layout_direction`.
+
+### Embedding in an existing Android Activity or Fragment
+
+Apply `io.cloudwalkerlabs.kale.android` in Gradle and initialize Kale from your library's `JNI_OnLoad` with `kale::platform::android::on_load_with_state`. This example uses `jni` 0.22.4 and a `ComponentActivity` named `com.example.HostActivity`. Load the library with `System.loadLibrary` before calling `nativeMount` on the UI thread. For a Fragment, pass the enclosing activity and the Fragment's `FrameLayout`. See [#140](https://github.com/cloudwalkerlabs/kale/issues/140) for subclassing and JNI coexistence.
+
+```rust
+use jni::EnvUnowned;
+use jni::objects::JObject;
+use jni::sys::{JavaVM, jboolean, jint, jlong};
+use kale::platform::android::{
+    ContentFrame, JavaObject, MountedView, mount_view, on_load_with_state,
+    register_scoped_back_handler,
+};
+use kale::prelude::*;
+use std::ffi::c_void;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void) -> jint {
+    unsafe { on_load_with_state(vm, |_| {}, |_| {}) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_HostActivity_nativeMount(
+    mut env: EnvUnowned,
+    activity: JObject,
+    container: JObject,
+) -> jlong {
+    let Some((activity_obj, frame_obj)) = env
+        .with_env(|env| -> jni::errors::Result<_> {
+            Ok(Some((
+                JavaObject::new(env, &activity),
+                JavaObject::new(env, &container),
+            )))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+    else {
+        return 0;
+    };
+    let mounted = mount_view(activity_obj, ContentFrame(frame_obj), |ctx| {
+        register_scoped_back_handler(ctx, || {
+            // Return true to consume Back, or false to let the host continue.
+            false
+        });
+        ctx.child(Label::new("Embedded Kale screen"));
+    });
+    Box::into_raw(Box::new(mounted)) as jlong
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_HostActivity_nativeDispatchBack(
+    _env: EnvUnowned,
+    _activity: JObject,
+    handle: jlong,
+) -> jboolean {
+    if handle == 0 {
+        return false;
+    }
+    unsafe { &*(handle as *const MountedView) }.dispatch_back()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_HostActivity_nativeUnmount(
+    _env: EnvUnowned,
+    _activity: JObject,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe { drop(Box::from_raw(handle as *mut MountedView)) };
+    }
+}
+```
+
+#### Forwarding `OnBackPressedDispatcher` without recursive dispatch
+
+`mount_view` never registers its own `OnBackPressedCallback` on your activity. The embedding host stays in charge of dispatcher registration, lifecycle, and deciding which mounted screen receives Back.
+
+In `onCreate`, register the callback with `getOnBackPressedDispatcher().addCallback(this, kaleBackCallback)` and call `mountScreen(container)`. Call `unmountScreen()` in `onDestroy`. On an unhandled press, disable the callback while the dispatcher offers Back to the next callback or finishes the activity. Check the current handle afterward because fallback can remove or replace the screen.
+
+```java
+private long mountedHandle;
+
+private native long nativeMount(FrameLayout container);
+private native boolean nativeDispatchBack(long handle);
+private native void nativeUnmount(long handle);
+
+private final OnBackPressedCallback kaleBackCallback = new OnBackPressedCallback(false) {
+    @Override
+    public void handleOnBackPressed() {
+        long handle = mountedHandle;
+        if (handle != 0 && nativeDispatchBack(handle)) {
+            return;
+        }
+        // Disable before delegating so the dispatcher does not re-enter this callback.
+        setEnabled(false);
+        try {
+            getOnBackPressedDispatcher().onBackPressed();
+        } finally {
+            setEnabled(mountedHandle != 0);
+        }
+    }
+};
+
+private void mountScreen(FrameLayout container) {
+    unmountScreen();
+    mountedHandle = nativeMount(container);
+    kaleBackCallback.setEnabled(mountedHandle != 0);
+}
+
+private void unmountScreen() {
+    kaleBackCallback.setEnabled(false);
+    long handle = mountedHandle;
+    mountedHandle = 0;
+    nativeUnmount(handle);
+}
+```
+
+In a `Fragment`, use the activity's dispatcher for both registration and fallback. Register with `requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), kaleBackCallback)` in `onViewCreated` and call `unmountScreen()` in `onDestroyView()`.
+
+#### Back dispatch rules and guarantees
+
+- `MountedView::dispatch_back()` uses the same scoped priority as `KaleActivity`. Modal handlers such as `NavigationDrawer` run first, followed by scoped handlers such as `NavigationStack`. Within each group, the most recently registered handler runs first.
+- When a handler consumes Back, `dispatch_back()` runs a reactive tick unless one is already underway and returns `true`. If every handler declines or the mount has no handlers, it returns `false`.
+- Use `register_scoped_back_handler` inside `mount_view`. The activity-level `register_back_handler` targets the current `KaleActivity` and has no effect when there is no active `KaleActivity`.
+- If the host never forwards Back, scoped handlers stay dormant until the owning component or mount is disposed.
+- Each mount has its own handlers. Dropping `MountedView` disposes its component tree, removes its views, and releases its handlers. A new mount in the same container starts with a fresh set of handlers.
+
+Run the existing-host fixture build check (and optional device test) from the repository root:
+
+```sh
+python3 tests/android-mount-back/check.py
+python3 tests/android-mount-back/check.py --serial <adb-serial>
+```
 
 ### Embedding in an existing GTK 4 application
 
