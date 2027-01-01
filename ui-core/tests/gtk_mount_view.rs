@@ -437,6 +437,11 @@ fn main() {
             find_button_by_label(mounted.widget(), "WindowChild").expect("window child button");
         drop(container);
         window.destroy();
+        assert!(
+            !mounted.is_mounted(),
+            "destroy must dispose a pane even while the host retains the window"
+        );
+        assert!(cleaned.get());
         drop(window);
         drain_main_context();
 
@@ -468,6 +473,18 @@ fn main() {
         assert!(mounted.is_mounted());
         drop(mounted);
         assert!(scrolled.child().is_none());
+
+        let mounted = mount_view(&scrolled, |_| {});
+        let viewport = scrolled.child().unwrap();
+        let replacement = gtk4::Label::new(Some("New scrolled content"));
+        scrolled.set_child(Some(&replacement));
+        assert!(
+            !mounted.is_mounted(),
+            "replacing the implicit viewport must dispose the pane"
+        );
+        drop(viewport);
+        drop(mounted);
+        assert!(replacement.parent().is_some());
     }
 
     // 5. Synchronous disposal from inside a Kale button callback.
@@ -492,6 +509,66 @@ fn main() {
         // Second click on the retained button must not fire.
         button.emit_clicked();
         assert_eq!(fired.get(), 1);
+    }
+
+    // Retained menu targets must stop dispatching actions after unmount.
+    {
+        use kale_ui_core::gtk::platform::Gtk;
+        use kale_ui_core::widgets::ContextMenu;
+
+        let parent = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let presses = Rc::new(Cell::new(0));
+        let presses_cb = presses.clone();
+        let mounted = mount_view(&parent, |ctx| {
+            ctx.child(
+                ContextMenu::<Gtk>::new(Label::new("Target")).item("Action", move || {
+                    presses_cb.set(presses_cb.get() + 1);
+                }),
+            );
+        });
+        let target = mounted.widget().first_child().unwrap();
+        target.activate_action("ctx.item0", None).unwrap();
+        assert_eq!(presses.get(), 1);
+        drop(mounted);
+        assert!(target.activate_action("ctx.item0", None).is_err());
+        assert_eq!(presses.get(), 1);
+    }
+
+    // A host can replace the pane while setup is still running.
+    {
+        let frame = gtk4::Frame::new(None);
+        let replacement = gtk4::Label::new(Some("Replacement"));
+        let cleaned = Rc::new(Cell::new(false));
+        let cleaned_cb = cleaned.clone();
+        let mounted = mount_view(&frame, |ctx| {
+            ctx.on_cleanup(move || cleaned_cb.set(true));
+            frame.set_child(Some(&replacement));
+        });
+        assert!(!mounted.is_mounted());
+        assert!(cleaned.get());
+        assert_eq!(frame.child().as_ref(), Some(replacement.upcast_ref()));
+    }
+
+    // A lifecycle transition from one pane can flush another pane on the same thread.
+    {
+        let parent = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let observed = Rc::new(Cell::new(AppLifecycle::Inactive));
+        let observed_cb = observed.clone();
+        let first = mount_view(&parent, |ctx| {
+            let lifecycle = ctx.use_context(&APP_LIFECYCLE).unwrap();
+            ctx.create_effect(move |_, _| observed_cb.set(lifecycle.read()));
+        });
+        let second = mount_view(&parent, |ctx| {
+            let lifecycle = ctx.use_context(&APP_LIFECYCLE).unwrap();
+            ctx.create_effect(move |_, _| {
+                if lifecycle.read() == AppLifecycle::Background {
+                    first.set_lifecycle(AppLifecycle::Background);
+                    assert_eq!(observed.get(), AppLifecycle::Background);
+                }
+            });
+        });
+        drain_main_context();
+        second.set_lifecycle(AppLifecycle::Background);
     }
 
     // 6. Calling mount_view off the GTK main thread panics cleanly.

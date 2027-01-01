@@ -15,12 +15,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 
-thread_local! {
-    static TICKING: Cell<bool> = const { Cell::new(false) };
+struct UiState {
+    scope: ReactiveScope,
+    ticking: Cell<bool>,
+    tick_again: Cell<bool>,
 }
 
 pub(crate) struct AppState {
-    scope: Mutex<Option<glib::thread_guard::ThreadGuard<ReactiveScope>>>,
+    ui: Mutex<Option<glib::thread_guard::ThreadGuard<Rc<UiState>>>>,
     tick_scheduled: AtomicBool,
     disposed: AtomicBool,
 }
@@ -28,7 +30,13 @@ pub(crate) struct AppState {
 impl AppState {
     pub(crate) fn new(scope: ReactiveScope) -> Arc<Self> {
         Arc::new(Self {
-            scope: Mutex::new(Some(glib::thread_guard::ThreadGuard::new(scope))),
+            ui: Mutex::new(Some(glib::thread_guard::ThreadGuard::new(Rc::new(
+                UiState {
+                    scope,
+                    ticking: Cell::new(false),
+                    tick_again: Cell::new(false),
+                },
+            )))),
             tick_scheduled: AtomicBool::new(false),
             disposed: AtomicBool::new(false),
         })
@@ -40,25 +48,32 @@ impl AppState {
     }
 
     pub(crate) fn tick_now(self: &Arc<Self>) {
-        if self.disposed.load(Ordering::Acquire) || TICKING.replace(true) {
-            return;
-        }
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                TICKING.set(false);
-            }
-        }
-        let _reset = Reset;
-        let scope = self
-            .scope
+        let state = self
+            .ui
             .lock()
             .unwrap()
             .as_ref()
             .map(|guard| guard.get_ref().clone());
-        if let Some(scope) = scope {
-            let waker = Waker::from(self.clone());
-            scope.tick(&mut Context::from_waker(&waker));
+        let Some(ui) = state else {
+            return;
+        };
+        // Nested main loops may consume an idle wake while this scope is ticking.
+        // Defer that wake until the outer tick finishes, independently per pane.
+        if ui.ticking.replace(true) {
+            ui.tick_again.set(true);
+            return;
+        }
+        struct Reset<'a>(&'a UiState);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.ticking.set(false);
+            }
+        }
+        let _reset = Reset(&ui);
+        let waker = Waker::from(self.clone());
+        ui.scope.tick(&mut Context::from_waker(&waker));
+        if ui.tick_again.replace(false) {
+            self.wake_by_ref();
         }
     }
 
@@ -67,11 +82,11 @@ impl AppState {
     /// idle callback exits immediately without touching the scope.
     pub(crate) fn shutdown(&self) -> Option<ReactiveScope> {
         self.disposed.store(true, Ordering::Release);
-        self.scope
+        self.ui
             .lock()
             .unwrap()
             .take()
-            .map(|guard| guard.into_inner())
+            .map(|guard| guard.into_inner().scope.clone())
     }
 }
 

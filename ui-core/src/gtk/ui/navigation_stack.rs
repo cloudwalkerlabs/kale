@@ -12,7 +12,9 @@ fn make_bar_button(route_ctx: &SetupContext, action: NavBarAction) -> gtk4::Butt
     button.add_css_class("flat");
     {
         let action = action.clone();
-        button.connect_clicked(move |_| action.invoke());
+        let handler = button.connect_clicked(move |_| action.invoke());
+        let cleanup_button = button.clone();
+        route_ctx.on_cleanup(move || cleanup_button.disconnect(handler));
     }
 
     let scheme_signal = route_ctx.use_context(&COLOR_SCHEME);
@@ -107,10 +109,11 @@ impl NavigationPlatform for super::platform::Gtk {
                                         "Back",
                                     )]);
                                     let state = state.clone();
-                                    back.connect_clicked(move |_| {
+                                    let handler = back.connect_clicked(move |_| {
                                         state.pop();
                                     });
                                     header.pack_start(&back);
+                                    route_ctx.on_cleanup(move || back.disconnect(handler));
                                 }
 
                                 for action in options.leading {

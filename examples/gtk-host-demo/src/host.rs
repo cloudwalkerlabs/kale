@@ -124,7 +124,8 @@ impl HostUi {
         bar_heading.add_css_class("heading");
         let sibling_status_label = gtk4::Label::new(None);
         sibling_status_label.set_xalign(0.0);
-        sibling_status_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        sibling_status_label.set_wrap(true);
+        sibling_status_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         sibling_status_label.add_css_class("dim-label");
         status_col.append(&bar_heading);
         status_col.append(&sibling_status_label);
@@ -174,31 +175,34 @@ impl HostUi {
         });
 
         // Wire native buttons.
-        {
-            let ui_ref = Rc::clone(&ui);
-            native_push_btn.connect_clicked(move |_| ui_ref.push_host_update());
-        }
-        {
-            let ui_ref = Rc::clone(&ui);
-            ui.host_push_button
-                .connect_clicked(move |_| ui_ref.push_host_update());
-        }
-        {
-            let ui_ref = Rc::clone(&ui);
-            open_kale_btn.connect_clicked(move |_| {
-                ui_ref.stack.set_visible_child_name("kale");
-            });
-        }
-        {
-            let ui_ref = Rc::clone(&ui);
-            ui.toggle_mount_button.connect_clicked(move |_| {
-                if ui_ref.is_pane_mounted() {
-                    ui_ref.unmount_pane();
+        native_push_btn.connect_clicked(glib::clone!(
+            #[weak]
+            ui,
+            move |_| ui.push_host_update()
+        ));
+        ui.host_push_button.connect_clicked(glib::clone!(
+            #[weak]
+            ui,
+            move |_| ui.push_host_update()
+        ));
+        open_kale_btn.connect_clicked(glib::clone!(
+            #[weak]
+            ui,
+            move |_| {
+                ui.stack.set_visible_child_name("kale");
+            }
+        ));
+        ui.toggle_mount_button.connect_clicked(glib::clone!(
+            #[weak]
+            ui,
+            move |_| {
+                if ui.is_pane_mounted() {
+                    ui.unmount_pane();
                 } else {
-                    ui_ref.mount_pane();
+                    ui.mount_pane();
                 }
-            });
-        }
+            }
+        ));
 
         // Forward host window lifecycle changes to the embedded Kale pane.
         let forward_lifecycle = {
@@ -258,12 +262,12 @@ impl HostUi {
 
         if mounted {
             self.sibling_status_label.set_text(&format!(
-                "Mounted Kale pane #{generation} below • Host pushes: {host_pushes} • Kale clicks: {kale_clicks}"
+                "Pane #{generation} • Host pushes: {host_pushes} • Kale clicks: {kale_clicks}"
             ));
             self.toggle_mount_button.set_label("Unmount Kale Pane");
         } else {
             self.sibling_status_label.set_text(&format!(
-                "Kale pane #{generation} unmounted • Native sibling survived • Host gtk4::Application still running"
+                "Pane #{generation} unmounted • Host still running"
             ));
             self.toggle_mount_button.set_label("Remount Kale Pane");
         }
@@ -565,14 +569,12 @@ fn capture_window_png(window: &gtk4::ApplicationWindow, path: &std::path::Path) 
     let paintable = gtk4::WidgetPaintable::new(Some(window));
     let snapshot = gtk4::Snapshot::new();
     paintable.snapshot(&snapshot, width as f64, height as f64);
-    if let Some(node) = snapshot.to_node() {
-        let renderer = gtk4::gsk::CairoRenderer::new();
-        if renderer.realize(None::<&gtk4::gdk::Surface>).is_ok() {
-            let rect = gtk4::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
-            let texture = renderer.render_texture(&node, Some(&rect));
-            let _ = texture.save_to_png(path);
-            renderer.unrealize();
-        }
+    if let Some(node) = snapshot.to_node()
+        && let Some(renderer) = window.renderer()
+    {
+        let rect = gtk4::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+        let texture = renderer.render_texture(&node, Some(&rect));
+        let _ = texture.save_to_png(path);
     }
 }
 

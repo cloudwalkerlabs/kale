@@ -164,9 +164,12 @@ impl ContextMenuPlatform for super::platform::Gtk {
                         .set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
                     popover_cb.popup();
                 });
-                view.add_controller(click);
+                view.add_controller(click.clone());
 
+                let target = view.clone();
                 ctx.on_cleanup(move || {
+                    target.remove_controller(&click);
+                    target.insert_action_group("ctx", gio::ActionGroup::NONE);
                     popover.unparent();
                     drop(host);
                 });

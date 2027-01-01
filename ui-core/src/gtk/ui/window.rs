@@ -277,34 +277,43 @@ struct MountedInner {
     detach: RefCell<Option<Box<dyn FnOnce()>>>,
     parent_signal: Cell<Option<glib::SignalHandlerId>>,
     root_signal: Cell<Option<glib::SignalHandlerId>>,
-    window_destroy: RefCell<Option<(glib::WeakRef<gtk4::Window>, glib::SignalHandlerId)>>,
+    toplevels_handler: Cell<Option<glib::SignalHandlerId>>,
     disposed: Cell<bool>,
 }
 
 impl MountedInner {
-    fn clear_window_destroy(&self, disconnect: bool) {
-        if let Some((weak_window, handler)) = self.window_destroy.borrow_mut().take()
-            && disconnect
-            && let Some(window) = weak_window.upgrade()
-        {
-            window.disconnect(handler);
+    fn clear_window_watch(&self) {
+        if let Some(handler) = self.toplevels_handler.take() {
+            gtk4::Window::toplevels().disconnect(handler);
         }
     }
 
-    fn sync_window_destroy(self: &Rc<Self>) {
-        self.clear_window_destroy(true);
+    fn sync_window_watch(self: &Rc<Self>) {
+        self.clear_window_watch();
         if self.disposed.get() {
             return;
         }
         if let Some(window) = self.host.root().and_downcast::<gtk4::Window>() {
+            // destroy() removes the window from the toplevel list immediately.
+            // The destroy signal can wait until the host releases its last reference.
+            if !gtk4::Window::list_toplevels().contains(window.upcast_ref()) {
+                self.dispose();
+                return;
+            }
+            let window = window.downgrade();
             let weak_inner = Rc::downgrade(self);
-            let handler = window.connect_destroy(move |_| {
-                if let Some(inner) = weak_inner.upgrade() {
-                    inner.clear_window_destroy(false);
-                    inner.dispose();
-                }
-            });
-            *self.window_destroy.borrow_mut() = Some((window.downgrade(), handler));
+            let handler =
+                gtk4::Window::toplevels().connect_items_changed(move |_, _, removed, _| {
+                    if removed > 0
+                        && let Some(inner) = weak_inner.upgrade()
+                        && window.upgrade().is_none_or(|window| {
+                            !gtk4::Window::list_toplevels().contains(window.upcast_ref())
+                        })
+                    {
+                        inner.dispose();
+                    }
+                });
+            self.toplevels_handler.set(Some(handler));
         }
     }
 
@@ -318,7 +327,7 @@ impl MountedInner {
         if let Some(handler) = self.root_signal.take() {
             self.host.disconnect(handler);
         }
-        self.clear_window_destroy(true);
+        self.clear_window_watch();
         let scope = self.scheduler.shutdown();
         if let Some(scope) = scope {
             scope.dispose_component(self.root);
@@ -505,9 +514,6 @@ pub fn mount_view<C: MountContainer>(
         Rc::new(WindowViewRegistry(host.clone())) as Rc<dyn NativeViewRegistry<_>>,
     );
 
-    setup(&mut ctx);
-    scheduler.wake_by_ref();
-
     let inner = Rc::new(MountedInner {
         scheduler,
         root,
@@ -516,16 +522,31 @@ pub fn mount_view<C: MountContainer>(
         detach: RefCell::new(Some(detach)),
         parent_signal: Cell::new(None),
         root_signal: Cell::new(None),
-        window_destroy: RefCell::new(None),
+        toplevels_handler: Cell::new(None),
         disposed: Cell::new(false),
     });
 
+    // Own cleanup throughout setup, including unwinding. Check attachment
+    // before installing observers so a host callback can't dispose a partial tree.
+    let mounted = MountedView {
+        inner: inner.clone(),
+    };
+    setup(&mut ctx);
+    let still_attached = move |host: &KaleViewportHost| {
+        expected_parent
+            .upgrade()
+            .is_some_and(|parent| host.parent().as_ref() == Some(&parent))
+    };
+    if !still_attached(&host) {
+        inner.dispose();
+        return mounted;
+    }
+
     let weak_inner = Rc::downgrade(&inner);
     let parent_signal = host.connect_parent_notify(move |host| {
-        let still_attached = expected_parent
-            .upgrade()
-            .is_some_and(|parent| host.parent().as_ref() == Some(&parent));
-        if !still_attached && let Some(inner) = weak_inner.upgrade() {
+        if !still_attached(host)
+            && let Some(inner) = weak_inner.upgrade()
+        {
             inner.dispose();
         }
     });
@@ -534,13 +555,14 @@ pub fn mount_view<C: MountContainer>(
     let weak_inner = Rc::downgrade(&inner);
     let root_signal = host.connect_root_notify(move |_| {
         if let Some(inner) = weak_inner.upgrade() {
-            inner.sync_window_destroy();
+            inner.sync_window_watch();
         }
     });
     inner.root_signal.set(Some(root_signal));
-    inner.sync_window_destroy();
+    inner.sync_window_watch();
 
-    MountedView { inner }
+    inner.scheduler.wake_by_ref();
+    mounted
 }
 
 /// Mounts a navigation screen or tab page in its own GTK viewport host so
