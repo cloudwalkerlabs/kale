@@ -11,12 +11,12 @@ This workspace example answers the question posed in [#169](https://github.com/c
 - **`src/portable.rs`** — Portable host built with `kale::prelude::*` (`CONTENT_BOUNDS` switching between side-by-side `Flex` panes on wide viewports and `NavigationStack` on compact viewports). Runs on all five targets (AppKit, UIKit, Android, GTK 4, WinUI 3).
 - **`src/host/mod.rs`** — The target-selection boundary. `select` chooses a screen and its label for each window. `customize_archive_button` and `reader_toolbar_extra` adapt the controls.
 - **`src/host/appkit.rs`** — AppKit adaptation:
-  - Hosts `views::list_pane` and `views::reader_pane` inside a native macOS `NSSplitView` using [`native_view`](../../docs/manual/06-native/native-views.md) (#166) and `mount_pane`.
+  - Hosts `views::list_pane` and `views::reader_pane` inside a native macOS `NSSplitView` using [`native_view`](../../docs/manual/06-native/native-views.md) (#166) and `host_child` with `pane`.
   - Drag the divider to hide previews below 320 points in the sidebar or simplify the reader below 440 points. Each pane reads its own `CONTENT_BOUNDS`. The list and reader stay mounted.
   - Replaces the sidebar folder switcher with a native `NSSegmentedControl` wired via `appkit::button::on_action` and a reactive `kale::Prop` (#166).
   - Customizes the shared `Archive` `Button` through its typed `NSButton` handle (#170): binds a reactive `⌘E` key equivalent via `Button::bind` and attaches a component-scoped `NSNotificationCenter` observer via `Button::on_setup` + `ctx.on_cleanup`.
 - **`src/host/android.rs`** — Android adaptation:
-  - Hosts `views::list_pane` and `views::reader_pane` in a native `android.widget.FrameLayout` + `android.widget.Toolbar` navigation flow using `kale::platform::android::native_view` (#166) and `mount_pane`.
+  - Hosts `views::list_pane` and `views::reader_pane` in a native `android.widget.FrameLayout` + `android.widget.Toolbar` navigation flow using `kale::platform::android::native_view` (#166) and `host_child` with `pane`.
   - The reader's bounds start below the native toolbar. Rotate the device to see its compact and wide layouts. The window reserves the system bars and the pane reports only the remaining overlap.
   - The toolbar's navigation arrow uses `register_scoped_click_listener` for the lifetime of the reader pane. Both the arrow and system Back close the reader and preserve `state.selected_id`. On the list, `register_scoped_back_handler` lets Android's `OnBackPressedDispatcher` handle Back.
 
@@ -128,6 +128,7 @@ Neither `state.rs`, `views.rs`, nor `portable.rs` needed any edits when adding A
 
 - **Shared state & portable unit tests:** `cargo test -p mail-demo` passes (selection, read state, archive/restore, selection preservation on `close_reader`).
 - **AppKit adapted (`--check` + live window):** `cargo run -p mail-demo -- --check` verified:
+  - A hosted button inherits its title signal, stops updating after removal and handles one click after remount.
   - Live `NSSplitView` mounts both shared `list_pane` and `reader_pane` at full height (`620pt`).
   - Signal updates reach native controls (`shortcut_enabled` toggles `NSButton::keyEquivalent`, `switch_folder` updates `NSSegmentedControl::selectedSegment` and `NSButton::title`).
   - Native interactions update shared state (`NSSegmentedControl` switches folders; `NSButton::performClick` archives message 1 and updates both controls).
@@ -145,5 +146,5 @@ Neither `state.rs`, `views.rs`, nor `portable.rs` needed any edits when adding A
 
 ## Friction Found (Tracked on #164)
 
-1. **Mounting Kale subtrees inside a custom `native_view` container:** The [native pane helpers](../../docs/manual/06-native/native-views.md#hosting-a-pane-inside-a-kale-app) use the existing scope and provide pane geometry. The container still owns placement and must retain each handle until removal.
+1. **Mounting Kale subtrees inside a custom `native_view` container:** The [native child helpers](../../docs/manual/06-native/native-views.md#hosting-a-pane-inside-a-kale-app) use the existing scope. Each pane reports its own geometry. The container still owns placement and must retain each handle until removal.
 2. **Android native listener callbacks:** The [toolbar recipe](../../docs/manual/06-native/native-views.md#android-toolbar-clicks) connects a Rust closure to the native navigation button and releases it when the reader unmounts.

@@ -351,22 +351,59 @@ impl Component for Window {
     }
 }
 
-/// Mounts a child of an existing Kale component in a native pane.
-/// Attach and size the returned [`crate::widgets::HostedView::view`] on the UI
-/// thread. Retain the handle until removal. The child's [`CONTENT_BOUNDS`]
-/// starts at zero and follows the pane's nonempty viewport after layout.
+/// Sets up a child in the parent's reactive scope on the UI thread.
+/// The child inherits the parent's contexts and must register one stable
+/// native root. Wrap changing or multiple roots in a container such as a Flex.
+///
+/// Attach and size the root returned by [`crate::widgets::HostedView::view`]
+/// yourself. Keep the handle and the attached view until removal. Detach the
+/// view before dropping the handle to dispose the subtree. Parent disposal
+/// clears the registered root before the parent's cleanup runs.
+///
+/// Use [`pane`] for a separate viewport or [`mount_view`](super::super::mount_view)
+/// when embedding Kale in an external host without a parent component.
+pub fn host_child(
+    ctx: &SetupContext,
+    component: impl Component + 'static,
+) -> crate::widgets::HostedView<JavaObject> {
+    crate::widgets::HostedView::new(
+        &ctx.scope(),
+        ctx.component_id(),
+        &super::VIEW_REGISTRY_KEY,
+        |child| {
+            Box::new(component).setup(child);
+        },
+    )
+}
+
+/// Wraps content in a stable native root with its own viewport.
+/// The child's [`CONTENT_BOUNDS`] starts at zero and follows the pane's
+/// nonempty viewport after layout.
 /// Window insets remain inherited.
 /// The host reserves system bars and cutouts unless `edge_to_edge` is true.
 /// Remaining insets are relative to the pane, including any keyboard overlap.
+pub fn pane(
+    edge_to_edge: bool,
+    content: impl Component + 'static,
+) -> impl FnOnce(&mut SetupContext) {
+    move |ctx| mount_viewport(ctx, ContentBounds::ZERO, edge_to_edge, Box::new(content))
+}
+
+/// Mounts a [`pane`] given a scope and parent ID. With a setup context,
+/// use [`host_child`] with [`pane`]. Attach and size the view on the UI
+/// thread and retain the handle until removal.
 pub fn mount_pane(
     scope: &kale_core::ReactiveScope,
     parent: ComponentId,
     edge_to_edge: bool,
     content: impl Component + 'static,
 ) -> crate::widgets::HostedView<JavaObject> {
-    crate::widgets::HostedView::new(scope, parent, &super::VIEW_REGISTRY_KEY, move |ctx| {
-        mount_viewport(ctx, ContentBounds::ZERO, edge_to_edge, Box::new(content));
-    })
+    crate::widgets::HostedView::new(
+        scope,
+        parent,
+        &super::VIEW_REGISTRY_KEY,
+        pane(edge_to_edge, content),
+    )
 }
 
 pub(super) fn mount_page(ctx: &mut SetupContext, edge_to_edge: bool, content: BoxedComponent) {

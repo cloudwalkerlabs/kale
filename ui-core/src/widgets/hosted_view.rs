@@ -8,8 +8,10 @@ use std::rc::Rc;
 /// Use a stable container such as a Flex if the content can produce multiple
 /// views or change which component is at the root.
 ///
-/// The subtree inherits viewport contexts from its parent. For a native pane
-/// with its own geometry, use the AppKit or Android `mount_pane` helper.
+/// The subtree inherits viewport contexts from its parent. Inside a Kale
+/// component, use the AppKit or Android `host_child` helper, combining it with
+/// `pane` (or `mount_pane` when you have a scope and parent ID) when the child
+/// needs its own viewport geometry.
 pub struct HostedView<V: 'static> {
     scope: WeakReactiveScope,
     component: ComponentId,
