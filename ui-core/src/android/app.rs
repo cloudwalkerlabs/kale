@@ -166,16 +166,21 @@ impl HostConfiguration {
 struct ActivityState {
     root: ComponentId,
     app: Rc<AppState>,
-    back: Rc<ActivityBack>,
+    back: Rc<BackHost>,
     lifecycle: HostLifecycle,
     configuration: HostConfiguration,
 }
 
 /// Owns a tree mounted in an existing Android view. Drop on the UI thread
 /// before the host view is destroyed (for example, in `onDestroyView`).
+///
+/// The embedding host stays in charge of `OnBackPressedDispatcher` registration
+/// and lifecycle. Offer Back to this specific mounted screen with
+/// [`MountedView::dispatch_back`].
 pub struct MountedView {
     root: ComponentId,
     app: Rc<AppState>,
+    back: Rc<BackHost>,
     lifecycle: HostLifecycle,
     configuration: HostConfiguration,
 }
@@ -203,6 +208,38 @@ impl MountedView {
                 .with_loader(|| tick_now(&self.app.scope, &self.app.waker));
         }
     }
+
+    /// Offers an Android Back press to this mounted screen.
+    ///
+    /// Runs scoped Back handlers registered inside this mount using the same
+    /// priority rules as `KaleActivity`:
+    ///
+    /// 1. Modal scoped handlers (such as an open `NavigationDrawer`), LIFO.
+    /// 2. Scoped handlers (such as `NavigationStack` or
+    ///    [`register_scoped_back_handler`]), LIFO.
+    ///
+    /// Returns `true` if a handler consumed Back (and flushes any synchronous
+    /// reactive updates caused by that handler), or `false` if every handler
+    /// declined or none are registered so the host can continue its own Back
+    /// navigation.
+    ///
+    /// Call on the Android UI thread while this handle is alive. `mount_view`
+    /// never registers an `OnBackPressedCallback` on the host activity; the
+    /// host stays in charge of dispatcher registration, lifecycle, and
+    /// fallback. If the host never calls `dispatch_back`, scoped handlers
+    /// inside this mount remain registered until disposal and are never
+    /// invoked.
+    pub fn dispatch_back(&self) -> bool {
+        let app = self.app.clone();
+        let back = self.back.clone();
+        app.with_loader(|| {
+            let handled = back.dispatch.dispatch();
+            if handled {
+                tick_now(&app.scope, &app.waker);
+            }
+            handled
+        })
+    }
 }
 
 impl Drop for MountedView {
@@ -212,8 +249,16 @@ impl Drop for MountedView {
     }
 }
 
-/// Mounts into a FrameLayout in an existing Activity or Fragment. Call on
-/// the main thread after the host loads the library containing `android_main!`.
+/// Mounts into a `FrameLayout` in an existing `Activity` or `Fragment`.
+///
+/// Call on the Android UI thread after the host loads the library initialized
+/// with [`on_load`], [`on_load_with_state`], or `android_main!`.
+///
+/// Each mount gets its own isolated scoped Back dispatch table. Forward Back
+/// from the host's `OnBackPressedDispatcher` to this mount with
+/// [`MountedView::dispatch_back`]. Dropping the returned [`MountedView`]
+/// disposes the component tree, removes its views from `parent`, and releases
+/// all scoped Back handlers registered inside the mount.
 pub fn mount_view(
     activity: JavaObject,
     parent: ContentFrame,
@@ -223,6 +268,7 @@ pub fn mount_view(
         .get()
         .expect("load the app library before mounting a view");
     let app = APP.with(|app| app.get_or_init(|| start_app(setup_state)).clone());
+    let back = BackHost::for_mounted_view();
     let (root, (lifecycle, configuration)) = java::with_env(|env| {
         app.record_host_loader(env, activity.as_obj());
         let loader = app.upgrade_loader(env);
@@ -230,6 +276,7 @@ pub fn mount_view(
         app.scope.setup_child(app.root, |ctx| {
             let lifecycle = app.lifecycle.host(ctx);
             let configuration = HostConfiguration::provide(ctx, &activity);
+            ctx.set_static_context(&BACK_HOST, back.clone());
             install_registry(ctx, parent);
             setup(ctx);
             (lifecycle, configuration)
@@ -238,21 +285,54 @@ pub fn mount_view(
     MountedView {
         root,
         app,
+        back,
         lifecycle,
         configuration,
     }
 }
 
-struct ActivityBack {
-    activity: JavaObject,
-    dispatch: BackDispatch,
+enum BackOwner {
+    /// Managed by `KaleActivity`, which owns an `OnBackPressedCallback` enabled
+    /// on the first handler registration.
+    KaleActivity(JavaObject),
+    /// Managed by an embedding host via [`mount_view`]. The host owns
+    /// `OnBackPressedDispatcher` registration and forwards Back explicitly via
+    /// [`MountedView::dispatch_back`].
+    MountedHost,
 }
 
-static ACTIVITY_BACK: kale_core::ContextKey<Rc<ActivityBack>> = kale_core::ContextKey::new();
+struct BackHost {
+    owner: BackOwner,
+    dispatch: Rc<BackDispatch>,
+}
+
+impl BackHost {
+    fn for_activity(activity: JavaObject) -> Rc<Self> {
+        Rc::new(Self {
+            owner: BackOwner::KaleActivity(activity),
+            dispatch: Rc::new(BackDispatch::new()),
+        })
+    }
+
+    fn for_mounted_view() -> Rc<Self> {
+        Rc::new(Self {
+            owner: BackOwner::MountedHost,
+            dispatch: Rc::new(BackDispatch::new()),
+        })
+    }
+
+    fn on_handler_registered(&self) {
+        if let BackOwner::KaleActivity(activity) = &self.owner {
+            enable_back_handler(activity);
+        }
+    }
+}
+
+static BACK_HOST: kale_core::ContextKey<Rc<BackHost>> = kale_core::ContextKey::new();
 
 thread_local! {
     static APP: OnceCell<Rc<AppState>> = const { OnceCell::new() };
-    static ACTIVE_BACK: RefCell<Weak<ActivityBack>> = const { RefCell::new(Weak::new()) };
+    static ACTIVE_BACK: RefCell<Weak<BackHost>> = const { RefCell::new(Weak::new()) };
 }
 
 fn enable_back_handler(activity: &JavaObject) {
@@ -276,7 +356,7 @@ fn enable_back_handler(activity: &JavaObject) {
 ///   configuration-change recreation). When the activity is recreated, your
 ///   view `setup` runs again for the new activity and should register its
 ///   handler again. If called when no `KaleActivity` is being set up or
-///   active, registration has no effect.
+///   active (including inside [`mount_view`]), registration has no effect.
 /// - **Callback result:** Return `true` to consume the Back press, or `false`
 ///   to let Android's `OnBackPressedDispatcher` continue native Back dispatch
 ///   (such as finishing the activity).
@@ -285,40 +365,40 @@ fn enable_back_handler(activity: &JavaObject) {
 ///   [`register_scoped_back_handler`]) run before this activity-level handler.
 ///
 /// For handlers whose lifetime should match a mounted component (for example a
-/// pushed screen or conditional `Show` branch), prefer
-/// [`register_scoped_back_handler`].
+/// pushed screen, conditional `Show` branch, or an embedded [`mount_view`]
+/// screen), use [`register_scoped_back_handler`].
 pub fn register_back_handler(handler: impl FnMut() -> bool + 'static) {
     if let Some(back) = ACTIVE_BACK.with(|active| active.borrow().upgrade()) {
         back.dispatch.replace_handler(handler);
-        enable_back_handler(&back.activity);
+        back.on_handler_registered();
     }
 }
 
-/// Registers a component-scoped Android Back handler on the hosting
-/// `KaleActivity`.
+/// Registers a component-scoped Android Back handler on the enclosing
+/// `KaleActivity` or [`mount_view`] host.
 ///
 /// The handler stays active until `ctx`'s component is disposed (automatically
-/// unregistered via [`SetupContext::on_cleanup`]) or the activity is
+/// unregistered via [`SetupContext::on_cleanup`]) or the enclosing host is
 /// destroyed.
 ///
 /// - **Ordering:** Scoped handlers run in LIFO order (most recently mounted
 ///   first), after modal handlers (such as an open `NavigationDrawer`) and
-///   before the activity-level handler from [`register_back_handler`].
+///   before `KaleActivity`'s activity-level handler from
+///   [`register_back_handler`].
 /// - **Callback result:** Return `true` to consume the Back press, or `false`
-///   to pass it to the next handler or Android's `OnBackPressedDispatcher`.
-/// - **Activity lifetime:** Unlike [`register_back_handler`], this reads the
-///   activity context from `ctx` directly, so it works from lazily mounted
-///   components (such as `Show` branches) as well as during initial `setup`.
-///   If `ctx` is not mounted under a `KaleActivity` (for example in an
-///   embedded `mount_view` host), registration has no effect.
+///   to pass it to the next handler or let the host continue native Back
+///   dispatch.
+/// - **Host lifetime:** Reads the enclosing Back host from `ctx` directly, so
+///   it works from lazily mounted components (such as `Show` branches) as well
+///   as during initial `setup`. Inside `KaleActivity`, registration enables the
+///   activity's `OnBackPressedCallback`. Inside [`mount_view`], handlers belong
+///   only to that mount and run when the embedding host calls
+///   [`MountedView::dispatch_back`]; if the host never forwards Back, the
+///   handlers stay registered until cleanup and never run.
 pub fn register_scoped_back_handler(ctx: &SetupContext, handler: impl Fn() -> bool + 'static) {
-    if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
-        let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
-        back.dispatch.push_scoped(handler.clone());
-        enable_back_handler(&back.activity);
-        ctx.on_cleanup(move || {
-            back.dispatch.remove_scoped(&handler);
-        });
+    if let Some(back) = ctx.use_context(&BACK_HOST).map(|signal| signal.read()) {
+        back.dispatch.register_scoped(ctx, handler);
+        back.on_handler_registered();
     }
 }
 
@@ -329,13 +409,9 @@ pub(crate) fn register_modal_back_handler(
     ctx: &SetupContext,
     handler: impl Fn() -> bool + 'static,
 ) {
-    if let Some(back) = ctx.use_context(&ACTIVITY_BACK).map(|signal| signal.read()) {
-        let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
-        back.dispatch.push_modal_scoped(handler.clone());
-        enable_back_handler(&back.activity);
-        ctx.on_cleanup(move || {
-            back.dispatch.remove_modal_scoped(&handler);
-        });
+    if let Some(back) = ctx.use_context(&BACK_HOST).map(|signal| signal.read()) {
+        back.dispatch.register_modal_scoped(ctx, handler);
+        back.on_handler_registered();
     }
 }
 
@@ -414,15 +490,12 @@ extern "system" fn native_create(_env: EnvUnowned, activity: JObject) -> jlong {
         let loader = app.upgrade_loader(env);
         let _guard = java::push_loader(env, loader.as_deref());
         let activity = JavaObject::new(env, &activity);
-        let back = Rc::new(ActivityBack {
-            activity: activity.clone(),
-            dispatch: BackDispatch::new(),
-        });
+        let back = BackHost::for_activity(activity.clone());
         let (root, (lifecycle, configuration)) = app.scope.setup_child(app.root, |ctx| {
             let lifecycle = app.lifecycle.host(ctx);
             let configuration = HostConfiguration::provide(ctx, &activity);
             ctx.set_static_context(&TICK_WAKER, app.waker.clone());
-            ctx.set_static_context(&ACTIVITY_BACK, back.clone());
+            ctx.set_static_context(&BACK_HOST, back.clone());
             let previous = ACTIVE_BACK.with(|active| active.replace(Rc::downgrade(&back)));
             setup_view(ctx);
             ACTIVE_BACK.with(|active| active.replace(previous));
@@ -595,7 +668,13 @@ extern "system" fn native_on_back(_env: EnvUnowned, _activity: JObject, handle: 
     let state = unsafe { &*(handle as *const ActivityState) };
     let app = state.app.clone();
     let back = state.back.clone();
-    app.with_loader(|| back.dispatch.dispatch())
+    app.with_loader(|| {
+        let handled = back.dispatch.dispatch();
+        if handled {
+            tick_now(&app.scope, &app.waker);
+        }
+        handled
+    })
 }
 
 extern "system" fn native_destroy(_env: EnvUnowned, _activity: JObject, handle: jlong) {

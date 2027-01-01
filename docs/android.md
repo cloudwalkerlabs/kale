@@ -80,10 +80,12 @@ The script inspects the compiled `.class` files with `javap -p -s` and fails if 
 
 **Back handling.**
 - Register Android Back handlers through `kale::platform::android::register_back_handler` (activity-level, replacing the current `KaleActivity`'s handler) or `kale::platform::android::register_scoped_back_handler(ctx, ...)` (component-scoped, automatically removed on component cleanup).
-- Both wire into `KaleActivity`'s `OnBackPressedDispatcher`. Return `true` to consume Back or `false` to allow native dispatch to continue.
-- Priority order: modal scoped handlers (`NavigationDrawer`) → scoped handlers (`NavigationStack`, `register_scoped_back_handler`, LIFO) → activity-level handler (`register_back_handler`) → native Android dispatch.
-- Activity-level handlers live with the `KaleActivity` and are dropped on destruction/recreation; `setup` registers a fresh handler on the recreated activity.
+- Under `KaleActivity`, both wire into `KaleActivity`'s `OnBackPressedDispatcher`. Under an existing `Activity` or `Fragment` using `kale::platform::android::mount_view`, each `MountedView` owns an isolated scoped Back dispatch table; the host keeps ownership of `OnBackPressedDispatcher` and offers Back to a specific mount with `MountedView::dispatch_back() -> bool` (if the host does not forward Back, scoped handlers stay dormant until disposal).
+- Return `true` to consume Back or `false` to allow native dispatch to continue.
+- Priority order: modal scoped handlers (`NavigationDrawer`) → scoped handlers (`NavigationStack`, `register_scoped_back_handler`, LIFO) → `KaleActivity` activity-level handler (`register_back_handler`) → native Android dispatch.
+- Activity-level handlers live with `KaleActivity` and are dropped on destruction/recreation; `setup` registers a fresh handler on the recreated activity.
 - `Platform::register_back_handler` is deprecated in `0.7.0` (delegating to `kale::platform::android::register_back_handler` on Android and remaining a no-op elsewhere) and planned for removal in `0.8.0`.
+- Verified with host unit tests (`ui-core/src/android_back.rs`) and an existing-host `ComponentActivity` fixture (`tests/android-mount-back/check.py`).
 
 **Window.**
 - The activity's content view is a `FrameLayout` with `fitsSystemWindows`. It keeps the tree clear of system bars under the edge-to-edge mode enforced from API 35.
@@ -127,8 +129,8 @@ Measured against [architecture-principles.md](./architecture-principles.md):
 
 **Runtime**
 - [ ] Activity recreation: without `configChanges` a rotation rebuilds the tree and loses state. Decide whether state should survive (for example a retained scope) or document `configChanges` as required.
-- [x] Back handling: wired to `OnBackPressedDispatcher` via `kale::platform::android::register_back_handler` and `register_scoped_back_handler` (`Platform::register_back_handler` deprecated in 0.7.0, planned for removal in 0.8.0).
-- [ ] Embedding: a `KaleView`/host that can live inside an existing Activity, Fragment or Compose `AndroidView`, not just a dedicated activity.
+- [x] Back handling: wired to `OnBackPressedDispatcher` via `kale::platform::android::register_back_handler` and `register_scoped_back_handler` (`Platform::register_back_handler` deprecated in 0.7.0, planned for removal in 0.8.0), and exposed per mount via `MountedView::dispatch_back()` for existing `Activity` / `Fragment` hosts.
+- [x] Embedding: `kale::platform::android::mount_view` mounts into a `FrameLayout` inside an existing `Activity` or `Fragment` with isolated lifecycle, configuration, and scoped Back forwarding (`MountedView::dispatch_back()`). See [native-views.md](./manual/06-native/native-views.md#embedding-in-an-existing-android-activity-or-fragment).
 - [ ] Logging: route `tracing` to logcat. Only panics are logged today.
 
 **Layout and performance**

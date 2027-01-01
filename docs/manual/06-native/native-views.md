@@ -206,7 +206,119 @@ If you already have a native macOS, iOS, Android, or GTK 4 app and want to host 
 
 `mount_view` returns a **`MountedView`** handle:
 - **Keep `MountedView` alive** for as long as the hosted UI should remain on screen. Dropping it disposes the reactive scope and removes the mounted views from the parent cleanly.
-- **Forward lifecycle events** from your native host using `mounted.set_lifecycle(AppLifecycle::Active | Inactive | Background)` (and `mounted.set_color_scheme(...)` on Android).
+- **Forward lifecycle events** from your native host using `mounted.set_lifecycle(AppLifecycle::Active | Inactive | Background)` (and `mounted.set_color_scheme(...)`, `mounted.set_locale(...)`, `mounted.set_layout_direction(...)`, and `mounted.dispatch_back()` on Android).
+
+### Embedding in an existing Android Activity or Fragment
+
+An existing `ComponentActivity` or `Fragment` (without `KaleActivity`) applies `io.cloudwalkerlabs.kale.android` in Gradle, initializes Kale's runtime from its own `JNI_OnLoad` via `kale::platform::android::on_load_with_state` (see [#140](https://github.com/cloudwalkerlabs/kale/issues/140) for subclassing and JNI coexistence), and mounts a Kale subtree into a native `FrameLayout`:
+
+```rust
+use jni::EnvUnowned;
+use jni::objects::JObject;
+use jni::sys::{JavaVM, jboolean, jint, jlong};
+use kale::platform::android::{
+    ContentFrame, JavaObject, MountedView, mount_view, on_load_with_state,
+    register_scoped_back_handler,
+};
+use kale::prelude::*;
+use std::ffi::c_void;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void) -> jint {
+    unsafe { on_load_with_state(vm, |_| {}, |_| {}) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_HostActivity_nativeMount(
+    mut env: EnvUnowned,
+    activity: JObject,
+    container: JObject,
+) -> jlong {
+    let Some((activity_obj, frame_obj)) = env
+        .with_env(|env| -> jni::errors::Result<_> {
+            Ok(Some((
+                JavaObject::new(env, &activity),
+                JavaObject::new(env, &container),
+            )))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+    else {
+        return 0;
+    };
+    let mounted = mount_view(activity_obj, ContentFrame(frame_obj), |ctx| {
+        register_scoped_back_handler(ctx, || {
+            // Return true to consume Back, or false to let the host continue.
+            false
+        });
+        ctx.child(Label::new("Embedded Kale screen"));
+    });
+    Box::into_raw(Box::new(mounted)) as jlong
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_HostActivity_nativeDispatchBack(
+    _env: EnvUnowned,
+    _activity: JObject,
+    handle: jlong,
+) -> jboolean {
+    if handle == 0 {
+        return false;
+    }
+    unsafe { &*(handle as *const MountedView) }.dispatch_back()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_HostActivity_nativeUnmount(
+    _env: EnvUnowned,
+    _activity: JObject,
+    handle: jlong,
+) {
+    if handle != 0 {
+        unsafe { drop(Box::from_raw(handle as *mut MountedView)) };
+    }
+}
+```
+
+#### Forwarding `OnBackPressedDispatcher` without recursive dispatch
+
+`mount_view` never registers its own `OnBackPressedCallback` on your activity. The embedding host stays in charge of dispatcher registration, lifecycle, and deciding which mounted screen receives Back.
+
+When offering Back from an `OnBackPressedCallback`, disable the callback before re-entering `OnBackPressedDispatcher` on an unhandled (`false`) result so the dispatcher delegates to lower-priority callbacks (or finishes the activity) instead of recursively invoking the same callback:
+
+```java
+private final OnBackPressedCallback kaleBackCallback = new OnBackPressedCallback(true) {
+    @Override
+    public void handleOnBackPressed() {
+        long handle = mountedHandle;
+        if (handle != 0 && nativeDispatchBack(handle)) {
+            return;
+        }
+        // Disable before delegating so the dispatcher does not re-enter this callback.
+        setEnabled(false);
+        try {
+            getOnBackPressedDispatcher().onBackPressed();
+        } finally {
+            setEnabled(mountedHandle != 0 && handle == mountedHandle);
+        }
+    }
+};
+```
+
+In a `Fragment`, pass `getViewLifecycleOwner()` to `requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), kaleBackCallback)` and drop `mountedHandle` in `onDestroyView()`.
+
+#### Back dispatch rules and guarantees
+
+- **Same scoped priority as `KaleActivity`:** `MountedView::dispatch_back()` runs modal scoped handlers (`NavigationDrawer`) first in LIFO order, then scoped handlers (`NavigationStack`, `register_scoped_back_handler`) in LIFO order. Returning `true` consumes Back and flushes reactive updates synchronously; returning `false` tells the host every handler declined.
+- **Scoped vs. activity-level registration:** Use `register_scoped_back_handler` (and widgets like `NavigationStack` / `NavigationDrawer`) inside `mount_view`. The activity-level `register_back_handler` targets `KaleActivity` only and has no effect inside `mount_view`.
+- **When the host does not forward Back:** If an embedding host never calls `MountedView::dispatch_back()`, scoped Back handlers registered inside the mount remain dormant until the owning component or `MountedView` is disposed. They do not intercept Back or interfere with the host's own `OnBackPressedDispatcher`.
+- **Multiple mounts, disposal, and remounting:** Each `mount_view` owns an isolated Back dispatch table. Two mounts in the same activity or fragment stay independent. Dropping `MountedView` (for example in `onDestroy` or `onDestroyView`) disposes its component tree, removes its views, and releases every registered handler closure; remounting into the same container starts clean with no duplicate dispatch.
+
+Run the existing-host fixture build check (and optional device test) from the repository root:
+
+```sh
+python3 tests/android-mount-back/check.py
+python3 tests/android-mount-back/check.py --serial <adb-serial>
+```
 
 ### Embedding in an existing GTK 4 application
 

@@ -128,6 +128,8 @@ jobs:
         run: cargo run -p cargo-kale -- kale build --target android -p flex-demo
       - name: Check Android native component packaging
         run: python3 tests/android-component-packaging/check.py
+      - name: Check Android existing-host mount_view Back forwarding
+        run: python3 tests/android-mount-back/check.py
 
   windows:
     name: test & check (windows)

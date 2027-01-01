@@ -150,11 +150,23 @@ fn customize_android_button() {
 #[cfg(target_os = "android")]
 #[test]
 fn android_back_handler_api() {
-    use kale::platform::android::{register_back_handler, register_scoped_back_handler};
+    use kale::platform::android::{
+        ContentFrame, JavaObject, MountedView, mount_view, on_load_with_state,
+        register_back_handler, register_scoped_back_handler,
+    };
 
     // Compile-time facade check without starting an Android activity.
     let _activity_level = || register_back_handler(|| false);
     let _scoped = |ctx: &SetupContext| register_scoped_back_handler(ctx, || false);
+    let _on_load = on_load_with_state;
+    let _mount = |activity: JavaObject, parent: ContentFrame| -> MountedView {
+        let mounted = mount_view(activity, parent, |ctx| {
+            register_scoped_back_handler(ctx, || true);
+            ctx.child(Label::new("Mounted Android screen"));
+        });
+        let _handled: bool = mounted.dispatch_back();
+        mounted
+    };
 }
 
 #[cfg(target_os = "android")]
