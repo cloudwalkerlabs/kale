@@ -598,9 +598,34 @@ pub fn mount_view(parent: &NSView, setup: impl FnOnce(&mut SetupContext)) -> Mou
     })
 }
 
+/// Mounts a child of an existing Kale component in a native pane.
+/// Attach and size the returned [`crate::widgets::HostedView::view`] on the UI
+/// thread. Retain the handle until removal. The child's [`CONTENT_BOUNDS`]
+/// starts at zero and follows the pane's nonempty viewport after layout.
+/// Window insets remain inherited.
+/// AppKit reports points after layout and outside live-resize tracking.
+/// A desktop pane has zero content insets.
+pub fn mount_pane(
+    scope: &kale_core::ReactiveScope,
+    parent: ComponentId,
+    content: impl Component + 'static,
+) -> crate::widgets::HostedView<Retained<NSView>> {
+    crate::widgets::HostedView::new(scope, parent, &super::VIEW_REGISTRY_KEY, move |ctx| {
+        mount_viewport(ctx, ContentBounds::ZERO, Box::new(content));
+    })
+}
+
 /// Mounts a navigation screen or tab page in its own AppKit viewport so
 /// [`CONTENT_BOUNDS`] reflects the page's actual frame.
 pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
+    let initial = ctx
+        .use_context(&CONTENT_BOUNDS)
+        .map(|signal| signal.read())
+        .unwrap_or_default();
+    mount_viewport(ctx, initial, content);
+}
+
+fn mount_viewport(ctx: &mut SetupContext, initial: ContentBounds, content: BoxedComponent) {
     NativeView::from_parts(
         |_| {
             let mtm = MainThreadMarker::new().expect("must run on the main thread");
@@ -614,11 +639,8 @@ pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
         &super::VIEW_REGISTRY_KEY,
     )
     .bind_setup(move |host, ctx| {
-        let inherited = ctx
-            .use_context(&CONTENT_BOUNDS)
-            .map(|signal| signal.read())
-            .unwrap_or_default();
-        MountHost::provide_content_bounds(&host, ctx, inherited);
+        MountHost::provide_content_bounds(&host, ctx, initial);
+        ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
         let current_view = ctx.create_signal(None);
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,

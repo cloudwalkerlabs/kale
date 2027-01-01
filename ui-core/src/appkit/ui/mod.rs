@@ -33,6 +33,7 @@ pub mod text_view;
 pub mod toggle;
 mod tray;
 pub mod window;
+pub use window::mount_pane;
 
 static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<Retained<NSView>>>> =
     ContextKey::new();

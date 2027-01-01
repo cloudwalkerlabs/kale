@@ -11,11 +11,13 @@ This workspace example answers the question posed in [#169](https://github.com/c
 - **`src/portable.rs`** — Portable host built with `kale::prelude::*` (`CONTENT_BOUNDS` switching between side-by-side `Flex` panes on wide viewports and `NavigationStack` on compact viewports). Runs on all five targets (AppKit, UIKit, Android, GTK 4, WinUI 3).
 - **`src/host/mod.rs`** — The target-selection boundary. `select` chooses a screen and its label for each window. `customize_archive_button` and `reader_toolbar_extra` adapt the controls.
 - **`src/host/appkit.rs`** — AppKit adaptation:
-  - Hosts `views::list_pane` and `views::reader_pane` inside a native macOS `NSSplitView` using [`native_view`](../../docs/manual/06-native/native-views.md) (#166) and `HostedView`.
+  - Hosts `views::list_pane` and `views::reader_pane` inside a native macOS `NSSplitView` using [`native_view`](../../docs/manual/06-native/native-views.md) (#166) and `mount_pane`.
+  - Drag the divider to hide previews below 320 points in the sidebar or simplify the reader below 440 points. Each pane reads its own `CONTENT_BOUNDS`. The list and reader stay mounted.
   - Replaces the sidebar folder switcher with a native `NSSegmentedControl` wired via `appkit::button::on_action` and a reactive `kale::Prop` (#166).
   - Customizes the shared `Archive` `Button` through its typed `NSButton` handle (#170): binds a reactive `⌘E` key equivalent via `Button::bind` and attaches a component-scoped `NSNotificationCenter` observer via `Button::on_setup` + `ctx.on_cleanup`.
 - **`src/host/android.rs`** — Android adaptation:
-  - Hosts `views::list_pane` and `views::reader_pane` in a native `android.widget.FrameLayout` + `android.widget.Toolbar` navigation flow using `kale::platform::android::native_view` (#166) and `HostedView`.
+  - Hosts `views::list_pane` and `views::reader_pane` in a native `android.widget.FrameLayout` + `android.widget.Toolbar` navigation flow using `kale::platform::android::native_view` (#166) and `mount_pane`.
+  - The reader's bounds start below the native toolbar. Rotate the device to see its compact and wide layouts. The window reserves the system bars and the pane reports only the remaining overlap.
   - Uses `kale::platform::android::register_scoped_back_handler` (#167) so pressing Android Back while reading a message returns to the list while preserving `state.selected_id`, and pressing Back on the list falls through to Android's native `OnBackPressedDispatcher`.
 
 ## Running and Comparing Variants
@@ -143,5 +145,5 @@ Neither `state.rs`, `views.rs`, nor `portable.rs` needed any edits when adding A
 
 ## Friction Found (Tracked on #164)
 
-1. **Mounting Kale subtrees inside a custom `native_view` container:** `kale::platform::<backend>::mount_view` creates an independent `ReactiveScope` and event loop (intended for external native apps), so hosting a shared Kale child inside a custom `NSSplitView` or Android `FrameLayout` requires calling `kale::widgets::HostedView::new(&ctx.scope(), ctx.component_id(), <DefaultPlatform as Platform>::native_view_registry_key(), ...)` directly and manually wiring Auto Layout / `LayoutParams`. A small `host_child(ctx, component)` helper (and guidance in `docs/manual/06-native/native-views.md`) would remove this boilerplate.
+1. **Mounting Kale subtrees inside a custom `native_view` container:** The [native pane helpers](../../docs/manual/06-native/native-views.md#hosting-a-pane-inside-a-kale-app) use the existing scope and provide pane geometry. The container still owns placement and must retain each handle until removal.
 2. **Android native listener callbacks (`OnClickListener`):** AppKit exposes `kale::platform::appkit::button::on_action(ctx, &control, closure)` for any `NSControl` (which let `NSSegmentedControl` connect to Rust in 5 lines with automatic cleanup). Android's `callback::new_callback` (`NativeCallback`) is currently `pub(crate)`, so an app constructing an `android.widget.Toolbar` via `native_view` cannot attach a Rust navigation click listener without writing Java glue. Exposing a component-scoped callback trampoline on `kale::platform::android` would bring Android to parity with AppKit.

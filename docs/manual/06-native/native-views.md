@@ -147,6 +147,32 @@ fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) ->
 
 ---
 
+## Hosting a pane inside a Kale app
+
+Use the platform's `mount_pane` inside a native container when a child needs the space assigned to that pane. It mounts the child in the parent's reactive scope and returns a `HostedView` with a stable native root. On the UI thread, attach `pane.view().unwrap()` to the container and give it the full content rectangle. Keep the handle while the pane is mounted. Detach the view and drop the handle on removal to dispose the subtree and cancel pending updates.
+
+```rust
+// In an AppKit native_view factory with an NSSplitView.
+let pane = kale::platform::appkit::mount_pane(&ctx.scope(), ctx.component_id(), reader);
+split.addArrangedSubview(&pane.view().unwrap());
+ctx.on_cleanup(move || {
+    let view = pane.view().unwrap();
+    split.removeArrangedSubview(&view);
+    view.removeFromSuperview();
+    drop(pane);
+});
+```
+
+On Android, call `kale::platform::android::mount_pane(&ctx.scope(), ctx.component_id(), false, reader)`. For a vertical `LinearLayout` with a toolbar, give the pane match-parent width, zero height and weight 1. The toolbar is outside the reader's viewport.
+
+- `CONTENT_BOUNDS` starts at zero until the first nonempty layout. It reports the latest content size in points on AppKit and dp on Android. The host coalesces updates after layout. AppKit waits for the default run-loop mode so a breakpoint can safely change the view hierarchy after divider tracking.
+- `CONTENT_INSETS` is zero on AppKit. Android clips system insets to the pane's position in the window. With `false`, the host reserves the remaining system bars and cutout and reports any remaining keyboard overlap. With `true`, the pane extends to its assigned edges and reports the remaining system UI overlap for the app to handle.
+- `WINDOW_INSETS` stays inherited from the window. A plain `HostedView::new` supplies only a private view registry and inherits all three contexts, including their absence when the parent supplies none.
+
+The [mail demo](../../../examples/mail-demo/README.md) keeps selection and list state above the panes so the sidebar and reader can adapt independently.
+
+---
+
 ## Embedding Kale UI Inside an Existing Native App (`mount_view`)
 
 If you already have a native macOS, iOS, or Android app and want to host a Kale UI subtree inside one of your existing views, call `mount_view` on the native main thread:

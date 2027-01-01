@@ -30,11 +30,15 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSLayoutConstraint",
     "NSSegmentedControl",
     "NSSplitView",
+    "NSTextField",
     "NSView",
+    "NSWindow",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSArray",
     "NSGeometry",
+    "NSDate",
+    "NSRunLoop",
     "NSNotification",
     "NSString",
     "NSThread",
