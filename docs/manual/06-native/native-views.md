@@ -169,25 +169,29 @@ fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) ->
 
 ## Hosting a pane inside a Kale app
 
-Use the platform's `mount_pane` inside a native container when a child needs the space assigned to that pane. It mounts the child in the parent's reactive scope and returns a `HostedView` with a stable native root. On the UI thread, attach `pane.view().unwrap()` to the container and give it the full content rectangle. Keep the handle—and the view reference you attached—while the pane is mounted, because disposing the parent clears child views before running the parent's cleanup. Detach the view and drop the handle on removal to dispose the subtree and cancel pending updates.
+Inside a Kale component, use `kale::platform::appkit::host_child` or `kale::platform::android::host_child` on the UI thread. The child shares the parent's reactive scope and inherits its contexts, including bounds and insets. For a native app that needs its own Kale scope and lifecycle, use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view).
+
+The component must register one stable native root. Wrap multiple views or a changing root in a Flex. The returned `HostedView` exposes the root through `view()`. Your container owns attachment, sizing and removal.
 
 ```rust
-// In an AppKit native_view factory with an NSSplitView.
-let pane = kale::platform::appkit::mount_pane(&ctx.scope(), ctx.component_id(), reader);
-let view = pane.view().unwrap();
+// Inside an AppKit native_view factory with an NSSplitView.
+let child = kale::platform::appkit::host_child(ctx, reader);
+let view = child.view().expect("reader must register one root");
 split.addArrangedSubview(&view);
 ctx.on_cleanup(move || {
     split.removeArrangedSubview(&view);
     view.removeFromSuperview();
-    drop(pane);
+    drop(child);
 });
 ```
 
-On Android, call `kale::platform::android::mount_pane(&ctx.scope(), ctx.component_id(), false, reader)`. For a vertical `LinearLayout` with a toolbar, give the pane match-parent width, zero height and weight 1. The toolbar is outside the reader's viewport.
+Retain both the handle and the attached view while the child is mounted. Parent disposal clears the child's registry before the parent's cleanup runs. On Android, call `removeView` on the container with the attached view. When replacing a child, detach its view, drop the handle to dispose its effects and listeners, then call `host_child` again.
+
+For a child that needs its own viewport, pass `pane(reader)` on AppKit or `pane(false, reader)` on Android to `host_child`. If you have a scope and parent ID, `mount_pane` provides the same viewport. Give the pane the full content rectangle. In a vertical Android `LinearLayout` with a toolbar, use match-parent width, zero height and weight 1 so the reader starts below the toolbar.
 
 - `CONTENT_BOUNDS` starts at zero until the first nonempty layout. It reports the latest content size in points on AppKit and dp on Android. The host coalesces updates after layout. AppKit waits for the default run-loop mode so a breakpoint can safely change the view hierarchy after divider tracking.
 - `CONTENT_INSETS` is zero on AppKit. Android clips system insets to the pane's position in the window. With `false`, the host reserves the remaining system bars and cutout and reports any remaining keyboard overlap. With `true`, the pane extends to its assigned edges and reports the remaining system UI overlap for the app to handle.
-- `WINDOW_INSETS` stays inherited from the window. A plain `HostedView::new` supplies only a private view registry and inherits all three contexts, including their absence when the parent supplies none.
+- `WINDOW_INSETS` stays inherited from the window. A plain `host_child` inherits all three contexts, including their absence when the parent supplies none.
 
 The [mail demo](../../../examples/mail-demo/README.md) keeps selection and list state above the panes so the sidebar and reader can adapt independently.
 

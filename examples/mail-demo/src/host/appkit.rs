@@ -3,7 +3,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use block2::RcBlock;
-use kale::platform::appkit::{button, invalidate_layout, mount_pane, native_view};
+use kale::platform::appkit::{button, host_child, invalidate_layout, native_view, pane};
 use kale::prelude::*;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -70,20 +70,10 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
 
-        let scope = ctx.scope();
-        let parent = ctx.component_id();
-
-        let state_for_list = state.clone();
-        let list_host = mount_pane(&scope, parent, move |child_ctx: &mut SetupContext| {
-            let folder_bar: Box<dyn Fn(&MailState) -> BoxedComponent> =
-                Box::new(|s| Box::new(native_folder_control(s.clone())));
-            child_ctx.child(list_pane(state_for_list, false, Some(folder_bar)));
-        });
-
-        let state_for_reader = state.clone();
-        let reader_host = mount_pane(&scope, parent, move |child_ctx: &mut SetupContext| {
-            child_ctx.child(reader_pane(state_for_reader));
-        });
+        let folder_bar: Box<dyn Fn(&MailState) -> BoxedComponent> =
+            Box::new(|s| Box::new(native_folder_control(s.clone())));
+        let list_host = host_child(ctx, pane(list_pane(state.clone(), false, Some(folder_bar))));
+        let reader_host = host_child(ctx, pane(reader_pane(state)));
 
         let left_pane = list_host.view().unwrap();
         let right_pane = reader_host.view().unwrap();
@@ -242,6 +232,7 @@ pub fn check() {
     };
     window.setContentView(Some(&parent));
 
+    check_host_child(&parent);
     check_pane_context();
 
     let captured: Rc<RefCell<Option<(kale::core::ReactiveScope, StoredSignal<bool>, MailState)>>> =
@@ -466,6 +457,45 @@ fn flush_layout() {
     );
 }
 
+fn check_host_child(container: &NSView) {
+    use std::task::{Context, Waker};
+
+    static TITLE: kale::core::ContextKey<String> = kale::core::ContextKey::new();
+    let scope = kale::core::ReactiveScope::new();
+    let parent = SetupContext::new_root(&scope);
+    let title = parent.provide_context(&TITLE, "First".to_owned());
+    let clicks = Rc::new(Cell::new(0));
+    let mount = || {
+        let clicks = clicks.clone();
+        let child = host_child(&parent, move |ctx: &mut SetupContext| {
+            let title = ctx.use_context(&TITLE).unwrap();
+            ctx.child(Button::new(title, move || clicks.set(clicks.get() + 1)));
+        });
+        let button = child.view().unwrap().downcast::<NSButton>().unwrap();
+        container.addSubview(&button);
+        (child, button)
+    };
+
+    let (child, old) = mount();
+    title.update("Updated");
+    scope.tick(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(old.title().to_string(), "Updated");
+    old.removeFromSuperview();
+    drop(child);
+    assert!(old.target().is_none());
+    assert!(old.action().is_none());
+
+    let (child, current) = mount();
+    title.update("Remounted");
+    scope.tick(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(old.title().to_string(), "Updated");
+    assert_eq!(current.title().to_string(), "Remounted");
+    unsafe { current.performClick(None) };
+    assert_eq!(clicks.get(), 1);
+    current.removeFromSuperview();
+    drop(child);
+}
+
 fn check_pane_context() {
     let scope = kale::core::ReactiveScope::new();
     let parent = SetupContext::new_root(&scope);
@@ -476,33 +506,33 @@ fn check_pane_context() {
     };
     parent.set_static_context(&WINDOW_INSETS, insets);
     parent.set_static_context(&CONTENT_INSETS, insets);
-    let inherited = kale::widgets::HostedView::<Retained<NSView>>::new(
-        &scope,
-        parent.component_id(),
-        <DefaultPlatform as Platform>::native_view_registry_key(),
-        |ctx| {
+    let inherited = host_child(&parent, {
+        let window = window.clone();
+        move |ctx: &mut SetupContext| {
             assert_eq!(
                 ctx.use_context(&CONTENT_BOUNDS).unwrap().read(),
                 window.read()
             );
             assert_eq!(ctx.use_context(&CONTENT_INSETS).unwrap().read(), insets);
-        },
-    );
+            assert_eq!(ctx.use_context(&WINDOW_INSETS).unwrap().read(), insets);
+            ctx.child(Label::new("Inherited"));
+        }
+    });
+    assert!(inherited.view().is_some());
     drop(inherited);
 
     let captured = Rc::new(RefCell::new(None));
     let output = captured.clone();
-    let pane = mount_pane(
-        &scope,
-        parent.component_id(),
-        move |ctx: &mut SetupContext| {
+    let pane = host_child(
+        &parent,
+        pane(move |ctx: &mut SetupContext| {
             assert_eq!(ctx.use_context(&WINDOW_INSETS).unwrap().read(), insets);
             assert_eq!(
                 ctx.use_context(&CONTENT_INSETS).unwrap().read(),
                 WindowInsets::default()
             );
             *output.borrow_mut() = ctx.use_context(&CONTENT_BOUNDS);
-        },
+        }),
     );
     let bounds = captured.take().unwrap();
     let view = pane.view().unwrap();

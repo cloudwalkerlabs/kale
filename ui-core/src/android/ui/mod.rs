@@ -29,7 +29,7 @@ pub(crate) mod tab_view;
 pub mod text_input;
 pub mod toggle;
 pub mod window;
-pub use window::mount_pane;
+pub use window::{host_child, mount_pane, pane};
 
 pub(crate) static VIEW_REGISTRY_KEY: ContextKey<Rc<dyn NativeViewRegistry<JavaObject>>> =
     ContextKey::new();

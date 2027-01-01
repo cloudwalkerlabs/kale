@@ -4,8 +4,8 @@ use std::rc::Rc;
 use jni::JavaVM;
 use jni::objects::JValue;
 use kale::platform::android::{
-    ACTIVITY, JavaObject, launch_intent, mount_pane, native_view, register_scoped_back_handler,
-    register_scoped_click_listener,
+    ACTIVITY, JavaObject, host_child, launch_intent, native_view, pane,
+    register_scoped_back_handler, register_scoped_click_listener,
 };
 use kale::prelude::*;
 use kale::widgets::HostedView;
@@ -58,15 +58,7 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
             &[JValue::Object(activity.as_obj())],
         );
 
-        let scope = ctx.scope();
-        let parent = ctx.component_id();
-
-        let list_host = mount_pane(&scope, parent, false, {
-            let state = state.clone();
-            move |child_ctx: &mut SetupContext| {
-                child_ctx.child(list_pane(state, true, None));
-            }
-        });
+        let list_host = host_child(ctx, pane(false, list_pane(state.clone(), true, None)));
         let list_view = list_host.view();
         if let Some(view) = &list_view {
             add_frame_child(&container, view);
@@ -79,12 +71,12 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
             let list_view = list_view.clone();
             let active_reader = active_reader.clone();
             let state = state.clone();
-            let scope = scope.clone();
+            let reader_parent = ctx.new_child();
             ctx.create_effect(move |_, _| {
                 let open = state.reader_open.read();
                 let currently_open = active_reader.borrow().is_some();
                 if open && !currently_open {
-                    let screen = mount_reader_screen(&scope, parent, &activity, state.clone());
+                    let screen = mount_reader_screen(&reader_parent, &activity, state.clone());
                     add_frame_child(&container, &screen.container);
                     if let Some(list) = &list_view {
                         set_visibility(list, VIEW_GONE);
@@ -122,8 +114,7 @@ pub fn root_screen(ctx: &mut SetupContext, state: MailState) {
 }
 
 fn mount_reader_screen(
-    scope: &kale::core::ReactiveScope,
-    parent: kale::core::ComponentId,
+    parent: &SetupContext,
     activity: &JavaObject,
     state: MailState,
 ) -> ReaderScreen {
@@ -156,24 +147,27 @@ fn mount_reader_screen(
 
     set_navigation_icon(activity, &toolbar);
     toolbar.set_text("setNavigationContentDescription", "Back to message list");
-    let hosted = mount_pane(scope, parent, false, move |child_ctx: &mut SetupContext| {
-        let back = state.clone();
-        register_scoped_click_listener(
-            child_ctx,
-            &toolbar,
-            "setNavigationOnClickListener",
-            move || back.close_reader(),
-        );
+    let hosted = host_child(
+        parent,
+        pane(false, move |child_ctx: &mut SetupContext| {
+            let back = state.clone();
+            register_scoped_click_listener(
+                child_ctx,
+                &toolbar,
+                "setNavigationOnClickListener",
+                move || back.close_reader(),
+            );
 
-        child_ctx.child(reader_pane(state.clone()));
-        child_ctx.create_effect(move |_, _| {
-            let title = state
-                .selected_message()
-                .map(|m| m.subject.to_string())
-                .unwrap_or_else(|| "Message".to_string());
-            toolbar.set_text("setTitle", &title);
-        });
-    });
+            child_ctx.child(reader_pane(state.clone()));
+            child_ctx.create_effect(move |_, _| {
+                let title = state
+                    .selected_message()
+                    .map(|m| m.subject.to_string())
+                    .unwrap_or_else(|| "Message".to_string());
+                toolbar.set_text("setTitle", &title);
+            });
+        }),
+    );
 
     if let Some(reader_view) = hosted.view() {
         let content_params = JavaObject::construct(
