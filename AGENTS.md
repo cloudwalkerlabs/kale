@@ -41,6 +41,7 @@ cargo-kale/           — `cargo kale` CLI: new/run/build/eject; Gradle and Xcod
 examples/flex-demo/       — Shared flex demo app (desktop, Android, iOS) built with `cargo kale`
 examples/list-demo/       — Shared list demo app: vertical and horizontal lists with inserts, removes, moves and content changes
 examples/mail-demo/       — Portable mail screen pilot with incremental AppKit (NSSplitView, NSSegmentedControl, customized NSButton) and Android (native FrameLayout/Toolbar + #167 Back) adaptations
+examples/gtk-host-demo/   — Existing gtk4::Application hosting an embedded reactive Kale pane via `kale::platform::gtk::mount_view` with native navigation, sibling controls, and `--check` verification
 examples/text-demo/       — Shared text input demo: a TextEditor with an edit filter, app-side edits and the model shown beside the view
 examples/menu-demo/       — Shared desktop menu bar demo app (AppKit, GTK 4, WinUI 3; mobile-safe via `cfg_desktop!`)
 examples/tray-demo/       — Shared desktop system tray demo app: reactive template/RGBA icons, events, tray menu, close-to-tray residency, and macOS Dock policy

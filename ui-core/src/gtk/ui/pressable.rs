@@ -44,7 +44,9 @@ impl widgets::Pressable for Pressable {
                 move |ctx| {
                     let button = gtk4::Button::new();
                     style_pressable(&button);
-                    button.connect_clicked(move |_| on_press());
+                    let handler = button.connect_clicked(move |_| on_press());
+                    let button_cleanup = button.clone();
+                    ctx.on_cleanup(move || button_cleanup.disconnect(handler));
                     host_content::<super::platform::Gtk, C>(ctx, content, |child| {
                         button.set_child(Some(&child));
                     });

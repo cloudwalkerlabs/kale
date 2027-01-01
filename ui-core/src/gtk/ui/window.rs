@@ -1,15 +1,20 @@
 use crate::Prop;
+use crate::gtk::AppState;
 use crate::widgets::{
-    COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow, ContentBounds, InputEvent, Key,
-    KeyModifiers, KeyShortcut, Modifier, NativeView, NativeViewRegistry, Point, PointerButton,
-    PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
+    APP_LIFECYCLE, AppLifecycle, COLOR_SCHEME, CONTENT_BOUNDS, ColorScheme, CommonWindow,
+    ContentBounds, InputEvent, Key, KeyModifiers, KeyShortcut, Modifier, NativeView,
+    NativeViewRegistry, Point, PointerButton, PointerPhase, SHORTCUT_REGISTRY, ShortcutRegistry,
 };
 use glib::object::Cast;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use kale_core::{BoxedComponent, Component, ComponentId, SetupContext, Signal};
-use std::cell::RefCell;
+use kale_core::{
+    BoxedComponent, Component, ComponentId, ReactiveScope, SetupContext, Signal, StoredSignal,
+};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::task::Wake;
 
 pub type Window = CommonWindow<gtk4::Widget>;
 
@@ -154,6 +159,412 @@ impl NativeViewRegistry<gtk4::Widget> for WindowViewRegistry {
     }
 }
 
+/// A GTK 4 container that can host an embedded Kale view via [`mount_view`].
+///
+/// Implemented for standard GTK 4 containers: [`gtk4::Box`], [`gtk4::Stack`],
+/// [`gtk4::ScrolledWindow`], [`gtk4::Frame`], [`gtk4::Window`],
+/// [`gtk4::ApplicationWindow`], [`gtk4::Overlay`], [`gtk4::Viewport`],
+/// [`gtk4::AspectFrame`], [`gtk4::Revealer`], [`gtk4::Expander`], and
+/// [`gtk4::Popover`].
+///
+/// For multi-slot containers (such as `gtk4::Paned` or `gtk4::Grid`) or
+/// third-party containers (such as `libadwaita`), implement this trait on a
+/// lightweight wrapper type, or wrap the slot in a `gtk4::Box`.
+pub trait MountContainer {
+    /// Attaches `child` to this container and returns a cleanup callback that
+    /// removes `child` only if it is still attached to this container.
+    ///
+    /// The returned callback must not retain a strong reference to the
+    /// container so that the container can be destroyed independently of
+    /// [`MountedView`].
+    fn attach_kale_child(&self, child: &gtk4::Widget) -> Box<dyn FnOnce()>;
+}
+
+impl MountContainer for gtk4::Box {
+    fn attach_kale_child(&self, child: &gtk4::Widget) -> Box<dyn FnOnce()> {
+        self.append(child);
+        let weak_parent = self.downgrade();
+        let weak_child = child.downgrade();
+        Box::new(move || {
+            if let (Some(parent), Some(child)) = (weak_parent.upgrade(), weak_child.upgrade())
+                && child.parent().as_ref() == Some(parent.upcast_ref::<gtk4::Widget>())
+            {
+                parent.remove(&child);
+            }
+        })
+    }
+}
+
+impl MountContainer for gtk4::Stack {
+    fn attach_kale_child(&self, child: &gtk4::Widget) -> Box<dyn FnOnce()> {
+        self.add_child(child);
+        let weak_parent = self.downgrade();
+        let weak_child = child.downgrade();
+        Box::new(move || {
+            if let (Some(parent), Some(child)) = (weak_parent.upgrade(), weak_child.upgrade())
+                && child.parent().as_ref() == Some(parent.upcast_ref::<gtk4::Widget>())
+            {
+                parent.remove(&child);
+            }
+        })
+    }
+}
+
+impl MountContainer for gtk4::ScrolledWindow {
+    fn attach_kale_child(&self, child: &gtk4::Widget) -> Box<dyn FnOnce()> {
+        // `ScrolledWindow::set_child` wraps non-Scrollable widgets in an
+        // internal `gtk4::Viewport`, so detach checks both direct and
+        // viewport-wrapped ownership.
+        self.set_child(Some(child));
+        let weak_parent = self.downgrade();
+        let weak_child = child.downgrade();
+        Box::new(move || {
+            if let (Some(parent), Some(child)) = (weak_parent.upgrade(), weak_child.upgrade()) {
+                let current = parent.child();
+                let matches = current.as_ref() == Some(&child)
+                    || current
+                        .and_then(|widget| widget.downcast::<gtk4::Viewport>().ok())
+                        .and_then(|viewport| viewport.child())
+                        .as_ref()
+                        == Some(&child);
+                if matches {
+                    parent.set_child(gtk4::Widget::NONE);
+                }
+            }
+        })
+    }
+}
+
+macro_rules! impl_single_child_mount_container {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl MountContainer for $ty {
+                fn attach_kale_child(&self, child: &gtk4::Widget) -> Box<dyn FnOnce()> {
+                    self.set_child(Some(child));
+                    let weak_parent = self.downgrade();
+                    let weak_child = child.downgrade();
+                    Box::new(move || {
+                        if let (Some(parent), Some(child)) =
+                            (weak_parent.upgrade(), weak_child.upgrade())
+                            && parent.child().as_ref() == Some(&child)
+                        {
+                            parent.set_child(gtk4::Widget::NONE);
+                        }
+                    })
+                }
+            }
+        )+
+    };
+}
+
+impl_single_child_mount_container!(
+    gtk4::Frame,
+    gtk4::Window,
+    gtk4::ApplicationWindow,
+    gtk4::Overlay,
+    gtk4::Viewport,
+    gtk4::AspectFrame,
+    gtk4::Revealer,
+    gtk4::Expander,
+    gtk4::Popover,
+);
+
+struct MountedInner {
+    scheduler: Arc<AppState>,
+    root: ComponentId,
+    lifecycle: StoredSignal<AppLifecycle>,
+    host: KaleViewportHost,
+    detach: RefCell<Option<Box<dyn FnOnce()>>>,
+    parent_signal: Cell<Option<glib::SignalHandlerId>>,
+    root_signal: Cell<Option<glib::SignalHandlerId>>,
+    toplevels_handler: Cell<Option<glib::SignalHandlerId>>,
+    disposed: Cell<bool>,
+}
+
+impl MountedInner {
+    fn clear_window_watch(&self) {
+        if let Some(handler) = self.toplevels_handler.take() {
+            gtk4::Window::toplevels().disconnect(handler);
+        }
+    }
+
+    fn sync_window_watch(self: &Rc<Self>) {
+        self.clear_window_watch();
+        if self.disposed.get() {
+            return;
+        }
+        if let Some(window) = self.host.root().and_downcast::<gtk4::Window>() {
+            // destroy() removes the window from the toplevel list immediately.
+            // The destroy signal can wait until the host releases its last reference.
+            if !gtk4::Window::list_toplevels().contains(window.upcast_ref()) {
+                self.dispose();
+                return;
+            }
+            let window = window.downgrade();
+            let weak_inner = Rc::downgrade(self);
+            let handler =
+                gtk4::Window::toplevels().connect_items_changed(move |_, _, removed, _| {
+                    if removed > 0
+                        && let Some(inner) = weak_inner.upgrade()
+                        && window.upgrade().is_none_or(|window| {
+                            !gtk4::Window::list_toplevels().contains(window.upcast_ref())
+                        })
+                    {
+                        inner.dispose();
+                    }
+                });
+            self.toplevels_handler.set(Some(handler));
+        }
+    }
+
+    fn dispose(&self) {
+        if self.disposed.replace(true) {
+            return;
+        }
+        if let Some(handler) = self.parent_signal.take() {
+            self.host.disconnect(handler);
+        }
+        if let Some(handler) = self.root_signal.take() {
+            self.host.disconnect(handler);
+        }
+        self.clear_window_watch();
+        let scope = self.scheduler.shutdown();
+        if let Some(scope) = scope {
+            scope.dispose_component(self.root);
+        }
+        if let Some(detach) = self.detach.borrow_mut().take() {
+            detach();
+        }
+    }
+}
+
+/// Owns a reactive Kale subtree embedded in an existing GTK 4 container.
+///
+/// Created on the GTK main thread by [`mount_view`]. Keep this handle alive
+/// for as long as the host should display the Kale pane. Dropping it disposes
+/// the reactive scope, disconnects native listeners and controllers, and
+/// removes only Kale's host widget from the parent container without stopping
+/// the host `gtk4::Application` or touching sibling native widgets.
+///
+/// If the parent container is destroyed or detaches the Kale host widget before
+/// `MountedView` is dropped, the reactive subtree is disposed immediately so
+/// old callbacks and effects stop right away; later dropping `MountedView` or
+/// calling [`set_lifecycle`](Self::set_lifecycle) is a safe no-op.
+pub struct MountedView {
+    inner: Rc<MountedInner>,
+}
+
+impl MountedView {
+    /// Returns the root GTK widget hosting the embedded Kale subtree.
+    ///
+    /// Use this to interact with the enclosing GTK container (for example,
+    /// `stack.set_visible_child(mounted.widget())`) or adjust container layout
+    /// properties such as `hexpand` and `vexpand`.
+    ///
+    /// Do not reparent this widget manually; unparenting it from its host
+    /// container disposes the mounted subtree.
+    pub fn widget(&self) -> &gtk4::Widget {
+        self.inner.host.upcast_ref()
+    }
+
+    /// Returns `true` while the embedded Kale subtree is mounted and active,
+    /// or `false` after its parent container detached or destroyed it.
+    pub fn is_mounted(&self) -> bool {
+        !self.inner.disposed.get()
+    }
+
+    /// Updates [`APP_LIFECYCLE`] from the enclosing GTK host.
+    ///
+    /// Moving to [`AppLifecycle::Background`] flushes reactive updates
+    /// synchronously so background cleanup effects run before the host
+    /// suspends or closes. No-op after disposal.
+    pub fn set_lifecycle(&self, value: AppLifecycle) {
+        if self.inner.disposed.get() {
+            return;
+        }
+        self.inner.lifecycle.update_if_changes(value);
+        if value == AppLifecycle::Background {
+            self.inner.scheduler.tick_now();
+        }
+    }
+}
+
+impl Drop for MountedView {
+    fn drop(&mut self) {
+        self.inner.dispose();
+    }
+}
+
+fn system_locale() -> String {
+    std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LANG"))
+        .ok()
+        .map(|raw| raw.split('.').next().unwrap_or("en-US").replace('_', "-"))
+        .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")
+        .unwrap_or_else(|| "en-US".to_string())
+}
+
+fn widget_layout_direction(
+    widget: &impl WidgetExt,
+    locale: &str,
+) -> crate::widgets::LayoutDirection {
+    match widget.direction() {
+        gtk4::TextDirection::Rtl => crate::widgets::LayoutDirection::Rtl,
+        gtk4::TextDirection::Ltr => crate::widgets::LayoutDirection::Ltr,
+        _ => {
+            if gtk4::Widget::default_direction() == gtk4::TextDirection::Rtl {
+                crate::widgets::LayoutDirection::Rtl
+            } else {
+                crate::widgets::LayoutDirection::from_locale(locale)
+            }
+        }
+    }
+}
+
+fn provide_locale_and_direction(ctx: &SetupContext, widget: &(impl WidgetExt + Clone + 'static)) {
+    let locale = system_locale();
+    let initial = widget_layout_direction(widget, &locale);
+    ctx.provide_context(&crate::widgets::LOCALE, locale.clone());
+    let direction = ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, initial);
+    let changed = widget.connect_direction_changed(move |widget, _| {
+        direction.update_if_changes(widget_layout_direction(widget, &locale));
+    });
+    let widget_cleanup = widget.clone().upcast::<gtk4::Widget>();
+    ctx.on_cleanup(move || {
+        if widget_cleanup
+            .downcast_ref::<gtk4::Window>()
+            .is_none_or(|window| window.application().is_some())
+        {
+            widget_cleanup.disconnect(changed);
+        }
+    });
+}
+
+fn provide_shortcuts(ctx: &SetupContext, widget: &impl WidgetExt) {
+    let shortcuts = Rc::new(ShortcutRegistry::new());
+    ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+    let key_controller = gtk4::EventControllerKey::new();
+    // Give scoped handlers first refusal before GTK dispatches menu accelerators.
+    key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    key_controller.connect_key_pressed(move |controller, keyval, _, state| {
+        let Some(shortcut) = shortcut_from_gdk(keyval, state) else {
+            return glib::Propagation::Proceed;
+        };
+        let text_input_focused = controller
+            .widget()
+            .and_then(|widget| widget.root())
+            .and_then(|root| root.downcast::<gtk4::Window>().ok())
+            .and_then(|window| gtk4::prelude::GtkWindowExt::focus(&window))
+            .is_some_and(|widget| widget.is::<gtk4::TextView>() || widget.is::<gtk4::Editable>());
+        if shortcuts.dispatch(shortcut, text_input_focused) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    widget.add_controller(key_controller.clone());
+    let widget_cleanup = widget.clone().upcast::<gtk4::Widget>();
+    ctx.on_cleanup(move || {
+        if key_controller.widget().as_ref() == Some(&widget_cleanup) {
+            widget_cleanup.remove_controller(&key_controller);
+        }
+    });
+}
+
+/// Mounts a reactive Kale subtree inside an existing GTK 4 container on the
+/// GTK main thread, reusing the host's `gtk4::Application` and default GLib
+/// `MainContext`.
+///
+/// # Panics
+///
+/// Panics if called off the GTK main thread, before GTK has been initialized,
+/// or if `parent`'s [`MountContainer::attach_kale_child`] fails to parent the
+/// Kale host widget.
+pub fn mount_view<C: MountContainer>(
+    parent: &C,
+    setup: impl FnOnce(&mut SetupContext),
+) -> MountedView {
+    assert!(
+        gtk4::is_initialized_main_thread(),
+        "kale::platform::gtk::mount_view must be called on the GTK main thread after GTK is initialized"
+    );
+
+    let host = KaleViewportHost::new();
+    let detach = parent.attach_kale_child(host.upcast_ref());
+    let expected_parent = host
+        .parent()
+        .expect("MountContainer::attach_kale_child must attach the Kale host widget to a parent")
+        .downgrade();
+
+    let scope = ReactiveScope::default();
+    let scheduler = AppState::new(scope.clone());
+    let mut ctx = SetupContext::new_root(&scope);
+    let root = ctx.component_id();
+
+    ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
+    ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
+    crate::gtk::provide_color_scheme(&ctx);
+    provide_locale_and_direction(&ctx, &host);
+    let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
+    let initial_bounds = ContentBounds::sanitized(host.width() as f32, host.height() as f32);
+    host.provide_content_bounds(&ctx, initial_bounds);
+    provide_shortcuts(&ctx, &host);
+    ctx.set_static_context(
+        &super::VIEW_REGISTRY_KEY,
+        Rc::new(WindowViewRegistry(host.clone())) as Rc<dyn NativeViewRegistry<_>>,
+    );
+
+    let inner = Rc::new(MountedInner {
+        scheduler,
+        root,
+        lifecycle,
+        host: host.clone(),
+        detach: RefCell::new(Some(detach)),
+        parent_signal: Cell::new(None),
+        root_signal: Cell::new(None),
+        toplevels_handler: Cell::new(None),
+        disposed: Cell::new(false),
+    });
+
+    // Own cleanup throughout setup, including unwinding. Check attachment
+    // before installing observers so a host callback can't dispose a partial tree.
+    let mounted = MountedView {
+        inner: inner.clone(),
+    };
+    setup(&mut ctx);
+    let still_attached = move |host: &KaleViewportHost| {
+        expected_parent
+            .upgrade()
+            .is_some_and(|parent| host.parent().as_ref() == Some(&parent))
+    };
+    if !still_attached(&host) {
+        inner.dispose();
+        return mounted;
+    }
+
+    let weak_inner = Rc::downgrade(&inner);
+    let parent_signal = host.connect_parent_notify(move |host| {
+        if !still_attached(host)
+            && let Some(inner) = weak_inner.upgrade()
+        {
+            inner.dispose();
+        }
+    });
+    inner.parent_signal.set(Some(parent_signal));
+
+    let weak_inner = Rc::downgrade(&inner);
+    let root_signal = host.connect_root_notify(move |_| {
+        if let Some(inner) = weak_inner.upgrade() {
+            inner.sync_window_watch();
+        }
+    });
+    inner.root_signal.set(Some(root_signal));
+    inner.sync_window_watch();
+
+    inner.scheduler.wake_by_ref();
+    mounted
+}
+
 /// Mounts a navigation screen or tab page in its own GTK viewport host so
 /// [`CONTENT_BOUNDS`] reflects the page's allocated size.
 pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
@@ -251,19 +662,6 @@ impl Component for Window {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         ctx.provide_context(&crate::widgets::WINDOW_INSETS, Default::default());
         ctx.set_static_context(&crate::widgets::CONTENT_INSETS, Default::default());
-        let locale = std::env::var("LC_ALL")
-            .or_else(|_| std::env::var("LANG"))
-            .ok()
-            .map(|raw| raw.split('.').next().unwrap_or("en-US").replace('_', "-"))
-            .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")
-            .unwrap_or_else(|| "en-US".to_string());
-        let direction = if gtk4::Widget::default_direction() == gtk4::TextDirection::Rtl {
-            crate::widgets::LayoutDirection::Rtl
-        } else {
-            crate::widgets::LayoutDirection::from_locale(&locale)
-        };
-        ctx.provide_context(&crate::widgets::LOCALE, locale);
-        let direction = ctx.provide_context(&crate::widgets::LAYOUT_DIRECTION, direction);
         let Self {
             title,
             child,
@@ -316,16 +714,7 @@ impl Component for Window {
         )
         .bind(PROP_TITLE, title)
         .setup_in_component(ctx);
-        let changed = app_window.connect_direction_changed(move |window, _| {
-            direction.update_if_changes(match window.direction() {
-                gtk4::TextDirection::Rtl => crate::widgets::LayoutDirection::Rtl,
-                _ => crate::widgets::LayoutDirection::Ltr,
-            });
-        });
-        ctx.on_cleanup({
-            let window = app_window.clone();
-            move || window.disconnect(changed)
-        });
+        provide_locale_and_direction(ctx, &app_window);
         let close = app_window.connect_close_request(move |window| {
             if let Some(handler) = &on_close_request
                 && !handler()
@@ -380,29 +769,7 @@ impl Component for Window {
         }
         host.provide_content_bounds(ctx, ContentBounds::sanitized(initial_width, initial_height));
 
-        let shortcuts = Rc::new(ShortcutRegistry::new());
-        ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
-        let key_controller = gtk4::EventControllerKey::new();
-        // Give scoped handlers first refusal before GTK dispatches menu accelerators.
-        key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        key_controller.connect_key_pressed(move |controller, keyval, _, state| {
-            let Some(shortcut) = shortcut_from_gdk(keyval, state) else {
-                return glib::Propagation::Proceed;
-            };
-            let text_input_focused = controller
-                .widget()
-                .and_then(|widget| widget.downcast::<gtk4::ApplicationWindow>().ok())
-                .and_then(|window| gtk4::prelude::GtkWindowExt::focus(&window))
-                .is_some_and(|widget| {
-                    widget.is::<gtk4::TextView>() || widget.is::<gtk4::Editable>()
-                });
-            if shortcuts.dispatch(shortcut, text_input_focused) {
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        app_window.add_controller(key_controller);
+        provide_shortcuts(ctx, &app_window);
 
         ctx.set_static_context(
             &super::VIEW_REGISTRY_KEY,

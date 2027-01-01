@@ -23,9 +23,11 @@ impl TabPlatform for super::platform::Gtk {
                         move |index| notebook.set_current_page(Some(index as u32))
                     },
                 );
-                notebook.connect_switch_page(move |_, _, index| {
+                let handler = notebook.connect_switch_page(move |_, _, index| {
                     selected.update_if_changes(index as usize);
                 });
+                let cleanup_notebook = notebook.clone();
+                ctx.on_cleanup(move || cleanup_notebook.disconnect(handler));
                 notebook
             },
             |view| view.upcast(),

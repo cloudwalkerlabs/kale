@@ -4,7 +4,7 @@ An app that needs to keep signals or resources across Android Activity recreatio
 
 To add your own native control to a Kale UI screen, see the [native view guide and runnable AppKit example](manual/06-native/native-views.md#embedding-a-native-view-inside-kale-ui).
 
-To embed a subtree, use `kale::platform::appkit::mount_view` with an `NSView`, `kale::platform::uikit::mount_view` with a `UIView` (including an existing controller's view), or `kale::platform::android::mount_view` with the host Activity and a `ContentFrame` around its `FrameLayout`. Call from the native main thread and keep the returned `MountedView` until the host removes the content. Embedded hosts can forward their lifecycle with `MountedView::set_lifecycle`.
+To embed a subtree, use `kale::platform::appkit::mount_view` with an `NSView`, `kale::platform::uikit::mount_view` with a `UIView` (including an existing controller's view), `kale::platform::android::mount_view` with the host Activity and a `ContentFrame` around its `FrameLayout`, or `kale::platform::gtk::mount_view` with a GTK 4 container (`gtk4::Box`, `gtk4::Stack`, `gtk4::Frame`, etc.). Call from the native main thread and keep the returned `MountedView` until the host removes the content. Embedded hosts can forward their lifecycle with `MountedView::set_lifecycle`.
 
 An app is one Rust library crate. `cargo kale` builds it for desktop, Android and iOS. The Gradle and Xcode projects are generated for you and kept out of the way.
 

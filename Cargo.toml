@@ -12,6 +12,7 @@ members = [
     "examples/flex-demo",
     "examples/list-demo",
     "examples/mail-demo",
+    "examples/gtk-host-demo",
     "examples/text-demo",
     "examples/widgets-demo",
     "examples/window-demo",

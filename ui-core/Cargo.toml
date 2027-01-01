@@ -297,3 +297,8 @@ name = "navigation_stack_gtk"
 harness = false
 required-features = ["gtk"]
 
+[[test]]
+name = "gtk_mount_view"
+harness = false
+required-features = ["gtk"]
+

@@ -12,15 +12,19 @@ pub type Slider = NativeView<gtk4::Widget, gtk4::Scale>;
 const APPLYING_KEY: &str = "kale-slider-applying";
 
 trait ScaleRange: Clone + 'static {
+    type HandlerId: 'static;
     fn set_range(&self, start: f64, end: f64);
     fn set_value(&self, value: f64);
     fn value(&self) -> f64;
-    fn connect_value_changed(&self, f: impl Fn(&Self) + 'static);
+    fn connect_value_changed(&self, f: impl Fn(&Self) + 'static) -> Self::HandlerId;
+    fn disconnect_value_changed(&self, id: Self::HandlerId);
     fn set_applying(&self, flag: Rc<Cell<bool>>);
     fn applying(&self) -> Option<Rc<Cell<bool>>>;
 }
 
 impl ScaleRange for gtk4::Scale {
+    type HandlerId = glib::SignalHandlerId;
+
     fn set_range(&self, start: f64, end: f64) {
         RangeExt::set_range(self, start, end);
     }
@@ -33,8 +37,12 @@ impl ScaleRange for gtk4::Scale {
         RangeExt::value(self)
     }
 
-    fn connect_value_changed(&self, f: impl Fn(&Self) + 'static) {
-        RangeExt::connect_value_changed(self, f);
+    fn connect_value_changed(&self, f: impl Fn(&Self) + 'static) -> Self::HandlerId {
+        RangeExt::connect_value_changed(self, f)
+    }
+
+    fn disconnect_value_changed(&self, id: Self::HandlerId) {
+        ObjectExt::disconnect(self, id);
     }
 
     fn set_applying(&self, flag: Rc<Cell<bool>>) {
@@ -67,14 +75,14 @@ fn apply_range<S: ScaleRange>(scale: &S, range: Range<usize>) {
     });
 }
 
-fn attach_on_change<S: ScaleRange>(scale: &S, on_change: impl Fn(usize) + 'static) {
+fn attach_on_change<S: ScaleRange>(scale: &S, on_change: impl Fn(usize) + 'static) -> S::HandlerId {
     let applying = Rc::new(Cell::new(false));
     scale.set_applying(applying.clone());
     scale.connect_value_changed(move |s| {
         if !applying.get() {
             on_change(s.value().round().max(0.0) as usize);
         }
-    });
+    })
 }
 
 pub static PROP_VALUE: Prop<Slider, gtk4::Scale, usize> = Prop::new(|scale, value| {
@@ -116,10 +124,12 @@ impl widgets::Slider for Slider {
         on_change: impl Fn(usize) + 'static,
     ) -> Self {
         NativeView::from_parts(
-            move |_| {
+            move |ctx| {
                 let scale = gtk4::Scale::new(gtk4::Orientation::Horizontal, gtk4::Adjustment::NONE);
                 scale.set_draw_value(false);
-                attach_on_change(&scale, on_change);
+                let handler = attach_on_change(&scale, on_change);
+                let cleanup_scale = scale.clone();
+                ctx.on_cleanup(move || cleanup_scale.disconnect_value_changed(handler));
                 scale
             },
             |s| s.upcast(),
@@ -180,6 +190,8 @@ mod tests {
     }
 
     impl ScaleRange for FakeScale {
+        type HandlerId = ();
+
         fn set_range(&self, start: f64, end: f64) {
             let (before, after) = {
                 let mut inner = self.0.borrow_mut();
@@ -208,6 +220,10 @@ mod tests {
 
         fn connect_value_changed(&self, f: impl Fn(&Self) + 'static) {
             self.0.borrow_mut().on_changed = Some(Rc::new(f));
+        }
+
+        fn disconnect_value_changed(&self, (): Self::HandlerId) {
+            self.0.borrow_mut().on_changed = None;
         }
 
         fn set_applying(&self, flag: Rc<Cell<bool>>) {
