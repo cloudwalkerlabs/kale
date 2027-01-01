@@ -218,10 +218,10 @@ impl MountedView {
     /// 2. Scoped handlers (such as `NavigationStack` or
     ///    [`register_scoped_back_handler`]), LIFO.
     ///
-    /// Returns `true` if a handler consumed Back (and flushes any synchronous
-    /// reactive updates caused by that handler), or `false` if every handler
-    /// declined or none are registered so the host can continue its own Back
-    /// navigation.
+    /// Returns `true` if a handler consumed Back and runs a reactive tick
+    /// before returning, unless a tick is already in progress. Returns `false`
+    /// if every handler declined or none are registered so the host can
+    /// continue its own Back navigation.
     ///
     /// Call on the Android UI thread while this handle is alive. `mount_view`
     /// never registers an `OnBackPressedCallback` on the host activity; the
@@ -356,7 +356,8 @@ fn enable_back_handler(activity: &JavaObject) {
 ///   configuration-change recreation). When the activity is recreated, your
 ///   view `setup` runs again for the new activity and should register its
 ///   handler again. If called when no `KaleActivity` is being set up or
-///   active (including inside [`mount_view`]), registration has no effect.
+///   active, registration has no effect. This function targets the current
+///   `KaleActivity` even when called from an embedded [`mount_view`] screen.
 /// - **Callback result:** Return `true` to consume the Back press, or `false`
 ///   to let Android's `OnBackPressedDispatcher` continue native Back dispatch
 ///   (such as finishing the activity).
@@ -668,13 +669,7 @@ extern "system" fn native_on_back(_env: EnvUnowned, _activity: JObject, handle: 
     let state = unsafe { &*(handle as *const ActivityState) };
     let app = state.app.clone();
     let back = state.back.clone();
-    app.with_loader(|| {
-        let handled = back.dispatch.dispatch();
-        if handled {
-            tick_now(&app.scope, &app.waker);
-        }
-        handled
-    })
+    app.with_loader(|| back.dispatch.dispatch())
 }
 
 extern "system" fn native_destroy(_env: EnvUnowned, _activity: JObject, handle: jlong) {
