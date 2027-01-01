@@ -75,6 +75,12 @@ Use `kale::platform::<backend>::native_view(|ctx| ...)` with the backend for you
 
 On Android, read `ctx.use_context(&android::ACTIVITY)` inside the factory to get the current host. Create a new view for that activity on each mount. See [Android integration](../../android.md) for JNI details.
 
+The factory runs once per mount. Kale registers the view with the nearest container, applies the default modifier unless you supply one, and removes the view when the component is disposed. Use `ctx.on_cleanup` to disconnect any native listeners you install, including when another object retains the view.
+
+The resulting `NativeView` keeps your concrete handle for `.bind(prop, signal)`. Define a `kale::Prop<(), Handle, Value>` with `Prop::new` for a custom setter. On AppKit and UIKit, call the backend's `invalidate_layout(view)` after changing a property's natural size so Flex and Stack measure it again.
+
+For custom integrations, `NativeView::from_parts` still accepts a base-view conversion, an update hook, a modifier, and a registry key.
+
 ### Android toolbar clicks
 
 Set the navigation icon and its accessible description on the native toolbar. Register the click with the component that owns the reader so closing the reader releases its callback.
@@ -94,12 +100,6 @@ Call this on the Android UI thread. The setter must take one `View.OnClickListen
 Each registration replaces the listener in that slot. The component owns its Rust closure until cleanup, even if a later registration replaces it. Cleanup releases only that closure. A toolbar retained by the host can still hold the Java listener, which ignores clicks after release. Disposing an earlier component leaves the newer listener active. Register again on remount.
 
 The [Android mail host](../../../examples/mail-demo/src/host/android.rs) reads the theme's `homeAsUpIndicator` and calls the same close command from the toolbar and the separate system Back handler.
-
-The factory runs once per mount. Kale registers the view with the nearest container, applies the default modifier unless you supply one, and removes the view when the component is disposed. Use `ctx.on_cleanup` to disconnect any native listeners you install, including when another object retains the view.
-
-The resulting `NativeView` keeps your concrete handle for `.bind(prop, signal)`. Define a `kale::Prop<(), Handle, Value>` with `Prop::new` for a custom setter. On AppKit and UIKit, call the backend's `invalidate_layout(view)` after changing a property's natural size so Flex and Stack measure it again.
-
-For custom integrations, `NativeView::from_parts` still accepts a base-view conversion, an update hook, a modifier, and a registry key.
 
 ---
 

@@ -204,37 +204,56 @@ fn mount_reader_screen(
 fn set_navigation_icon(activity: &JavaObject, toolbar: &JavaObject) {
     JavaVM::singleton()
         .expect("JavaVM initialised")
-        .with_top_local_frame(|env| {
-            let up = env
-                .get_static_field(
-                    jni::jni_str!("android/R$attr"),
-                    jni::jni_str!("homeAsUpIndicator"),
-                    jni::jni_sig!("I"),
-                )?
-                .i()?;
-            let attrs = env.new_int_array(1)?;
-            attrs.set_region(env, 0, &[up])?;
-            let styled = activity
-                .call(
+        .with_local_frame(8, |env| {
+            let result: jni::errors::Result<()> = (|| {
+                let up = env
+                    .get_static_field(
+                        jni::jni_str!("android/R$attr"),
+                        jni::jni_str!("homeAsUpIndicator"),
+                        jni::jni_sig!("I"),
+                    )?
+                    .i()?;
+                let attrs = env.new_int_array(1)?;
+                attrs.set_region(env, 0, &[up])?;
+                let styled = activity
+                    .try_call(
+                        env,
+                        "obtainStyledAttributes",
+                        "([I)Landroid/content/res/TypedArray;",
+                        &[JValue::Object(&attrs)],
+                    )?
+                    .l()?;
+                let icon = env.call_method(
+                    &styled,
+                    jni::jni_str!("getDrawable"),
+                    jni::jni_sig!("(I)Landroid/graphics/drawable/Drawable;"),
+                    &[JValue::Int(0)],
+                );
+                if matches!(icon, Err(jni::errors::Error::JavaException)) {
+                    env.exception_describe();
+                    env.exception_clear();
+                }
+                let recycled =
+                    env.call_method(&styled, jni::jni_str!("recycle"), jni::jni_sig!("()V"), &[]);
+                if matches!(recycled, Err(jni::errors::Error::JavaException)) {
+                    env.exception_describe();
+                    env.exception_clear();
+                }
+                let icon = icon?.l()?;
+                recycled?;
+                toolbar.try_call(
                     env,
-                    "obtainStyledAttributes",
-                    "([I)Landroid/content/res/TypedArray;",
-                    &[JValue::Object(&attrs)],
-                )
-                .l()?;
-            let icon = env.call_method(
-                &styled,
-                jni::jni_str!("getDrawable"),
-                jni::jni_sig!("(I)Landroid/graphics/drawable/Drawable;"),
-                &[JValue::Int(0)],
-            );
-            env.call_method(&styled, jni::jni_str!("recycle"), jni::jni_sig!("()V"), &[])?;
-            toolbar.call_void(
-                "setNavigationIcon",
-                "(Landroid/graphics/drawable/Drawable;)V",
-                &[JValue::Object(&icon?.l()?)],
-            );
-            Ok::<_, jni::errors::Error>(())
+                    "setNavigationIcon",
+                    "(Landroid/graphics/drawable/Drawable;)V",
+                    &[JValue::Object(&icon)],
+                )?;
+                Ok(())
+            })();
+            if env.exception_check() {
+                env.exception_describe();
+                env.exception_clear();
+            }
+            result
         })
         .expect("Android toolbar navigation icon");
 }

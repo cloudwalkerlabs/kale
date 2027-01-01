@@ -33,16 +33,24 @@ pub fn register_scoped_click_listener(
     setter: &str,
     on_click: impl Fn() + 'static,
 ) {
-    let listener = new_callback(on_click);
-    ctx.on_cleanup({
-        let listener = listener.clone();
-        move || release_callback(&listener)
-    });
+    struct CallbackGuard(Option<JavaObject>);
+
+    impl Drop for CallbackGuard {
+        fn drop(&mut self) {
+            if let Some(listener) = self.0.take() {
+                release_callback(&listener);
+            }
+        }
+    }
+
+    let mut guard = CallbackGuard(Some(new_callback(on_click)));
     target.call_void(
         setter,
         "(Landroid/view/View$OnClickListener;)V",
-        &[JValue::Object(listener.as_obj())],
+        &[JValue::Object(guard.0.as_ref().unwrap().as_obj())],
     );
+    let listener = guard.0.take().unwrap();
+    ctx.on_cleanup(move || release_callback(&listener));
 }
 
 const NATIVES: &[(&str, &str, *mut c_void)] = &[
