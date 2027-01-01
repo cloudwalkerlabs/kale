@@ -294,6 +294,29 @@ fn gtk_button() {
     let _ = Stack::new().child(view);
 }
 
+#[cfg(any(target_os = "linux", all(target_os = "macos", feature = "gtk")))]
+#[test]
+fn gtk_mount_view_facade() {
+    use kale::platform::gtk::gtk4;
+    use kale::platform::gtk::{MountContainer, MountedView, mount_view};
+
+    let _mount = |container: &gtk4::Box| -> MountedView {
+        let mounted = mount_view(container, |ctx| {
+            ctx.child(Label::new("Embedded GTK pane"));
+        });
+        let _widget: &gtk4::Widget = mounted.widget();
+        let _alive: bool = mounted.is_mounted();
+        mounted.set_lifecycle(AppLifecycle::Active);
+        mounted
+    };
+
+    fn assert_container<C: MountContainer>() {}
+    assert_container::<gtk4::Box>();
+    assert_container::<gtk4::Stack>();
+    assert_container::<gtk4::Frame>();
+    assert_container::<gtk4::ScrolledWindow>();
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn winui_button() {

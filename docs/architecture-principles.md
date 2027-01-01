@@ -51,7 +51,7 @@ The [native view guide](manual/06-native/native-views.md) covers three integrati
 
 - For an app-supplied control, mount it with the backend’s `native_view` factory inside a Kale container ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
 - For a control that Kale creates, use its typed bindings where available. For example, AppKit's `Button::bind` applies a property to the same `NSButton` that receives the title and click handler ([#170](https://github.com/cloudwalkerlabs/kale/issues/170)).
-- For an existing AppKit, UIKit, or Android host, call `mount_view` on the main thread. The host owns the parent view, retains the returned handle, and forwards lifecycle changes.
+- For an existing AppKit, UIKit, Android, or GTK 4 host, call `mount_view` on the main thread. The host owns the parent view, retains the returned handle, and forwards lifecycle changes.
 
 ### In the framework
 

@@ -4,7 +4,7 @@ Start with the view you need and who creates it.
 
 1. **Your app supplies a control.** Use the backend’s `native_view` factory to mount it inside a Kale UI `Flex` or `Stack`. For example, your app can supply an `MKMapView` ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
 2. **Kale creates the control.** [Customize a built-in button](#customizing-a-built-in-button) with a typed property or a component-scoped observer.
-3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, or Android view hierarchy.
+3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, Android, or GTK 4 view hierarchy.
 
 ---
 
@@ -18,7 +18,7 @@ flowchart LR
     end
 
     subgraph InNative["Kale UI inside Native"]
-        Host["Existing AppKit / UIKit / Android View"] --> MV["mount_view(parent, setup)\n→ MountedView (disposes on Drop)"]
+        Host["Existing AppKit / UIKit / Android / GTK 4 View"] --> MV["mount_view(parent, setup)\n→ MountedView (disposes on Drop)"]
         MV --> RTree["Kale UI Component Subtree"]
     end
 ```
@@ -175,17 +175,99 @@ The [mail demo](../../../examples/mail-demo/README.md) keeps selection and list 
 
 ## Embedding Kale UI Inside an Existing Native App (`mount_view`)
 
-If you already have a native macOS, iOS, or Android app and want to host a Kale UI subtree inside one of your existing views, call `mount_view` on the native main thread:
+If you already have a native macOS, iOS, Android, or GTK 4 app and want to host a Kale UI subtree inside one of your existing views, call `mount_view` on the native main thread:
 
 | Platform | Function | Parent argument |
 |---|---|---|
 | **macOS (AppKit)** | `kale::platform::appkit::mount_view(parent, setup)` | `&NSView` |
 | **iOS (UIKit)** | `kale::platform::uikit::mount_view(parent, setup)` | `&UIView` (e.g., a `UIViewController`'s `.view`) |
 | **Android** | `kale::platform::android::mount_view(activity, parent, setup)` | `JavaObject` (`Activity`) + `ContentFrame` (around a `FrameLayout`) |
+| **Linux / macOS (GTK 4)** | `kale::platform::gtk::mount_view(parent, setup)` | `&impl MountContainer` (e.g., `gtk4::Box`, `gtk4::Stack`, `gtk4::Frame`, `gtk4::ScrolledWindow`) |
 
 `mount_view` returns a **`MountedView`** handle:
 - **Keep `MountedView` alive** for as long as the hosted UI should remain on screen. Dropping it disposes the reactive scope and removes the mounted views from the parent cleanly.
 - **Forward lifecycle events** from your native host using `mounted.set_lifecycle(AppLifecycle::Active | Inactive | Background)` (and `mounted.set_color_scheme(...)` on Android).
+
+### Embedding in an existing GTK 4 application
+
+Run the [GTK host demo](../../../examples/gtk-host-demo/README.md), where an existing `gtk4::Application` owns its `gtk4::ApplicationWindow`, `gtk4::HeaderBar`, `gtk4::Stack` navigation, native sibling widgets, and GLib main loop:
+
+```sh
+# Linux
+cargo run -p gtk-host-demo
+cargo run -p gtk-host-demo -- --check
+
+# macOS (with GTK 4 installed)
+cargo run -p gtk-host-demo --features gtk
+cargo run -p gtk-host-demo --features gtk -- --check
+```
+
+You can also run the backend integration test directly:
+
+```sh
+cargo test -p kale-ui-core --features gtk --test gtk_mount_view
+```
+
+```rust
+use gtk4::prelude::*;
+use kale::platform::gtk::mount_view;
+use kale::prelude::*;
+
+// Inside an existing gtk4::Application's activate handler or UI callback:
+let mounted = mount_view(&pane_box, |ctx| {
+    ctx.child(Label::new("Embedded Kale pane"));
+});
+// Reference the mounted root widget if needed (e.g. for gtk4::Stack):
+let _widget: &gtk4::Widget = mounted.widget();
+```
+
+#### Containers (`MountContainer`)
+
+GTK 4 has no single universal `add_child` method across containers. `kale::platform::gtk::MountContainer` bridges standard containers without retaining a strong reference to the parent:
+
+- Implemented out of the box for `gtk4::Box`, `gtk4::Stack`, `gtk4::ScrolledWindow` (including its implicit internal `gtk4::Viewport`), `gtk4::Frame`, `gtk4::Window`, `gtk4::ApplicationWindow`, `gtk4::Overlay`, `gtk4::Viewport`, `gtk4::AspectFrame`, `gtk4::Revealer`, `gtk4::Expander`, and `gtk4::Popover`.
+- For multi-slot containers (`gtk4::Paned`, `gtk4::Grid`, `gtk4::Notebook`) or third-party containers (such as `libadwaita`), either wrap the slot in a `gtk4::Box` or implement `MountContainer` on a thin wrapper struct whose returned detach closure holds only `WeakRef`s.
+
+#### Ownership, UI-thread rules, lifecycle, and teardown
+
+- **UI thread:** `mount_view` must be called on the GTK main thread after GTK is initialized (`gtk4::is_initialized_main_thread()`), and panics otherwise. `MountedView` is `!Send` and `!Sync`, so it is owned and dropped on the GTK main thread. Background worker threads (such as async resources or Tokio tasks) may still wake the scope's `Waker`; wakes post `glib::idle_add_once` onto the host's default GLib `MainContext` and become no-ops after disposal.
+- **Host application reuse:** `mount_view` never creates a `gtk4::Application`, never initializes GTK, and never calls `app.quit()` or `stop_app()`. Dropping `MountedView` removes only Kale's host widget (`KaleViewportHost`), leaving sibling native widgets and the host application running.
+- **Lifecycle forwarding:** `APP_LIFECYCLE` starts at `AppLifecycle::Inactive`. Forward host window state with `mounted.set_lifecycle(...)` (for example from `is-active` and `visible` notifications on your `gtk4::ApplicationWindow`). Moving to `AppLifecycle::Background` flushes reactive effects synchronously before returning.
+- **Visibility vs. unmounting:** Hiding the pane or switching away in a `gtk4::Stack` keeps the widget parented and the reactive tree alive. Dropping `MountedView` disposes the reactive scope immediately, disconnects native widget signal handlers and key controllers, removes display CSS providers, and detaches Kale's widget from the parent.
+- **When the parent disappears first:** `MountedView` never holds a strong reference to the parent container or enclosing `gtk4::Window`. If the parent container is dropped/disposed, the enclosing `gtk4::Window` is destroyed, or the host detaches or replaces Kale's widget in the parent before `MountedView` is dropped, Kale observes `notify::parent` / `GtkWindow::destroy` and disposes the reactive scope immediately so old callbacks and effects stop right away. `mounted.is_mounted()` then returns `false`, and calling `set_lifecycle` or later dropping `MountedView` is a safe no-op that never touches the replaced or destroyed parent. Do not manually reparent `mounted.widget()`; drop and remount in the new container instead.
+
+#### App services available to an embedded GTK screen
+
+| Capability | Status in `gtk::mount_view` | Notes |
+|---|---|---|
+| Portable widgets, layouts (`Flex`, `Stack`, `List`, `LazyList`, `NavigationStack`, `TabView`, `NavigationDrawer`, `ContextMenu`, `native_view`) | Available | Participates natively in GTK's `measure` / `size_allocate` pass. |
+| `CONTENT_BOUNDS` | Available | Coalesced via `glib::idle_add_local_once` after `size_allocate`, never published mid-layout. |
+| `CONTENT_INSETS`, `WINDOW_INSETS` | Available (zero) | Desktop pane has zero system-bar overlap. |
+| `COLOR_SCHEME` | Available | Tracks `gtk4::Settings::default()` reactively and disconnects handlers on cleanup. |
+| `LOCALE`, `LAYOUT_DIRECTION` | Available | Tracks `direction-changed` on the mounted host widget and disconnects on cleanup. |
+| `APP_LIFECYCLE` | Available | Host-forwarded via `MountedView::set_lifecycle`. |
+| `SHORTCUT_REGISTRY` (`register_shortcut`) | Available (pane-scoped) | Capture-phase `EventControllerKey` on Kale's host widget; active only while focus is inside the pane and removed on cleanup. |
+| `Alert`, `Sheet` | Available | Uses `gio::Application::default()`'s active window as `transient_for` when present. |
+| Async resources (`create_resource`, `create_stream`) | Available | Wakes schedule `glib::idle_add_once` on the host's default GLib `MainContext`. |
+| `TOAST` (`use_toast`) | Not auto-installed | GTK `ToastHost` wraps the top-level `gtk4::Window` root child in a `gtk4::Overlay`, which would mutate host-owned window hierarchy. Mount an in-pane toast host or bridge to the host's overlay if needed. |
+| `use_notifications`, `use_external_apps` | `None` (host-owned) | Require process-level `gio::Application` startup/open signal hooks owned by the host application. |
+| `use_permission` | `PermissionStatus::Unsupported` | Same as standalone GTK apps. |
+| `Window`, `MenuBar`, `SystemTray` | Host-owned | Window and application chrome belong to the host `gtk4::Application`. |
+
+#### Scoping WinUI external hosting
+
+The GTK integration establishes what transfers directly to a future WinUI `mount_view` effort and what needs separate WinUI-specific work:
+
+- **Transfers directly:**
+  - The `MountContainer` trait + `MountedView` handle pattern (`widget()`/`element()`, `is_mounted()`, `set_lifecycle()`), because WinUI 3 also lacks a single universal child-attachment API across `Panel`, `Border`, `ContentControl`, and `NavigationView`.
+  - Coalesced `CONTENT_BOUNDS` via a root `Border` watching `SizeChanged` and scheduling through `DispatcherQueue::TryEnqueue` (already used by `ui-core/src/winui/window.rs`), pane-scoped `SHORTCUT_REGISTRY` via `KeyDown`, and the same embedded service boundary (host retains `Window`, `MenuBar`, `SystemTray`, `use_notifications`, `use_external_apps`, and window-root `ToastHost`).
+  - Reusing the host UI thread's `DispatcherQueue::GetForCurrentThread()` for reactive ticks, mirroring GTK's reuse of `glib::MainContext::default()`.
+- **Needs separate WinUI host integration:**
+  - **Per-mount scheduler:** `ui-core/src/winui/mod.rs` currently stores a single thread-local `UI_APP` slot used by `winui::tick_now()` (for `list.rs` and `text_input.rs`). Supporting embedded panes (and multiple panes) requires moving from the singleton `UI_APP` to per-mount scope/scheduler ownership (similar to `AppState` / `AppLoop`).
+  - **Runtime & resource prerequisites:** Existing WinUI hosts own STA COM initialization, Windows App SDK bootstrap, `Application::Start`, `IXamlMetadataProvider`, and `XamlControlsResources`. `mount_view` must not re-bootstrap the SDK or start an `Application`, and must document required XAML control resources and `DispatcherQueue` thread preconditions.
+  - **Parent disappearance semantics:** Unlike GTK's `notify::parent`, WinUI's `FrameworkElement::Unloaded` fires transiently during normal `NavigationView`/`TabView`/`Frame` page switches and re-templating. WinUI cannot unconditionally auto-dispose on `Unloaded`; it needs an explicit teardown contract (relying on `Drop` and/or host-driven unmount, plus safe parent-checked detach).
+  - **No `HWND` subclassing:** Standalone WinUI `Window` subclasses the `HWND` (`SetWindowSubclass`) for `WM_SETTINGCHANGE`, focus, and lifecycle. An embedded pane must not subclass the host's `HWND`, instead using `FrameworkElement` (`ActualThemeChanged`, `FlowDirection`, `XamlRoot`) plus host-forwarded lifecycle/locale updates.
+  - **Cross-language / XAML Island boundary:** Rust GTK hosts share `gtk4` directly, whereas many existing WinUI hosts are C#, C++/WinRT, or Win32 with XAML Islands (`DesktopWindowXamlSource`), so WinUI hosting should scope whether to target Rust `naui-winui3` hosts first or also expose a WinRT/COM host boundary.
 
 ---
 

@@ -1,26 +1,55 @@
 mod inter_app;
 mod notifications;
 mod ui;
+pub use gtk4;
+pub use ui::window::{MountContainer, MountedView, mount_view};
 pub use ui::*;
 
 use crate::widgets::{APP_LIFECYCLE, AppLifecycle, COLOR_SCHEME, ColorScheme};
 use gtk4::glib;
 use gtk4::prelude::*;
 use kale_core::{ReactiveScope, SetupContext, StoredSignal};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 
-struct AppState {
+thread_local! {
+    static TICKING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) struct AppState {
     scope: Mutex<Option<glib::thread_guard::ThreadGuard<ReactiveScope>>>,
     tick_scheduled: AtomicBool,
+    disposed: AtomicBool,
 }
 
 impl AppState {
-    fn tick(self: &Arc<Self>) {
+    pub(crate) fn new(scope: ReactiveScope) -> Arc<Self> {
+        Arc::new(Self {
+            scope: Mutex::new(Some(glib::thread_guard::ThreadGuard::new(scope))),
+            tick_scheduled: AtomicBool::new(false),
+            disposed: AtomicBool::new(false),
+        })
+    }
+
+    pub(crate) fn tick(self: &Arc<Self>) {
         self.tick_scheduled.store(false, Ordering::Release);
+        self.tick_now();
+    }
+
+    pub(crate) fn tick_now(self: &Arc<Self>) {
+        if self.disposed.load(Ordering::Acquire) || TICKING.replace(true) {
+            return;
+        }
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TICKING.set(false);
+            }
+        }
+        let _reset = Reset;
         let scope = self
             .scope
             .lock()
@@ -32,6 +61,18 @@ impl AppState {
             scope.tick(&mut Context::from_waker(&waker));
         }
     }
+
+    /// Marks this scheduler as disposed and extracts the [`ReactiveScope`] on
+    /// the GTK main thread. Future wakes become no-ops and any already-queued
+    /// idle callback exits immediately without touching the scope.
+    pub(crate) fn shutdown(&self) -> Option<ReactiveScope> {
+        self.disposed.store(true, Ordering::Release);
+        self.scope
+            .lock()
+            .unwrap()
+            .take()
+            .map(|guard| guard.into_inner())
+    }
 }
 
 impl Wake for AppState {
@@ -40,6 +81,9 @@ impl Wake for AppState {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
+        if self.disposed.load(Ordering::Acquire) {
+            return;
+        }
         if !self.tick_scheduled.swap(true, Ordering::AcqRel) {
             let state = self.clone();
             glib::idle_add_once(move || state.tick());
@@ -59,7 +103,7 @@ fn update_lifecycle(app: &gtk4::Application, lifecycle: &StoredSignal<AppLifecyc
     lifecycle.update_if_changes(value);
 }
 
-fn provide_color_scheme(ctx: &SetupContext) {
+pub(crate) fn provide_color_scheme(ctx: &SetupContext) {
     fn current(settings: &gtk4::Settings) -> ColorScheme {
         if settings
             .find_property("gtk-interface-color-scheme")
@@ -85,7 +129,10 @@ fn provide_color_scheme(ctx: &SetupContext) {
         }
     }
 
-    let settings = gtk4::Settings::default().expect("GTK display initialized");
+    let Some(settings) = gtk4::Settings::default() else {
+        ctx.provide_context(&COLOR_SCHEME, ColorScheme::Light);
+        return;
+    };
     let scheme = ctx.provide_context(&COLOR_SCHEME, current(&settings));
     let changed = move |settings: &gtk4::Settings| scheme.update_if_changes(current(settings));
     let scheme_property = "gtk-interface-color-scheme";
@@ -160,16 +207,14 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
                 let lifecycle = lifecycle.clone();
                 move |app, _| update_lifecycle(app, &lifecycle)
             });
-            let scheduler = Arc::new(AppState {
-                scope: Mutex::new(Some(glib::thread_guard::ThreadGuard::new(scope.clone()))),
-                tick_scheduled: AtomicBool::new(false),
-            });
+            let scheduler = AppState::new(scope.clone());
             active_state.replace(Some(scheduler.clone()));
             let shutdown_scheduler = scheduler.clone();
             app.connect_shutdown(move |_| {
                 lifecycle.update_if_changes(AppLifecycle::Background);
-                shutdown_scheduler.tick();
+                shutdown_scheduler.tick_now();
                 scope.dispose_component(root);
+                drop(shutdown_scheduler.shutdown());
             });
             setup_fn(&mut ctx);
             scheduler.wake();
@@ -179,8 +224,7 @@ pub fn run_app_with_id(application_id: &str, setup: impl FnOnce(&mut SetupContex
     app.run();
 
     if let Some(scheduler) = state.borrow_mut().take() {
-        let scope = scheduler.scope.lock().unwrap().take();
-        drop(scope);
+        drop(scheduler.shutdown());
     }
 }
 
