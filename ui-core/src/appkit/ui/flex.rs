@@ -216,18 +216,28 @@ impl KaleFlexView {
             );
         });
 
-        for (n, output) in tree.iter() {
-            let rect = output
-                .map(|layout| {
-                    NSRect::new(
-                        CGPoint::new(layout.location.x.into(), layout.location.y.into()),
-                        CGSize::new(layout.size.width.into(), layout.size.height.into()),
-                    )
-                })
-                .unwrap_or_default();
+        let frames: Vec<_> = tree
+            .iter()
+            .map(|(n, output)| {
+                let rect = output
+                    .map(|layout| {
+                        NSRect::new(
+                            CGPoint::new(layout.location.x.into(), layout.location.y.into()),
+                            CGSize::new(layout.size.width.into(), layout.size.height.into()),
+                        )
+                    })
+                    .unwrap_or_default();
+                (n.clone(), rect)
+            })
+            .collect();
+        // Release the tree before calling AppKit: frame-change notifications
+        // run synchronously inside `setFrame:` and may re-enter layout or
+        // measurement.
+        drop(tree);
 
+        for (n, rect) in frames {
             if n.frame() != rect {
-                tracing::debug!(?rect, view = view_debug_name(n), "Layout output");
+                tracing::debug!(?rect, view = view_debug_name(&n), "Layout output");
                 n.setFrame(rect);
             }
         }

@@ -283,6 +283,11 @@ harness = false
 required-features = ["appkit"]
 
 [[test]]
+name = "text_input_appkit"
+harness = false
+required-features = ["appkit"]
+
+[[test]]
 name = "apple_share_appkit"
 harness = false
 required-features = ["appkit", "test-utils"]

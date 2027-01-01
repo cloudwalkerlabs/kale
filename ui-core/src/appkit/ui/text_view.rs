@@ -38,7 +38,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
+type Setup = Box<dyn FnOnce(&mut SetupContext, &Retained<NSTextView>)>;
+
 pub struct TextInput {
+    setup: Vec<Setup>,
     editor: TextEditor,
     font_size: Option<Box<dyn Signal<Value = f64>>>,
     font_family: Option<Box<dyn Signal<Value = FontFamily>>>,
@@ -57,6 +60,24 @@ pub struct TextInput {
 pub type TextView = TextInput;
 
 impl TextInput {
+    /// Runs once per mount on the UI thread, after Kale creates the
+    /// `NSTextView`, installs its delegate, binds properties, and syncs the
+    /// initial [`TextEditor`] state.
+    ///
+    /// Callbacks run in registration order and receive the live `NSTextView`
+    /// backing this widget. Layout may still be pending when setup runs.
+    /// Keep Kale's delegate intact so typing, selection, edit filtering, and
+    /// IME composition continue to go through [`TextEditor`]. Register any
+    /// observer removal with [`SetupContext::on_cleanup`], cloning the handle
+    /// only if removal requires it.
+    pub fn on_setup(
+        mut self,
+        setup: impl FnOnce(&mut SetupContext, &Retained<NSTextView>) + 'static,
+    ) -> Self {
+        self.setup.push(Box::new(setup));
+        self
+    }
+
     /// Experimental AppKit projection of a committed rich-text snapshot and
     /// the active typing style. The snapshot must match the editor's text once
     /// composition has ended.
@@ -80,6 +101,9 @@ struct Shared {
     applying: Cell<bool>,
     /// Set while the input method is setting marked text.
     marking: Cell<bool>,
+    /// Set once the component is disposed so a retained old view cannot touch
+    /// the shared [`TextEditor`].
+    disposed: Cell<bool>,
     rich: bool,
     formatting_dirty: Cell<bool>,
 }
@@ -285,6 +309,7 @@ impl KaleTextView {
             synced: Cell::new(None),
             applying: Cell::new(false),
             marking: Cell::new(false),
+            disposed: Cell::new(false),
             rich,
             formatting_dirty: Cell::new(rich),
         });
@@ -509,7 +534,7 @@ impl KaleTextView {
 
     fn end_composition(&self) {
         let shared = self.shared();
-        if shared.applying.get() {
+        if shared.applying.get() || shared.disposed.get() {
             return;
         }
         // Show any app edit the effect has not shown yet (it may have ended
@@ -608,6 +633,7 @@ fn utf16_range(text: &str, range: Range<usize>) -> NSRange {
 impl Component for TextInput {
     fn setup(self: Box<Self>, ctx: &mut SetupContext) {
         let Self {
+            setup,
             editor,
             font_size,
             font_family,
@@ -799,7 +825,18 @@ impl Component for TextInput {
             projected = Some(current);
         });
 
-        ctx.on_cleanup(move || text_view.setDelegate(None));
+        if !setup.is_empty() {
+            let view: Retained<NSTextView> = text_view.clone().into_super();
+            for callback in setup {
+                callback(ctx, &view);
+            }
+            invalidate_layout(&text_view);
+        }
+
+        ctx.on_cleanup(move || {
+            text_view.shared().disposed.set(true);
+            text_view.setDelegate(None);
+        });
     }
 }
 
@@ -813,6 +850,7 @@ impl WithModifier for TextInput {
 impl crate::widgets::TextInput for TextInput {
     fn new(editor: TextEditor) -> Self {
         Self {
+            setup: Vec::new(),
             editor,
             font_size: None,
             font_family: None,

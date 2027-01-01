@@ -40,6 +40,23 @@ fn customize_appkit_button() {
 
 #[cfg(all(target_os = "macos", not(feature = "gtk")))]
 #[test]
+fn customize_appkit_text_input() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::NSTextView;
+
+    // Building the customized TextInput needs no AppKit main thread until setup.
+    let _build = |ctx: &SetupContext| {
+        let editor = TextEditor::new(ctx, "Draft");
+        let input = TextInput::new(editor).on_setup(|ctx, text_view: &Retained<NSTextView>| {
+            text_view.setPostsFrameChangedNotifications(true);
+            ctx.on_cleanup(|| {});
+        });
+        Stack::new().child(input)
+    };
+}
+
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+#[test]
 fn appkit_subject_share_facade() {
     use kale::platform::appkit::{
         SubjectShareActivity, can_share_with_subject, share_with_subject,

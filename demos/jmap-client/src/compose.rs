@@ -4,7 +4,44 @@ use kale::{prelude::*, widgets::EditOrigin};
 
 use crate::{App, column, fill, title};
 
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+pub(crate) mod appkit;
+
 const HISTORY_LIMIT: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EditorGeometry {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl EditorGeometry {
+    pub(crate) fn layout_band(self) -> &'static str {
+        if self.width < 520 {
+            "Compact"
+        } else if self.height > 200 {
+            "Expanded"
+        } else {
+            "Standard"
+        }
+    }
+}
+
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+fn observe_editor_geometry(
+    input: TextInput,
+    geometry: StoredSignal<Option<EditorGeometry>>,
+) -> TextInput {
+    appkit::observe_editor_geometry(input, geometry)
+}
+
+#[cfg(not(all(target_os = "macos", not(feature = "gtk"))))]
+fn observe_editor_geometry(
+    input: TextInput,
+    _geometry: StoredSignal<Option<EditorGeometry>>,
+) -> TextInput {
+    input
+}
 
 #[derive(Clone, Copy)]
 enum Format {
@@ -297,17 +334,53 @@ impl Compose {
         self.draft.update(draft);
         true
     }
+
+    #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+    pub(crate) fn apply_app_edit(&self, edit: Edit) {
+        if self.editor.composition().is_some() {
+            return;
+        }
+        self.sync(&self.editor.read());
+        let mut draft = self.draft.read();
+        self.record(&draft);
+        draft.apply(edit.clone());
+        self.editor.edit(edit);
+        self.editor.set_selection(draft.selection);
+        self.draft.update(draft);
+    }
+}
+
+pub(crate) fn build_editor_input(
+    compose: &Compose,
+    geometry: StoredSignal<Option<EditorGeometry>>,
+) -> TextInput {
+    let input = TextInput::new(compose.editor.clone()).font_size(17.);
+    #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+    let input = {
+        let formatting = compose.draft.clone();
+        input.experimental_formatting(formatting.map_value(|draft| {
+            let typing = draft.caret_style(draft.selection.focus);
+            (draft.content, typing)
+        }))
+    };
+    observe_editor_geometry(input, geometry).modifier(
+        Modifier::new()
+            .min_height(200_usize)
+            .accessibility(Accessibility::new().label("Message body")),
+    )
 }
 
 pub(crate) fn view(ctx: &mut SetupContext, app: App) {
     let compose = app.compose.clone();
+    let geometry = ctx.create_signal(None);
     #[cfg(all(target_os = "macos", not(feature = "gtk")))]
     register_formatting_shortcuts(ctx, &compose);
     let insets = ctx.use_context(&CONTENT_INSETS);
     let body = ScrollView::new(ScrollDirection::Vertical, move |_| {
-        let editor = compose.editor.clone();
-        #[cfg(all(target_os = "macos", not(feature = "gtk")))]
-        let formatting = compose.draft.clone();
+        let editor_compose = compose.clone();
+        let accessory_compose = compose.clone();
+        let editor_geometry = geometry.clone();
+        let accessory_geometry = geometry.clone();
         #[cfg(not(all(target_os = "macos", not(feature = "gtk"))))]
         let preview = compose.draft.clone();
         let body = column(12)
@@ -324,19 +397,8 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
             .with_child(|_| title("Sample draft", 26.))
             .with_child(|_| Label::new("Subject: Café Atlas proof"))
             .with_child(move |_| toolbar(compose))
-            .with_child(move |_| {
-                let input = TextInput::new(editor).font_size(17.);
-                #[cfg(all(target_os = "macos", not(feature = "gtk")))]
-                let input = input.experimental_formatting(formatting.map_value(|draft| {
-                    let typing = draft.caret_style(draft.selection.focus);
-                    (draft.content, typing)
-                }));
-                input.modifier(
-                    Modifier::new()
-                        .min_height(200_usize)
-                        .accessibility(Accessibility::new().label("Message body")),
-                )
-            });
+            .with_child(move |_| build_editor_input(&editor_compose, editor_geometry))
+            .with_child(move |_| compose_accessory(accessory_compose, accessory_geometry));
         #[cfg(not(all(target_os = "macos", not(feature = "gtk"))))]
         let body = body
             .with_child(|_| Divider::new(DividerOrientation::Horizontal))
@@ -363,6 +425,54 @@ pub(crate) fn view(ctx: &mut SetupContext, app: App) {
             body.modifier(fill(&layout).min_width(0_usize).max_width(672_usize))
         }),
     );
+}
+
+pub(crate) fn compose_accessory(
+    compose: Compose,
+    geometry: StoredSignal<Option<EditorGeometry>>,
+) -> Flex {
+    let draft = compose.draft.clone();
+    let editor = compose.editor.clone();
+    Flex::new(
+        FlexProps {
+            direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            wrap: FlexWrap::Wrap,
+            gap: FlexUnit::Absolute(8),
+            ..Default::default()
+        }
+        .into_signal(),
+    )
+    .surface_style(crate::design::paint(crate::design::WASH, 8.).into_signal())
+    .modifier(Modifier::new().paddings(EdgeInsets::symmetric(12, 8)))
+    .with_child(move |_| {
+        Label::new(move || {
+            let text = draft.read().content.text().to_owned();
+            let words = text.split_whitespace().count();
+            let chars = text.chars().count();
+            if editor.composition().is_some() {
+                format!("{words} words · {chars} chars · Composing…")
+            } else {
+                format!("{words} words · {chars} chars")
+            }
+        })
+        .font_size(12.)
+        .color(Color::SecondaryLabel.into_signal())
+    })
+    .with_child(move |_| {
+        Label::new(move || match geometry.read() {
+            Some(size) => format!(
+                "Editor: {} × {} pt · {}",
+                size.width,
+                size.height,
+                size.layout_band()
+            ),
+            None => "Editor: default layout".to_owned(),
+        })
+        .font_size(12.)
+        .color(Color::SecondaryLabel.into_signal())
+    })
 }
 
 #[cfg(all(target_os = "macos", not(feature = "gtk")))]
