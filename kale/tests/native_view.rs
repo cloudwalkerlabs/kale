@@ -55,12 +55,14 @@ fn appkit_subject_share_facade() {
 #[cfg(all(target_os = "macos", not(feature = "gtk")))]
 #[test]
 fn appkit_host_child_facade() {
-    use kale::platform::appkit::host_child;
+    use kale::platform::appkit::{host_child, pane};
 
     let _mount = |ctx: &SetupContext| {
         let child = host_child(ctx, Button::new("Child", || {}));
         let _: Option<objc2::rc::Retained<objc2_app_kit::NSView>> = child.view();
-        child
+        let viewport = host_child(ctx, pane(Label::new("Pane")));
+        let _: Option<objc2::rc::Retained<objc2_app_kit::NSView>> = viewport.view();
+        (child, viewport)
     };
 }
 
@@ -194,12 +196,14 @@ fn android_click_listener_facade() {
 #[cfg(target_os = "android")]
 #[test]
 fn android_host_child_facade() {
-    use kale::platform::android::host_child;
+    use kale::platform::android::{host_child, pane};
 
     let _mount = |ctx: &SetupContext| {
         let child = host_child(ctx, Button::new("Child", || {}));
         let _: Option<kale::platform::android::JavaObject> = child.view();
-        child
+        let viewport = host_child(ctx, pane(false, Label::new("Pane")));
+        let _: Option<kale::platform::android::JavaObject> = viewport.view();
+        (child, viewport)
     };
 }
 

@@ -484,16 +484,38 @@ fn check_host_child(container: &NSView) {
     drop(child);
     assert!(old.target().is_none());
     assert!(old.action().is_none());
+    unsafe { old.performClick(None) };
+    assert_eq!(clicks.get(), 0);
 
     let (child, current) = mount();
     title.update("Remounted");
     scope.tick(&mut Context::from_waker(Waker::noop()));
     assert_eq!(old.title().to_string(), "Updated");
     assert_eq!(current.title().to_string(), "Remounted");
+    unsafe { old.performClick(None) };
     unsafe { current.performClick(None) };
     assert_eq!(clicks.get(), 1);
-    current.removeFromSuperview();
-    drop(child);
+
+    // Parent disposal clears the child's registry before parent cleanup runs.
+    let cleaned = Rc::new(Cell::new(false));
+    let cleaned_flag = cleaned.clone();
+    let retained = current.clone();
+    parent.on_cleanup(move || {
+        assert!(child.view().is_none());
+        retained.removeFromSuperview();
+        drop(child);
+        cleaned_flag.set(true);
+    });
+    scope.dispose_component(parent.component_id());
+    assert!(cleaned.get());
+    assert!(unsafe { current.superview() }.is_none());
+    assert!(current.target().is_none());
+    assert!(current.action().is_none());
+    title.update("After parent disposal");
+    scope.tick(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(current.title().to_string(), "Remounted");
+    unsafe { current.performClick(None) };
+    assert_eq!(clicks.get(), 1);
 }
 
 fn check_pane_context() {
