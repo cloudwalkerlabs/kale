@@ -652,14 +652,28 @@ impl Component for TextInput {
         let on_submit = submit.map(|(_, callback)| callback);
         let rich = formatting.is_some();
         let text_view = NativeView::from_parts(
-            move |_| {
-                KaleTextView::new(
+            move |ctx| {
+                let view = KaleTextView::new(
                     MainThreadMarker::new().unwrap(),
                     editor,
                     single_line,
                     on_submit,
                     rich,
-                )
+                );
+                // Register before NativeView detaches the view and before
+                // on_setup callbacks can register their own cleanup.
+                let retiring = view.clone();
+                ctx.on_cleanup(move || {
+                    let shared = retiring.shared();
+                    shared.disposed.set(true);
+                    retiring.setDelegate(None);
+                    // A detached view may never receive unmarkText. Finish
+                    // its marked edit in the model so a remount starts clean.
+                    if retiring.hasMarkedText() {
+                        shared.editor.end_composition();
+                    }
+                });
+                view
             },
             |v| v.into_super().into_super().into_super(),
             |_, _| {},
@@ -832,11 +846,6 @@ impl Component for TextInput {
             }
             invalidate_layout(&text_view);
         }
-
-        ctx.on_cleanup(move || {
-            text_view.shared().disposed.set(true);
-            text_view.setDelegate(None);
-        });
     }
 }
 

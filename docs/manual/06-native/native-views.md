@@ -181,6 +181,16 @@ use std::ptr::NonNull;
 
 fn observe_editor_size(input: TextInput, size: StoredSignal<Option<(u32, u32)>>) -> TextInput {
     input.on_setup(move |ctx, text_view: &Retained<NSTextView>| {
+        let publish = move |view: &NSTextView| {
+            let frame = view.frame().size;
+            if frame.width > 0.0 || frame.height > 0.0 {
+                size.update_if_changes(Some((
+                    frame.width.round().max(0.0) as u32,
+                    frame.height.round().max(0.0) as u32,
+                )));
+            }
+        };
+        publish(text_view);
         text_view.setPostsFrameChangedNotifications(true);
         let center = NSNotificationCenter::defaultCenter();
         let callback = RcBlock::new(move |notification: NonNull<NSNotification>| {
@@ -189,13 +199,7 @@ fn observe_editor_size(input: TextInput, size: StoredSignal<Option<(u32, u32)>>)
             if let Some(obj) = notification.object()
                 && let Ok(view) = obj.downcast::<NSTextView>()
             {
-                let frame = view.frame().size;
-                if frame.width > 0.0 || frame.height > 0.0 {
-                    size.update_if_changes(Some((
-                        frame.width.round().max(0.0) as u32,
-                        frame.height.round().max(0.0) as u32,
-                    )));
-                }
+                publish(&view);
             }
         });
         let observer = unsafe {
@@ -218,7 +222,7 @@ On macOS, run `cargo test -p kale-ui-core --features appkit --test text_input_ap
 - **Handle:** `text_input.on_setup(|ctx, text_view| ...)` receives `&Retained<NSTextView>` — the live `NSTextView` backing `TextInput`. Reactive signal updates (font, color, placeholder, enabled/read-only, editor sync, formatting) target that same view without recreating it.
 - **Timing:** Callbacks run once per mount on the UI thread, in registration order, after Kale creates the view, installs its delegate, binds properties, and syncs the initial `TextEditor` state. Layout may still be pending, so the view's frame can still be zero until the first layout pass. Kale invalidates layout after setup callbacks finish.
 - **Property bindings:** `TextInput` intentionally exposes only `on_setup` rather than a separate `bind` builder; pass `Prop::bind(ctx, text_view.clone(), signal)` inside `on_setup` when a reactive native property is needed.
-- **Teardown and remount:** Register observer removal in `ctx.on_cleanup`. Prefer reading the view from `notification.object()` (or a weak reference) inside observer blocks so the block does not retain the view. On disposal, Kale detaches the view, runs cleanup callbacks, marks the view disposed, and clears its delegate; a retained old `NSTextView` will not trigger removed observers or mutate the shared `TextEditor`. Remounting creates a fresh `NSTextView` and runs `on_setup` again.
+- **Teardown and remount:** Register observer removal in `ctx.on_cleanup`. Read the view from `notification.object()` or a weak reference to avoid retaining it in the observer block. Kale clears the delegate and sends any still-marked edit through the editor's composition filter before detaching the view and running your cleanup callbacks. A retained old view can no longer edit the shared `TextEditor`. Remounting creates a fresh `NSTextView` and runs `on_setup` again.
 
 ### Remaining limits
 

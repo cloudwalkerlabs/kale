@@ -12,7 +12,8 @@ fn main() {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{
-        NSApplication, NSTextInputClient, NSTextView, NSView, NSViewFrameDidChangeNotification,
+        NSApplication, NSControl, NSTextInputClient, NSTextView, NSView,
+        NSViewFrameDidChangeNotification,
     };
     use objc2_foundation::{
         MainThreadMarker, NSNotFound, NSNotification, NSNotificationCenter, NSRange, NSSize,
@@ -30,7 +31,7 @@ fn main() {
     fn observe_frame(
         ctx: &SetupContext,
         text_view: &Retained<NSTextView>,
-        on_change: impl Fn(NSSize) + 'static,
+        on_change: impl Fn(&NSTextView) + 'static,
     ) {
         text_view.setPostsFrameChangedNotifications(true);
         let center = NSNotificationCenter::defaultCenter();
@@ -40,7 +41,7 @@ fn main() {
             if let Some(obj) = notification.object()
                 && let Ok(view) = obj.downcast::<NSTextView>()
             {
-                on_change(view.frame().size);
+                on_change(&view);
             }
         });
         // SAFETY: NSViewFrameDidChangeNotification is delivered on the main thread;
@@ -124,8 +125,25 @@ fn main() {
                             assert!(!text_view.allowsUndo());
                             assert_eq!(text_view.string().to_string(), expected_text);
                             *handle_1.borrow_mut() = Some(text_view.clone());
-                            observe_frame(ctx, text_view, move |size| {
-                                observed_sizes.borrow_mut().push(size);
+                            let view = text_view.clone();
+                            ctx.on_cleanup(move || {
+                                // A cleanup callback can still reach the retained view.
+                                // SAFETY: valid NSString on the main thread.
+                                unsafe {
+                                    view.insertText_replacementRange(
+                                        &NSString::from_str("cleanup"),
+                                        NSRange::new(NSNotFound as usize, 0),
+                                    );
+                                }
+                            });
+                            observe_frame(ctx, text_view, move |view| {
+                                // Frame notifications can synchronously measure the parent Flex.
+                                if let Some(parent) = unsafe { view.superview() }
+                                    && let Some(flex) = parent.downcast_ref::<NSControl>()
+                                {
+                                    let _ = flex.sizeThatFits(flex.frame().size);
+                                }
+                                observed_sizes.borrow_mut().push(view.frame().size);
                             });
                         })
                         .on_setup(move |_ctx, text_view| {
@@ -287,6 +305,7 @@ fn main() {
     assert!(flex_view.subviews().is_empty());
     assert!(unsafe { first.superview() }.is_none());
     assert!(first.delegate().is_none());
+    assert_eq!(editor.text(), text_before_unmount);
 
     observed_sizes.borrow_mut().clear();
     first.setFrameSize(NSSize::new(999.0, 777.0));
@@ -343,8 +362,19 @@ fn main() {
     tick();
     assert_eq!(observed_sizes.borrow().last().unwrap().width.round(), 320.0);
 
-    // Dropping mounted detaches observer and delegate from second view.
+    // Unmounting during composition must apply the filter before the view goes away.
+    // SAFETY: setting marked text on the main thread.
+    unsafe {
+        second.setMarkedText_selectedRange_replacementRange(
+            &marked,
+            NSRange::new(2, 0),
+            NSRange::new(NSNotFound as usize, 0),
+        );
+    }
+    assert!(editor.composition().is_some());
     drop(mounted);
+    assert!(editor.composition().is_none());
+    assert!(editor.text().ends_with("aX"));
     assert!(second.delegate().is_none());
     observed_sizes.borrow_mut().clear();
     second.setFrameSize(NSSize::new(111.0, 111.0));
