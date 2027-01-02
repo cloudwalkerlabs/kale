@@ -110,7 +110,7 @@ impl Lifecycle {
     }
 }
 
-fn user_locale() -> String {
+pub(super) fn user_locale() -> String {
     use windows::Win32::Globalization::GetUserDefaultLocaleName;
     use windows::Win32::System::SystemServices::LOCALE_NAME_MAX_LENGTH;
 
@@ -332,7 +332,7 @@ pub static PROP_TITLE: Prop<Window, XamlWindow, String> = Prop::new(|window, tit
     super::ignore_error(window.SetTitle(&super::hstring(title)));
 });
 
-struct WindowViewRegistry(Border);
+pub(super) struct WindowViewRegistry(pub(super) Border);
 
 impl NativeViewRegistry<super::NativeViewHandle> for WindowViewRegistry {
     fn update_view(
@@ -433,15 +433,11 @@ struct BoundsWatch {
     pending: Cell<Option<ContentBounds>>,
 }
 
-struct ThemeWatch {
-    signal: StoredSignal<ColorScheme>,
-    window: XamlWindow,
-    root: Border,
-}
+type AppearanceWatch = Rc<dyn Fn()>;
 
 thread_local! {
-    static THEME_WATCHES: RefCell<HashMap<usize, ThemeWatch>> = RefCell::new(HashMap::new());
-    static NEXT_THEME_WATCH: Cell<usize> = const { Cell::new(0) };
+    static APPEARANCE_WATCHES: RefCell<HashMap<usize, AppearanceWatch>> = RefCell::new(HashMap::new());
+    static NEXT_APPEARANCE_WATCH: Cell<usize> = const { Cell::new(0) };
     static SHORTCUT_REGISTRIES: RefCell<HashMap<usize, Rc<ShortcutRegistry>>> = RefCell::new(HashMap::new());
     static NEXT_SHORTCUT_REGISTRY: Cell<usize> = const { Cell::new(0) };
     static BOUNDS_WATCHES: RefCell<HashMap<usize, Rc<BoundsWatch>>> = RefCell::new(HashMap::new());
@@ -450,7 +446,7 @@ thread_local! {
     static NEXT_CLOSE_HANDLER: Cell<usize> = const { Cell::new(0) };
 }
 
-fn watch_content_bounds(ctx: &SetupContext, view: &Border, initial: ContentBounds) {
+pub(super) fn watch_content_bounds(ctx: &SetupContext, view: &Border, initial: ContentBounds) {
     let element = view
         .cast::<FrameworkElement>()
         .expect("border is a framework element");
@@ -495,7 +491,7 @@ fn watch_content_bounds(ctx: &SetupContext, view: &Border, initial: ContentBound
                 }
                 Ok(())
             });
-            if dispatcher.TryEnqueue(&handler).is_err() {
+            if !dispatcher.TryEnqueue(&handler).unwrap_or(false) {
                 BOUNDS_WATCHES.with(|watches| {
                     if let Some(watch) = watches.borrow().get(&id) {
                         watch.pending.set(None);
@@ -538,7 +534,7 @@ pub(super) fn mount_page(ctx: &mut SetupContext, content: BoxedComponent) {
     .setup_in_component(ctx);
 }
 
-fn color_scheme(view: &FrameworkElement) -> ColorScheme {
+pub(super) fn color_scheme(view: &FrameworkElement) -> ColorScheme {
     let dark = match view.ActualTheme() {
         Ok(ElementTheme::Dark) => true,
         Ok(ElementTheme::Light) => false,
@@ -560,41 +556,100 @@ fn watch_color_scheme(ctx: &SetupContext, window: &XamlWindow, view: &Border) {
     let initial = color_scheme(&element);
     let scheme = ctx.provide_context(&COLOR_SCHEME, initial);
     apply_titlebar_dark_mode(window, initial == ColorScheme::Dark);
-    let id = NEXT_THEME_WATCH.with(|next| next.replace(next.get() + 1));
-    THEME_WATCHES.with(|watches| {
-        watches.borrow_mut().insert(
-            id,
-            ThemeWatch {
-                signal: scheme,
-                window: window.clone(),
-                root: view.clone(),
-            },
-        );
+    let window = window.clone();
+    let root = view.clone();
+    watch_appearance(ctx, element, false, move |sender| {
+        let next = color_scheme(sender);
+        scheme.update_if_changes(next);
+        apply_titlebar_dark_mode(&window, next == ColorScheme::Dark);
+        let is_override = sender
+            .RequestedTheme()
+            .is_ok_and(|t| t != ElementTheme::Default);
+        apply_root_background(&root, next == ColorScheme::Dark, is_override);
     });
+}
+
+pub(super) fn watch_appearance(
+    ctx: &SetupContext,
+    element: FrameworkElement,
+    observe_layout: bool,
+    update: impl Fn(&FrameworkElement) + 'static,
+) {
+    let id = NEXT_APPEARANCE_WATCH.with(|next| next.replace(next.get() + 1));
+    APPEARANCE_WATCHES.with(|watches| {
+        let element = element.clone();
+        watches
+            .borrow_mut()
+            .insert(id, Rc::new(move || update(&element)));
+    });
+    let notify = move || {
+        let watch = APPEARANCE_WATCHES.with(|watches| watches.borrow().get(&id).cloned());
+        if let Some(watch) = watch {
+            watch();
+        }
+        Ok(())
+    };
     let token = element.ActualThemeChanged(
-        &TypedEventHandler::<FrameworkElement, IInspectable>::new(move |sender, _| {
-            if let Some(sender) = sender.as_ref() {
-                let next = color_scheme(sender);
-                THEME_WATCHES.with(|watches| {
-                    if let Some(watch) = watches.borrow().get(&id) {
-                        watch.signal.update_if_changes(next);
-                        apply_titlebar_dark_mode(&watch.window, next == ColorScheme::Dark);
-                        let is_override = sender
-                            .RequestedTheme()
-                            .is_ok_and(|t| t != ElementTheme::Default);
-                        apply_root_background(&watch.root, next == ColorScheme::Dark, is_override);
-                    }
-                });
-            }
-            Ok(())
-        }),
+        &TypedEventHandler::<FrameworkElement, IInspectable>::new(move |_, _| notify()),
     );
+    // naui does not project RegisterPropertyChangedCallback. Check inherited
+    // FlowDirection after layout, including when a cached page returns.
+    let layout_token = observe_layout.then(|| {
+        element.LayoutUpdated(&windows::Foundation::EventHandler::new(move |_, _| {
+            notify()
+        }))
+    });
     ctx.on_cleanup(move || {
+        if let Some(Ok(token)) = layout_token {
+            super::ignore_error(element.RemoveLayoutUpdated(token));
+        }
         if let Ok(token) = token {
             super::ignore_error(element.RemoveActualThemeChanged(token));
         }
-        THEME_WATCHES.with(|watches| watches.borrow_mut().remove(&id));
+        APPEARANCE_WATCHES.with(|watches| watches.borrow_mut().remove(&id));
     });
+}
+
+pub(super) fn provide_shortcuts(ctx: &SetupContext, root: &Border) -> Rc<ShortcutRegistry> {
+    let shortcuts = Rc::new(ShortcutRegistry::new());
+    ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+    let shortcut_id = NEXT_SHORTCUT_REGISTRY.with(|next| next.replace(next.get() + 1));
+    SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().insert(shortcut_id, shortcuts.clone()));
+    let key_token = root.KeyDown(&KeyEventHandler::new(move |_, args| {
+        let Some(args) = args.as_ref() else {
+            return Ok(());
+        };
+        if args.Handled().unwrap_or(false) {
+            return Ok(());
+        }
+        let Ok(vkey) = args.Key() else {
+            return Ok(());
+        };
+        let Some(shortcut) = shortcut_from_virtual_key(vkey) else {
+            return Ok(());
+        };
+        let text_input_focused = args.OriginalSource().ok().is_some_and(|source| {
+            source.cast::<TextBox>().is_ok() || source.cast::<PasswordBox>().is_ok()
+        });
+        let handled = SHORTCUT_REGISTRIES
+            .with(|map| map.borrow().get(&shortcut_id).cloned())
+            .is_some_and(|registry| registry.dispatch(shortcut, text_input_focused));
+        if handled {
+            super::ignore_error(args.SetHandled(true));
+        }
+        Ok(())
+    }));
+    ctx.on_cleanup({
+        let root = root.clone();
+        move || {
+            if let Ok(token) = key_token {
+                super::ignore_error(root.RemoveKeyDown(token));
+            }
+            SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().remove(&shortcut_id));
+        }
+    });
+
+    shortcuts
 }
 
 fn apply_initial_size(window: &XamlWindow, width: f32, height: f32) {
@@ -881,8 +936,7 @@ impl Component for Window {
         watch_color_scheme(ctx, &window, &root);
         watch_content_bounds(ctx, &root, ContentBounds::sanitized(width, height));
 
-        let shortcuts = Rc::new(ShortcutRegistry::new());
-        ctx.set_static_context(&SHORTCUT_REGISTRY, shortcuts.clone());
+        let shortcuts = provide_shortcuts(ctx, &root);
         let menu_host = super::menu_bar::WinUiWindowMenuHost::new(
             ctx,
             window.clone(),
@@ -890,41 +944,6 @@ impl Component for Window {
             shortcuts.clone(),
         );
         ctx.set_static_context(&super::menu_bar::WINDOW_MENU_HOST, menu_host);
-        let shortcut_id = NEXT_SHORTCUT_REGISTRY.with(|next| next.replace(next.get() + 1));
-        SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().insert(shortcut_id, shortcuts));
-        let key_token = root.KeyDown(&KeyEventHandler::new(move |_, args| {
-            let Some(args) = args.as_ref() else {
-                return Ok(());
-            };
-            if args.Handled().unwrap_or(false) {
-                return Ok(());
-            }
-            let Ok(vkey) = args.Key() else {
-                return Ok(());
-            };
-            let Some(shortcut) = shortcut_from_virtual_key(vkey) else {
-                return Ok(());
-            };
-            let text_input_focused = args.OriginalSource().ok().is_some_and(|source| {
-                source.cast::<TextBox>().is_ok() || source.cast::<PasswordBox>().is_ok()
-            });
-            let handled = SHORTCUT_REGISTRIES
-                .with(|map| map.borrow().get(&shortcut_id).cloned())
-                .is_some_and(|registry| registry.dispatch(shortcut, text_input_focused));
-            if handled {
-                super::ignore_error(args.SetHandled(true));
-            }
-            Ok(())
-        }));
-        ctx.on_cleanup({
-            let root = root.clone();
-            move || {
-                if let Ok(token) = key_token {
-                    super::ignore_error(root.RemoveKeyDown(token));
-                }
-                SHORTCUT_REGISTRIES.with(|map| map.borrow_mut().remove(&shortcut_id));
-            }
-        });
 
         ctx.create_effect({
             let window = window.clone();

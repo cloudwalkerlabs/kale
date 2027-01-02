@@ -1,0 +1,11 @@
+[package]
+name = "winui-host-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+kale = { path = "../../kale" }
+naui-winui3 = "0.20.1"
+windows = { version = "0.62", features = ["Foundation", "Graphics", "UI"] }
+windows-core = "0.62"

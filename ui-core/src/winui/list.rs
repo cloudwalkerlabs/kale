@@ -915,6 +915,7 @@ struct RowSlot<I: 'static> {
 
 struct ListPanelState<I: 'static, Comp: ListComparator<I> + 'static> {
     scope: ReactiveScope,
+    runtime: std::rc::Weak<super::Runtime>,
     list_id: ComponentId,
     orientation: ListOrientation,
     factory: RowFactory<I>,
@@ -1037,8 +1038,8 @@ impl<I: Clone + 'static, Comp: ListComparator<I> + 'static> ListPanelState<I, Co
             changed = true;
         }
 
-        if any_reused_changed {
-            super::tick_now();
+        if any_reused_changed && let Some(runtime) = self.runtime.upgrade() {
+            runtime.tick_now();
         }
         changed
     }
@@ -1740,6 +1741,10 @@ fn setup_list<L, I, Comp>(
 
     let panel_state = Rc::new(ListPanelState::<I, Comp> {
         scope: ctx.scope(),
+        runtime: ctx
+            .use_context(&super::RUNTIME)
+            .expect("WinUI runtime")
+            .read(),
         list_id: ctx.component_id(),
         orientation,
         factory,
@@ -1900,8 +1905,8 @@ fn setup_list<L, I, Comp>(
 
             super::ignore_error(panel.InvalidateMeasure());
 
-            if any_reused_changed {
-                super::tick_now();
+            if any_reused_changed && let Some(runtime) = panel_state.runtime.upgrade() {
+                runtime.tick_now();
             }
         }
     });
