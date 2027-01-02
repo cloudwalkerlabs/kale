@@ -4,7 +4,7 @@ Start with the view you need and who creates it.
 
 1. **Your app supplies a control.** Use the backend’s `native_view` factory to mount it inside a Kale UI `Flex` or `Stack`. For example, your app can supply an `MKMapView` ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
 2. **Kale creates the control.** Customize a built-in [button](#customizing-a-built-in-button) or [AppKit `TextInput`](#customizing-a-built-in-textinput-appkit) with a typed property or a component-scoped observer.
-3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, Android, or GTK 4 view hierarchy.
+3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, Android, GTK 4, or WinUI 3 view hierarchy.
 
 ---
 
@@ -18,7 +18,7 @@ flowchart LR
     end
 
     subgraph InNative["Kale UI inside Native"]
-        Host["Existing AppKit / UIKit / Android / GTK 4 View"] --> MV["mount_view(parent, setup)\n→ MountedView (disposes on Drop)"]
+        Host["Existing AppKit / UIKit / Android / GTK 4 / WinUI 3 View"] --> MV["mount_view(parent, setup)\n→ MountedView (disposes on Drop)"]
         MV --> RTree["Kale UI Component Subtree"]
     end
 ```
@@ -266,13 +266,14 @@ The [mail demo](../../../examples/mail-demo/README.md) keeps selection and list 
 
 ## Embedding Kale UI Inside an Existing Native App (`mount_view`)
 
-If you already have a native macOS, iOS, Android, or GTK 4 app and want to host a Kale UI subtree inside one of your existing views, call `mount_view` on the native main thread:
+If you already have a native macOS, iOS, Android, GTK 4, or WinUI 3 app and want to host a Kale UI subtree inside one of your existing views, call `mount_view` on the native main thread:
 
 | Platform | Function | Parent argument |
 |---|---|---|
 | **macOS (AppKit)** | `kale::platform::appkit::mount_view(parent, setup)` | `&NSView` |
 | **iOS (UIKit)** | `kale::platform::uikit::mount_view(parent, setup)` | `&UIView` (e.g., a `UIViewController`'s `.view`) |
 | **Android** | `kale::platform::android::mount_view(activity, parent, setup)` | `JavaObject` (`Activity`) + `ContentFrame` (around a `FrameLayout`) |
+| **Windows (WinUI 3)** | `kale::platform::winui::mount_view(parent, setup)` | `&impl MountContainer` (e.g., `Panel`, `Grid`, `StackPanel`, `Border`, `ContentControl`) |
 | **Linux / macOS (GTK 4)** | `kale::platform::gtk::mount_view(parent, setup)` | `&impl MountContainer` (e.g., `gtk4::Box`, `gtk4::Stack`, `gtk4::Frame`, `gtk4::ScrolledWindow`) |
 
 `mount_view` returns a **`MountedView`** handle:
@@ -477,20 +478,46 @@ GTK 4 has no single universal `add_child` method across containers. `kale::platf
 | `use_permission` | `PermissionStatus::Unsupported` | Same as standalone GTK apps. |
 | `Window`, `MenuBar`, `SystemTray` | Host-owned | Window and application chrome belong to the host `gtk4::Application`. |
 
-#### Scoping WinUI external hosting
+### WinUI 3
 
-The GTK integration establishes what transfers directly to a future WinUI `mount_view` effort and what needs separate WinUI-specific work:
+The [WinUI host demo](../../../examples/winui-host-demo/) runs two Kale panes alongside native WinUI buttons. The native host starts the application and owns the window. Each pane uses the current UI thread's `DispatcherQueue` and has its own reactive scope.
 
-- **Transfers directly:**
-  - The `MountContainer` trait + `MountedView` handle pattern (`widget()`/`element()`, `is_mounted()`, `set_lifecycle()`), because WinUI 3 also lacks a single universal child-attachment API across `Panel`, `Border`, `ContentControl`, and `NavigationView`.
-  - Coalesced `CONTENT_BOUNDS` via a root `Border` watching `SizeChanged` and scheduling through `DispatcherQueue::TryEnqueue` (already used by `ui-core/src/winui/window.rs`), pane-scoped `SHORTCUT_REGISTRY` via `KeyDown`, and the same embedded service boundary (host retains `Window`, `MenuBar`, `SystemTray`, `use_notifications`, `use_external_apps`, and window-root `ToastHost`).
-  - Reusing the host UI thread's `DispatcherQueue::GetForCurrentThread()` for reactive ticks, mirroring GTK's reuse of `glib::MainContext::default()`.
-- **Needs separate WinUI host integration:**
-  - **Per-mount scheduler:** `ui-core/src/winui/mod.rs` currently stores a single thread-local `UI_APP` slot used by `winui::tick_now()` (for `list.rs` and `text_input.rs`). Supporting embedded panes (and multiple panes) requires moving from the singleton `UI_APP` to per-mount scope/scheduler ownership (similar to `AppState` / `AppLoop`).
-  - **Runtime & resource prerequisites:** Existing WinUI hosts own STA COM initialization, Windows App SDK bootstrap, `Application::Start`, `IXamlMetadataProvider`, and `XamlControlsResources`. `mount_view` must not re-bootstrap the SDK or start an `Application`, and must document required XAML control resources and `DispatcherQueue` thread preconditions.
-  - **Parent disappearance semantics:** Unlike GTK's `notify::parent`, WinUI's `FrameworkElement::Unloaded` fires transiently during normal `NavigationView`/`TabView`/`Frame` page switches and re-templating. WinUI cannot unconditionally auto-dispose on `Unloaded`; it needs an explicit teardown contract (relying on `Drop` and/or host-driven unmount, plus safe parent-checked detach).
-  - **No `HWND` subclassing:** Standalone WinUI `Window` subclasses the `HWND` (`SetWindowSubclass`) for `WM_SETTINGCHANGE`, focus, and lifecycle. An embedded pane must not subclass the host's `HWND`, instead using `FrameworkElement` (`ActualThemeChanged`, `FlowDirection`, `XamlRoot`) plus host-forwarded lifecycle/locale updates.
-  - **Cross-language / XAML Island boundary:** Rust GTK hosts share `gtk4` directly, whereas many existing WinUI hosts are C#, C++/WinRT, or Win32 with XAML Islands (`DesktopWindowXamlSource`), so WinUI hosting should scope whether to target Rust `naui-winui3` hosts first or also expose a WinRT/COM host boundary.
+Run the demo on an interactive Windows desktop with the Windows App Runtime (1.6, 1.7 or 1.8) installed.
+
+```powershell
+cargo run -p winui-host-demo
+cargo run -p winui-host-demo -- --check
+```
+
+Use **Resize tasks** to change the first pane's width. **Remove tasks** drops its handle. **Restore tasks** creates a fresh pane while Notes keeps its count. Each pane responds to Ctrl+I when a control inside it has focus. The check exercises independent updates, resize, theme and direction changes, lifecycle forwarding, temporary removal from the visual tree, cleanup and remounting.
+
+For an existing Rust `naui-winui3` application, initialize the STA, attach the Windows App SDK, start `Application`, and provide `IXamlMetadataProvider` and `XamlControlsResources` before mounting. Call `mount_view` on the UI thread with a current dispatcher. The API uses the Rust WinUI projection directly. C#, C++/WinRT and `DesktopWindowXamlSource` hosts need a separate bridge.
+
+```rust
+use kale::platform::winui::mount_view;
+use kale::prelude::*;
+use naui_winui3::Microsoft::UI::Xaml::Controls::Border;
+
+fn mount_counter(slot: &Border) -> kale::platform::winui::MountedView {
+    let pane = mount_view(slot, |ctx| {
+        let count = ctx.create_signal(0u32);
+        ctx.child(Button::new(
+            count.clone().map(|n| format!("Count {n}")),
+            move || count.update(count.read() + 1),
+        ));
+    });
+    pane.set_lifecycle(AppLifecycle::Active);
+    pane
+}
+```
+
+Keep the handle in the host's page or tab state. Use `element()` for native layout, such as setting a Grid row. Panels append a child. A `Border` or `ContentControl` must be empty. To support a custom container, implement `MountContainer` and return a detach callback that checks child identity before removing it.
+
+- `is_mounted()` reports whether the scope is live. A temporary `Unloaded` during navigation or re-templating leaves it live. Call `unmount()` or drop the handle on the UI thread for permanent removal. Both dispose the subtree and detach only the original pane, preserving native siblings and replacement content.
+- Forward `APP_LIFECYCLE` with `set_lifecycle()`. It starts at `Inactive`. A transition to `Background` flushes pending effects synchronously unless a tick is already running. The host owns window activation and suspension.
+- `CONTENT_BOUNDS` starts at the measured size, usually zero before layout. Positive `SizeChanged` measurements in logical pixels are coalesced on the dispatcher after layout. `WINDOW_INSETS` and `CONTENT_INSETS` are zero. The host reserves space for its own chrome.
+- `COLOR_SCHEME` tracks the pane's effective XAML theme. `LAYOUT_DIRECTION` follows inherited `FlowDirection` after layout. `LOCALE` starts with the Windows user locale at mount. The pane uses XAML events without subclassing the host HWND.
+- `SHORTCUT_REGISTRY` handles key events routed through the pane. The host owns application-wide shortcuts, windows, menus, tray, notifications, external app integration and the window toast overlay. Mounting installs only pane services.
 
 ---
 

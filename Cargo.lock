@@ -2587,6 +2587,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "winui-host-demo"
+version = "0.1.0"
+dependencies = [
+ "kale",
+ "naui-winui3",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "write-fonts"
 version = "0.48.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

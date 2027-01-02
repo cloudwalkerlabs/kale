@@ -13,6 +13,7 @@ members = [
     "examples/list-demo",
     "examples/mail-demo",
     "examples/gtk-host-demo",
+    "examples/winui-host-demo",
     "examples/text-demo",
     "examples/widgets-demo",
     "examples/window-demo",

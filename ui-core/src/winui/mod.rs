@@ -9,6 +9,7 @@ mod inter_app;
 mod label;
 mod list;
 mod menu_bar;
+mod mount;
 mod navigation_stack;
 mod notifications;
 mod notifications_bindings;
@@ -31,6 +32,7 @@ mod toggle;
 mod tray;
 mod window;
 
+pub use mount::{MountContainer, MountedView, mount_view};
 pub use platform::WinUI;
 
 use crate::widgets::{APP_LIFECYCLE, AppLifecycle, NativeView};
@@ -49,7 +51,8 @@ use naui_winui3::Microsoft::UI::Xaml::{
 use naui_winui3::Windows::UI::Xaml::Interop::TypeName;
 use naui_winui3::{ApartmentType, ChildClass, Compose, CreateInstanceFn, bootstrap};
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Wake, Waker};
@@ -63,10 +66,11 @@ pub(crate) static VIEW_REGISTRY_KEY: kale_core::ContextKey<
 > = kale_core::ContextKey::new();
 
 thread_local! {
-    static UI_APP: RefCell<Option<(ReactiveScope, Arc<Scheduler>)>> = const { RefCell::new(None) };
+    // Worker wakers only carry a scheduler. Resolve its UI-thread scope when
+    // the dispatcher runs the callback, without retaining a disposed pane.
+    static RUNTIMES: RefCell<HashMap<usize, Weak<Runtime>>> = RefCell::new(HashMap::new());
     static APP_SETUP: RefCell<Option<Box<dyn FnOnce(&mut SetupContext)>>> = const { RefCell::new(None) };
     static APP_INSTANCE: RefCell<Option<Application>> = const { RefCell::new(None) };
-    static IN_TICK: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Thread-safe, `Arc`-owned tick scheduler shared by all `Waker`s.
@@ -82,6 +86,10 @@ struct Scheduler {
 }
 
 impl Scheduler {
+    fn key(&self) -> usize {
+        self as *const Self as usize
+    }
+
     fn schedule(self: &Arc<Self>) {
         if self.shutdown.load(Ordering::Acquire) {
             return;
@@ -95,10 +103,18 @@ impl Scheduler {
             if scheduler.shutdown.load(Ordering::Acquire) {
                 return Ok(());
             }
-            run_tick(&scheduler);
+            let runtime = RUNTIMES.with(|entries| {
+                entries
+                    .borrow()
+                    .get(&scheduler.key())
+                    .and_then(Weak::upgrade)
+            });
+            if let Some(runtime) = runtime {
+                runtime.tick_now();
+            }
             Ok(())
         });
-        if self.dispatcher.TryEnqueue(&handler).is_err() {
+        if !self.dispatcher.TryEnqueue(&handler).unwrap_or(false) {
             self.tick_scheduled.store(false, Ordering::SeqCst);
         }
     }
@@ -118,6 +134,7 @@ impl Wake for Scheduler {
 struct KaleApp {
     setup: RefCell<Option<Box<dyn FnOnce(&mut SetupContext)>>>,
     metadata: XamlControlsXamlMetaDataProvider,
+    runtime: RefCell<Option<Rc<Runtime>>>,
 }
 
 impl ChildClass for KaleApp {
@@ -172,18 +189,8 @@ impl IApplicationOverrides_Impl for KaleApp_Impl {
         }
 
         if let Some(setup) = self.setup.borrow_mut().take() {
-            let scope = ReactiveScope::default();
-            let dispatcher = DispatcherQueue::GetForCurrentThread()?;
-            let scheduler = Arc::new(Scheduler {
-                dispatcher,
-                tick_scheduled: AtomicBool::new(false),
-                shutdown: AtomicBool::new(false),
-            });
-            UI_APP.with(|slot| {
-                *slot.borrow_mut() = Some((scope.clone(), Arc::clone(&scheduler)));
-            });
-
-            let mut ctx = SetupContext::new_root(&scope);
+            let (runtime, mut ctx) = Runtime::new()?;
+            *self.runtime.borrow_mut() = Some(runtime.clone());
             notifications::install(&ctx);
             inter_app::install(&ctx);
             let lifecycle = ctx.provide_context(&APP_LIFECYCLE, AppLifecycle::Inactive);
@@ -191,7 +198,7 @@ impl IApplicationOverrides_Impl for KaleApp_Impl {
             let app_menu_rev = ctx.create_signal(0u64);
             ctx.set_static_context(&menu_bar::APP_MENU_REVISION, app_menu_rev);
             setup(&mut ctx);
-            scheduler.schedule();
+            runtime.scheduler.schedule();
         }
 
         Ok(())
@@ -236,6 +243,7 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
         let app = Compose::compose(KaleApp {
             setup: RefCell::new(setup),
             metadata,
+            runtime: RefCell::new(None),
         })?;
         APP_INSTANCE.with(|slot| {
             *slot.borrow_mut() = Some(app);
@@ -251,37 +259,60 @@ pub fn run_app(setup: impl FnOnce(&mut SetupContext) + 'static) {
     APP_INSTANCE.with(|slot| {
         slot.borrow_mut().take();
     });
+}
 
-    UI_APP.with(|slot| {
-        if let Some((_scope, scheduler)) = slot.borrow_mut().take() {
-            scheduler.shutdown.store(true, Ordering::Release);
+static RUNTIME: kale_core::ContextKey<Weak<Runtime>> = kale_core::ContextKey::new();
+
+struct Runtime {
+    scope: ReactiveScope,
+    scheduler: Arc<Scheduler>,
+    in_tick: Cell<bool>,
+}
+
+impl Runtime {
+    fn new() -> Result<(Rc<Self>, SetupContext)> {
+        let runtime = Rc::new(Self {
+            scope: ReactiveScope::default(),
+            scheduler: Arc::new(Scheduler {
+                dispatcher: DispatcherQueue::GetForCurrentThread()?,
+                tick_scheduled: AtomicBool::new(false),
+                shutdown: AtomicBool::new(false),
+            }),
+            in_tick: Cell::new(false),
+        });
+        let weak = Rc::downgrade(&runtime);
+        RUNTIMES.with(|entries| {
+            entries
+                .borrow_mut()
+                .insert(runtime.scheduler.key(), weak.clone());
+        });
+        let ctx = SetupContext::new_root(&runtime.scope);
+        ctx.set_static_context(&RUNTIME, weak);
+        Ok((runtime, ctx))
+    }
+
+    fn tick_now(&self) {
+        if self.scheduler.shutdown.load(Ordering::Acquire) || self.in_tick.replace(true) {
+            return;
         }
-    });
+        let waker = Waker::from(self.scheduler.clone());
+        self.scope.tick(&mut Context::from_waker(&waker));
+        self.in_tick.set(false);
+    }
+
+    fn shutdown(&self) {
+        if self.scheduler.shutdown.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        RUNTIMES.with(|entries| {
+            entries.borrow_mut().remove(&self.scheduler.key());
+        });
+    }
 }
 
-fn run_tick(scheduler: &Arc<Scheduler>) {
-    if IN_TICK.get() || scheduler.shutdown.load(Ordering::Acquire) {
-        return;
-    }
-    let scope = UI_APP.with(|slot| slot.borrow().as_ref().map(|(s, _)| s.clone()));
-    let Some(scope) = scope else {
-        return;
-    };
-    IN_TICK.set(true);
-    let waker = Waker::from(Arc::clone(scheduler));
-    let mut cx = Context::from_waker(&waker);
-    scope.tick(&mut cx);
-    IN_TICK.set(false);
-}
-
-/// Synchronously runs a tick on the UI thread when not already inside a tick.
-pub(crate) fn tick_now() {
-    if IN_TICK.get() {
-        return;
-    }
-    let scheduler = UI_APP.with(|slot| slot.borrow().as_ref().map(|(_, s)| Arc::clone(s)));
-    if let Some(scheduler) = scheduler {
-        run_tick(&scheduler);
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
