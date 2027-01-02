@@ -32,6 +32,28 @@ tempfile = "3"
 name = "JMAP Mail"
 identifier = "io.cloudwalkerlabs.reactive.jmap"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSApplication",
+    "NSControl",
+    "NSResponder",
+    "NSText",
+    "NSTextView",
+    "NSView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSArray",
+    "NSGeometry",
+    "NSNotification",
+    "NSRange",
+    "NSString",
+    "NSThread",
+    "block2",
+] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSPathUtilities", "NSString"] }
 

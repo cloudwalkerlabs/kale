@@ -25,6 +25,11 @@ const FOLDERS_WIDTH: usize = 216;
 const MESSAGES_WIDTH: usize = 370;
 const DIVIDER_WIDTH: usize = 1;
 
+#[cfg(all(target_os = "macos", not(feature = "gtk")))]
+pub fn check_appkit_compose() {
+    compose::appkit::check();
+}
+
 static APP: ContextKey<App> = ContextKey::new();
 
 fn setup_state(ctx: &mut SetupContext) {

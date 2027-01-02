@@ -3,7 +3,7 @@
 Start with the view you need and who creates it.
 
 1. **Your app supplies a control.** Use the backend’s `native_view` factory to mount it inside a Kale UI `Flex` or `Stack`. For example, your app can supply an `MKMapView` ([#166](https://github.com/cloudwalkerlabs/kale/issues/166)).
-2. **Kale creates the control.** [Customize a built-in button](#customizing-a-built-in-button) with a typed property or a component-scoped observer.
+2. **Kale creates the control.** Customize a built-in [button](#customizing-a-built-in-button) or [AppKit `TextInput`](#customizing-a-built-in-textinput-appkit) with a typed property or a component-scoped observer.
 3. **Your app already has a native host.** Use [`mount_view`](#embedding-kale-ui-inside-an-existing-native-app-mount_view) to add a Kale UI subtree to an existing AppKit, UIKit, Android, or GTK 4 view hierarchy.
 
 ---
@@ -164,6 +164,73 @@ fn watch(button: Button, make_watcher: impl FnOnce() -> JavaObject + 'static) ->
     })
 }
 ```
+
+---
+
+## Customizing a Built-in TextInput (AppKit)
+
+Keep [`TextEditor`](../03-ui/text-input.md), shared editing commands, and accessory views in the portable screen. Pass the `TextInput` to a target-gated module before mounting it, as the [JMAP composer](../../../demos/jmap-client/src/compose.rs) does with its [AppKit geometry observer](../../../demos/jmap-client/src/compose/appkit.rs).
+
+```rust
+use block2::RcBlock;
+use kale::prelude::*;
+use objc2::rc::Retained;
+use objc2_app_kit::{NSTextView, NSViewFrameDidChangeNotification};
+use objc2_foundation::{NSNotification, NSNotificationCenter};
+use std::ptr::NonNull;
+
+fn observe_editor_size(input: TextInput, size: StoredSignal<Option<(u32, u32)>>) -> TextInput {
+    input.on_setup(move |ctx, text_view: &Retained<NSTextView>| {
+        let publish = move |view: &NSTextView| {
+            let frame = view.frame().size;
+            if frame.width > 0.0 || frame.height > 0.0 {
+                size.update_if_changes(Some((
+                    frame.width.round().max(0.0) as u32,
+                    frame.height.round().max(0.0) as u32,
+                )));
+            }
+        };
+        publish(text_view);
+        text_view.setPostsFrameChangedNotifications(true);
+        let center = NSNotificationCenter::defaultCenter();
+        let callback = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            // SAFETY: AppKit posts frame notifications on the main thread.
+            let notification = unsafe { notification.as_ref() };
+            if let Some(obj) = notification.object()
+                && let Ok(view) = obj.downcast::<NSTextView>()
+            {
+                publish(&view);
+            }
+        });
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSViewFrameDidChangeNotification),
+                Some(text_view.as_ref()),
+                None,
+                &callback,
+            )
+        };
+        ctx.on_cleanup(move || unsafe { center.removeObserver(observer.as_ref()) });
+    })
+}
+```
+
+On macOS, run `cargo test -p kale-ui-core --features appkit --test text_input_appkit` and `cargo run --manifest-path demos/Cargo.toml -p jmap-client -- --check` to verify `on_setup` ordering, live geometry observation across signal updates, typing, selection, app-driven edits, edit filters, IME composition, and unmount/remount with a retained old view.
+
+### Setup timing, handle, and cleanup
+
+- **Handle:** `text_input.on_setup(|ctx, text_view| ...)` receives `&Retained<NSTextView>` — the live `NSTextView` backing `TextInput`. Reactive signal updates (font, color, placeholder, enabled/read-only, editor sync, formatting) target that same view without recreating it.
+- **Timing:** Callbacks run once per mount on the UI thread, in registration order, after Kale creates the view, installs its delegate, binds properties, and syncs the initial `TextEditor` state. Layout may still be pending, so the view's frame can still be zero until the first layout pass. Kale invalidates layout after setup callbacks finish.
+- **Property bindings:** `TextInput` intentionally exposes only `on_setup` rather than a separate `bind` builder; pass `Prop::bind(ctx, text_view.clone(), signal)` inside `on_setup` when a reactive native property is needed.
+- **Teardown and remount:** Register observer removal in `ctx.on_cleanup`. Read the view from `notification.object()` or a weak reference to avoid retaining it in the observer block. Kale clears the delegate and sends any still-marked edit through the editor's composition filter before detaching the view and running your cleanup callbacks. A retained old view can no longer edit the shared `TextEditor`. Remounting creates a fresh `NSTextView` and runs `on_setup` again.
+
+### Remaining limits
+
+- **Keep Kale's delegate intact:** AppKit `TextInput` uses its internal `NSTextView` subclass as its own delegate to enforce `TextEditor`'s edit filter, selection filter, and IME composition lifecycle. Replacing `setDelegate` breaks editing and bypasses filters; observe notifications via `NSNotificationCenter` instead.
+- **Route text changes through `TextEditor`:** Mutating `NSTextView`'s string or text storage directly bypasses `TextEditor` revisions and edit filters. Use `TextEditor::edit` and `TextEditor::set_selection` for app-driven changes.
+- **Avoid Kale-managed properties:** Reactive effects manage font, text and insertion-point colors, editable/selectable flags, `drawsBackground`, `allowsUndo`, and rich `typingAttributes`, and can overwrite native changes to those properties.
+- **Avoid layout feedback loops:** `NSViewFrameDidChangeNotification` fires synchronously inside `setFrame:`. Publish rounded geometry through `StoredSignal::update_if_changes` so reactive updates run on the next tick, and ensure the updated accessory does not alter the editor's own frame on every pass.
+- **Backend scope:** Only AppKit `TextInput` exposes `on_setup` today. Add the same minimal hook to other backends or widgets only when a concrete native interaction requires it.
 
 ---
 
